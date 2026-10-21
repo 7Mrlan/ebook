@@ -74,6 +74,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var sessionStarted = 0L
     private var foreground = false
     private val saveMutex = Mutex()
+    private var structuralRevision = 0L
+    private var savedStructuralRevision = 0L
+    private var positionRevision = 0L
+    private val pendingPositions = mutableMapOf<String, Long>()
+    private val pendingPositionOverrides = mutableMapOf<String, Long>()
     private data class ImportRequest(val id: String, val uris: List<Uri>, val mode: LibraryMode,
         val folder: Boolean = false, val external: Boolean = false, val mimeType: String? = null, val requestId: String? = null)
     private val importRequests = Channel<ImportRequest>(Channel.UNLIMITED)
@@ -500,11 +505,34 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun changed(newState: LibraryState) {
+        val previous = state
+        val previousBooks = previous.books.associateBy { it.id }
+        val positions = newState.books.filter { book -> previousBooks[book.id]?.let {
+            ReadingPosition.from(it) != ReadingPosition.from(book)
+        } == true }
+        val structureChanged = newState.copy(books = previous.books, readingSeconds = previous.readingSeconds) != previous ||
+            newState.books.size != previous.books.size || newState.books.indices.any { index ->
+                val old = previous.books[index]
+                val book = newState.books[index]
+                ReadingPosition.from(old).applyTo(book) != old
+            }
+        // Clearing history or restoring an older anchor is an intentional replacement. Its owner
+        // must advance with the structural transaction, so an older sidecar cannot resurrect it.
+        val replacesPosition = positions.any { it.lastReadAt < previousBooks.getValue(it.id).lastReadAt }
+        if (structureChanged || replacesPosition) {
+            structuralRevision++
+            positions.forEach { pendingPositionOverrides[it.id] = ++positionRevision }
+        }
+        positions.forEach { pendingPositions[it.id] = ++positionRevision }
         state = newState
+        scheduleSave()
+    }
+
+    private fun scheduleSave() {
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(350)
-            persistNow()
+            persistNow(forceStructural = false)
         }
     }
 
@@ -533,11 +561,23 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
     }
 
-    private suspend fun persistNow() {
+    private suspend fun persistNow(forceStructural: Boolean = true) {
         if (!storageReady) return
         saveMutex.withLock {
             val snapshot = state
-            withContext(Dispatchers.IO) { repository.save(snapshot) }
+            val structure = structuralRevision
+            val positions = pendingPositions.toMap()
+            val overrides = pendingPositionOverrides.toMap()
+            val changedBooks = snapshot.books.filter { it.id in positions }
+            withContext(Dispatchers.IO) {
+                if (forceStructural || structure != savedStructuralRevision) repository.save(snapshot, overrides.keys)
+                repository.saveReadingPositions(changedBooks, snapshot.readingSeconds)
+            }
+            savedStructuralRevision = structure
+            // Main-thread state may advance while IO runs. Only acknowledge the captured versions;
+            // callbacks arriving during an atomic write must remain pending for the next flush.
+            positions.forEach { (id, revision) -> if (pendingPositions[id] == revision) pendingPositions.remove(id) }
+            overrides.forEach { (id, revision) -> if (pendingPositionOverrides[id] == revision) pendingPositionOverrides.remove(id) }
             CloudBackupAutomation.changed(getApplication(), snapshot, cloudConfigured)
         }
     }
@@ -548,7 +588,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (elapsed > 0) state = state.copy(readingSeconds = state.readingSeconds + elapsed)
         saveJob?.cancel()
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable) { persistNow() }
+            withContext(NonCancellable) { persistNow(forceStructural = false) }
         }
     }
 
@@ -604,11 +644,21 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                  imagePath: String? = null) {
         val id = bookId ?: return
         if (id != activeBookId) return
+        val fraction = progress.coerceIn(0f, 1f)
+        fun unchanged(book: Book) = book.chapterIndex == chapter && book.pageIndex == page &&
+            book.characterOffset == offset && book.progress == fraction && book.positionImagePath == imagePath
         fun positioned(book: Book) = book.copy(chapterIndex = chapter, pageIndex = page, characterOffset = offset,
-            progress = progress.coerceIn(0f, 1f), lastReadAt = System.currentTimeMillis(), positionImagePath = imagePath)
+            progress = fraction, lastReadAt = System.currentTimeMillis(), positionImagePath = imagePath)
         val draft = bookDrafts[id]
-        if (draft != null) bookDrafts = bookDrafts + (id to draft.copy(previewBook = positioned(draft.previewBook)))
-        else changed(state.copy(books = state.books.map { if (it.id == id) positioned(it) else it }))
+        if (draft != null) {
+            if (!unchanged(draft.previewBook)) bookDrafts = bookDrafts + (id to draft.copy(previewBook = positioned(draft.previewBook)))
+        } else {
+            val book = state.books.find { it.id == id } ?: return
+            if (unchanged(book)) return
+            state = state.copy(books = state.books.map { if (it.id == id) positioned(it) else it })
+            pendingPositions[id] = ++positionRevision
+            scheduleSave()
+        }
     }
 
     fun settings(settings: ReaderSettings) = applySettings(settings, mode)
@@ -1134,7 +1184,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     if (kind == LibraryCleanupKind.AI_AUDIO) withContext(Dispatchers.IO) {
                         val cache = AiSpeechCache(getApplication()); ids.forEach(cache::clear)
                     }
-                    state = cleanLibraryRecords(state, kind, ids)
+                    changed(cleanLibraryRecords(state, kind, ids))
                     saveJob?.cancel()
                     // Do not immediately upload the local-only cleanup as an automatic backup change.
                     if (account != null) withContext(Dispatchers.IO) {
@@ -1372,7 +1422,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         // Merge the current state, preserving progress and notes changed during network reads.
                         rememberCloudMatches(account, available, matches)
-                        state = resolveCloudRestoreInformation(state, available, emptyMap(), matches)
+                        // Cloud placeholders also carry positions. Register the update before
+                        // structural persistence merges the last committed local anchor.
+                        changed(resolveCloudRestoreInformation(state, available, emptyMap(), matches))
                     }
                 }
                 if (!needsDecision) {
@@ -1499,7 +1551,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         conflict.remote.id to CloudRestoreSelection(conflict.locals.map { it.id }.toSet(), true)
                     }
                     rememberCloudMatches(account, available, pendingRestoreMatches)
-                    state = resolveCloudRestoreSelectionsInformation(state, available, selections, pendingRestoreMatches)
+                    changed(resolveCloudRestoreSelectionsInformation(state, available, selections, pendingRestoreMatches))
                     cancelCloudRestore()
                     applied = true
                 }

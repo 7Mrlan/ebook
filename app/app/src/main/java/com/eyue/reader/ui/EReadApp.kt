@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +63,8 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 Density(density.density, density.fontScale), direction)
         }
         var tab by rememberSaveable { mutableIntStateOf(0) }
+        val tabStates = rememberSaveableStateHolder()
+        val coverCache = remember { BookCoverBitmapCache() }
         var query by rememberSaveable { mutableStateOf("") }
         var showImport by remember { mutableStateOf(false) }
         var showNotes by remember { mutableStateOf(false) }
@@ -238,51 +241,58 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         } else {
                             val pending = vm.pendingImport?.takeIf { it.mode == vm.mode }
                             val books = state.books.filter { it.mode == vm.mode }
-                            when (tab) {
-                                0 -> ReadingHome(books, state.readingSeconds, vm::open, { tab = 1 }, { showImport = true },
-                                    onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
-                                    cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
-                                    onCancelCloud = vm::cancelCloudUpload, cloudCanCancel = vm.cloudUploadCancellable,
-                                    cloudTransfers = vm.cloudTransfers, cloudDirtyBookIds = vm.cloudDirtyBookIds)
-                                1 -> key(vm.mode) {
-                                    Bookshelf(books, query, { query = it }, vm::open, vm::deleteBook, { showImport = true },
-                                        state.groups.filter { it.mode == vm.mode }, vm::createGroup, vm::renameGroup,
-                                        vm::deleteGroup, vm::moveBookToGroup, pending = pending,
-                                        onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
-                                        cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
-                                        onCancelCloud = vm::cancelCloudUpload, onDeleteCloud = vm::deleteCloudBook,
-                                        cloudCanCancel = vm.cloudUploadCancellable, onClearAiSpeechCache = vm::clearAiSpeechCache, onCloudBatch = { books ->
-                                            if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" } else vm.transferCloudBooks(books)
-                                        }, onRestoreCloudBookInfo = {
-                                            if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" }
-                                            else vm.restoreCloudBookInfo()
-                                        }, onGenerateSpeech = { id -> startNotifiedTask { vm.generateAiSpeech(id) } },
-                                        onVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
-                                        onRemoveWithCloud = vm::removeBook, onClearSpeechWithCloud = { book, _ -> vm.clearAiSpeechCache(book) },
-                                        cloudConfigured = vm.cloudConfigured, meteredNetwork = vm.meteredNetwork,
-                                        speechCacheRevision = vm.aiSpeechCacheRevision, cloudTransfers = vm.cloudTransfers,
-                                        cloudDirtyBookIds = vm.cloudDirtyBookIds, pendingImports = vm.pendingImports.filter { it.mode == vm.mode },
-                                        onRemoveBatch = vm::removeBooks)
+                            // Keep only the selected tab composed: hidden pages must not keep dialogs,
+                            // cache scans, or other effects alive. Save stable navigation/list state separately.
+                            val tabKey = if (tab == 2) "settings" else "$tab:${vm.mode.name}"
+                            tabStates.SaveableStateProvider(tabKey) {
+                                CompositionLocalProvider(LocalBookCoverCache provides coverCache) {
+                                    when (tab) {
+                                        0 -> ReadingHome(books, state.readingSeconds, vm::open, { tab = 1 }, { showImport = true },
+                                            onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
+                                            cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
+                                            onCancelCloud = vm::cancelCloudUpload, cloudCanCancel = vm.cloudUploadCancellable,
+                                            cloudTransfers = vm.cloudTransfers, cloudDirtyBookIds = vm.cloudDirtyBookIds)
+                                        1 -> key(vm.mode) {
+                                            Bookshelf(books, query, { query = it }, vm::open, vm::deleteBook, { showImport = true },
+                                                state.groups.filter { it.mode == vm.mode }, vm::createGroup, vm::renameGroup,
+                                                vm::deleteGroup, vm::moveBookToGroup, pending = pending,
+                                                onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
+                                                cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
+                                                onCancelCloud = vm::cancelCloudUpload, onDeleteCloud = vm::deleteCloudBook,
+                                                cloudCanCancel = vm.cloudUploadCancellable, onClearAiSpeechCache = vm::clearAiSpeechCache, onCloudBatch = { books ->
+                                                    if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" } else vm.transferCloudBooks(books)
+                                                }, onRestoreCloudBookInfo = {
+                                                    if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" }
+                                                    else vm.restoreCloudBookInfo()
+                                                }, onGenerateSpeech = { id -> startNotifiedTask { vm.generateAiSpeech(id) } },
+                                                onVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
+                                                onRemoveWithCloud = vm::removeBook, onClearSpeechWithCloud = { book, _ -> vm.clearAiSpeechCache(book) },
+                                                cloudConfigured = vm.cloudConfigured, meteredNetwork = vm.meteredNetwork,
+                                                speechCacheRevision = vm.aiSpeechCacheRevision, cloudTransfers = vm.cloudTransfers,
+                                                cloudDirtyBookIds = vm.cloudDirtyBookIds, pendingImports = vm.pendingImports.filter { it.mode == vm.mode },
+                                                onRemoveBatch = vm::removeBooks)
+                                        }
+                                        else -> SettingsScreen(state, { vm.settings(vm.readerSettings.copy(nightMode = it.nightMode)) }, vm::saveChapterRule,
+                                            ::importFont, vm::clearHistory, mode = LibraryMode.NOVEL, cloudAccount = vm.cloudAccount,
+                                            cloudServerUrl = vm.cloudServerUrl,
+                                            cloudConfigured = vm.cloudConfigured, cloudBusy = vm.cloudBusy, cloudTaskLabel = vm.cloudTaskLabel,
+                                            cloudFraction = vm.cloudFraction, onSaveCloudAccount = vm::saveCloudAccount,
+                                            onTestCloudConnection = vm::testCloudConnection, onCloudAutoBackup = vm::setCloudAutoBackup,
+                                            onRestoreCloudBookInfo = vm::restoreCloudBookInfo, onDisconnectCloud = vm::disconnectCloud,
+                                            onCloudAutoBackupMetered = vm::setCloudAutoBackupMetered,
+                                            aiSpeechConfig = vm.aiSpeechConfig, onSpeechEngine = vm::setSpeechEngine, onSaveAiSpeech = vm::saveAiSpeech,
+                                            aiSpeechProfiles = vm.aiSpeechProfiles, onSelectAiSpeechProfile = vm::selectAiSpeechProfile,
+                                            onSaveAiSpeechProfile = vm::saveAiSpeechProfile,
+                                            onTestAiSpeechConnection = vm::testAiSpeechConnection,
+                                            onThemeMode = vm::setThemeMode, onClearAiSpeechCaches = vm::clearAiSpeechCaches,
+                                            onTestCloudDraftConnection = vm::testCloudDraftConnection,
+                                            onAiSpeechFallback = vm::setAiSpeechFallback,
+                                            onBookVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
+                                            onCleanup = vm::cleanupLibrary, speechCacheRevision = vm.aiSpeechCacheRevision,
+                                            meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
+                                            onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage)
+                                    }
                                 }
-                                else -> SettingsScreen(state, { vm.settings(vm.readerSettings.copy(nightMode = it.nightMode)) }, vm::saveChapterRule,
-                                    ::importFont, vm::clearHistory, mode = LibraryMode.NOVEL, cloudAccount = vm.cloudAccount,
-                                    cloudServerUrl = vm.cloudServerUrl,
-                                    cloudConfigured = vm.cloudConfigured, cloudBusy = vm.cloudBusy, cloudTaskLabel = vm.cloudTaskLabel,
-                                    cloudFraction = vm.cloudFraction, onSaveCloudAccount = vm::saveCloudAccount,
-                                    onTestCloudConnection = vm::testCloudConnection, onCloudAutoBackup = vm::setCloudAutoBackup,
-                                    onRestoreCloudBookInfo = vm::restoreCloudBookInfo, onDisconnectCloud = vm::disconnectCloud,
-                                    onCloudAutoBackupMetered = vm::setCloudAutoBackupMetered,
-                                    aiSpeechConfig = vm.aiSpeechConfig, onSpeechEngine = vm::setSpeechEngine, onSaveAiSpeech = vm::saveAiSpeech,
-                                    aiSpeechProfiles = vm.aiSpeechProfiles, onSelectAiSpeechProfile = vm::selectAiSpeechProfile,
-                                    onSaveAiSpeechProfile = vm::saveAiSpeechProfile,
-                                    onTestAiSpeechConnection = vm::testAiSpeechConnection,
-                                    onThemeMode = vm::setThemeMode, onClearAiSpeechCaches = vm::clearAiSpeechCaches,
-                                    onTestCloudDraftConnection = vm::testCloudDraftConnection,
-                                    onAiSpeechFallback = vm::setAiSpeechFallback,
-                                    onBookVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
-                                    onCleanup = vm::cleanupLibrary, speechCacheRevision = vm.aiSpeechCacheRevision,
-                                    meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
-                                    onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage)
                             }
                         }
                     }

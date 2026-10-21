@@ -81,7 +81,8 @@ class ReaderScreenPreparedReadShadow {
     @Implementation fun openRead(): FileInputStream {
         val file = original.baseFile
         if (file.name.endsWith(".prepared.json")) reads.getOrPut(file.absolutePath) { AtomicInteger() }.incrementAndGet()
-        gate.get()?.takeIf { file.parentFile?.name == "reader-chapter-page-cache" && file.name.startsWith(it.bookPrefix + "_") }
+        gate.get()?.takeIf { pending -> pending.preparedPath?.let { it == file.absolutePath }
+            ?: (file.parentFile?.name == "reader-chapter-page-cache" && file.name.startsWith(pending.bookPrefix + "_")) }
             ?.let { pending ->
                 if (pending.claimed.compareAndSet(false, true)) {
                     check(Looper.myLooper() != Looper.getMainLooper())
@@ -91,7 +92,7 @@ class ReaderScreenPreparedReadShadow {
             }
         return Shadow.directlyOn(original, AtomicFile::class.java, "openRead")
     }
-    class ReadGate(val bookPrefix: String) {
+    class ReadGate(val bookPrefix: String, val preparedPath: String? = null) {
         val entered = CountDownLatch(1)
         val released = CountDownLatch(1)
         val claimed = AtomicBoolean()
@@ -102,6 +103,7 @@ class ReaderScreenPreparedReadShadow {
         private val gate = AtomicReference<ReadGate?>()
         fun count(chapter: Chapter) = reads["${chapter.lazySourcePath}.prepared.json"]?.get() ?: 0
         fun pauseNextChapterRead(bookPrefix: String) = ReadGate(bookPrefix).also { gate.set(it) }
+        fun pausePreparedRead(chapter: Chapter) = ReadGate("", "${chapter.lazySourcePath}.prepared.json").also { gate.set(it) }
         @JvmStatic @Resetter fun reset() { gate.getAndSet(null)?.release(); reads.clear() }
     }
 }
@@ -196,6 +198,29 @@ class ReaderScreenBookPageIndexRobolectricTest {
             assertTrue("No whole-book pagination may be scheduled after navigation", indexFiles(book).isEmpty())
             assertTrue(chapterCacheFiles(book).size in 1..3)
         }
+    }
+
+    @Test fun stoppingOnAnEvictedChapterSynchronizesItsAnchorWhenTheReloadFinishes() {
+        settings = settings.copy(readingMode = ReadingMode.SCROLL)
+        val book = lazyBook(chapterCount = 9)
+        show(book)
+        await { ready() && position.get()?.first == 0 }
+        compose.onNodeWithTag("reader_body").performTouchInput { click() }
+        for (chapter in 1..8) {
+            compose.onNodeWithContentDescription("下一章").performClick()
+            await { ready() && position.get()?.first == chapter }
+        }
+        // Both the UI window and the six-chapter store have now released chapter zero.
+        val gate = ReaderScreenPreparedReadShadow.pausePreparedRead(book.chapters.first())
+        try {
+            compose.onNodeWithTag("reader_scroll").performScrollToIndex(0)
+            await { gate.entered.count == 0L }
+            assertEquals("The viewport has stopped while the old chapter is still loading", 8, position.get()?.first)
+            gate.release()
+            // No second gesture or directory jump may be needed to publish this viewport.
+            await { ready() && position.get()?.first == 0 }
+            assertTrue(visibleTextContains("CHAPTER_0"))
+        } finally { gate.release() }
     }
 
     @Test fun firstPagedPreparationKeepsTheOldScrollPageInteractiveAndUsesItsLatestPosition() {
@@ -461,9 +486,9 @@ class ReaderScreenBookPageIndexRobolectricTest {
         }
     }
 
-    private fun lazyBook(css: String = ""): Book {
+    private fun lazyBook(css: String = "", chapterCount: Int = 6): Book {
         val directory = File(root, "lazy").apply { mkdirs() }
-        val chapters = (0 until 6).map { index ->
+        val chapters = (0 until chapterCount).map { index ->
             val html = "<body><h2>CHAPTER_$index</h2>" + (0 until 20).joinToString("") {
                 "<p>BODY_$index A quiet harbor and the boats beside the old stone bridge.</p>"
             } + "</body>"

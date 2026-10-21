@@ -128,6 +128,30 @@ class ReaderScreenStartupRobolectricTest {
         compose.onNodeWithText("TOOLBAR_CHAPTER_0", substring = true).assertIsDisplayed()
     }
 
+    @Test fun pagedReaderCanReturnToChaptersAfterTheyLeaveTheResidentWindow() {
+        revisitEvictedChapters(ReadingMode.PAGED)
+    }
+
+    @Test fun scrollingReaderCanReturnToChaptersAfterTheyLeaveTheResidentWindow() {
+        revisitEvictedChapters(ReadingMode.SCROLL)
+    }
+
+    private fun revisitEvictedChapters(mode: ReadingMode) {
+        showReader(navigationBook(9), mode, { SilentSpeech() })
+        awaitText("TOOLBAR_CHAPTER_0")
+        revealToolbar()
+        for (target in 1..8) {
+            clickChapterNavigation("下一章")
+            awaitChapter(target)
+            compose.onNodeWithText("TOOLBAR_CHAPTER_$target", substring = true).assertIsDisplayed()
+        }
+        for (target in 7 downTo 0) {
+            clickChapterNavigation("上一章")
+            awaitChapter(target)
+            compose.onNodeWithText("TOOLBAR_CHAPTER_$target", substring = true).assertIsDisplayed()
+        }
+    }
+
     @Test fun draggingProgressOffersReturnButClosingToolbarClearsIt() {
         showReader(navigationBook(), ReadingMode.PAGED, { SilentSpeech() })
         awaitText("TOOLBAR_CHAPTER_0")
@@ -255,8 +279,8 @@ class ReaderScreenStartupRobolectricTest {
             chapters = listOf(Chapter(title = "第一章", textPath = path.absolutePath, characterCount = text.length)))
     }
 
-    private fun navigationBook(): Book = Book(title = "工具栏交互", format = BookFormat.MOBI, mode = LibraryMode.NOVEL,
-        chapters = (0..2).map { index ->
+    private fun navigationBook(chapterCount: Int = 3): Book = Book(title = "工具栏交互", format = BookFormat.MOBI, mode = LibraryMode.NOVEL,
+        chapters = (0 until chapterCount).map { index ->
             val text = "TOOLBAR_CHAPTER_$index\n" + "A paragraph is long enough to fill several real reader pages.\n".repeat(18)
             Chapter(title = "第 ${index + 1} 章", textPath = File(root, "$index.txt").apply { writeText(text) }.absolutePath,
                 characterCount = text.length)

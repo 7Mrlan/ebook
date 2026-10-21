@@ -69,7 +69,26 @@ internal fun readerPageProgress(chapters: Map<Int, List<ReaderTextPage>>, chapte
                                offset: Int, imageIndex: Int? = null, failed: Boolean = false): ReaderPageProgress {
     if (failed || chapterCount <= 0) return ReaderPageProgress("页数暂不可用")
     val pages = chapters[chapter]?.takeIf { it.isNotEmpty() } ?: return ReaderPageProgress("本章页数计算中")
+    // Image identities are not sorted by this API's contract; retain the first matching image.
+    // Only the ordinary text-position lookup below avoids a chapter-wide scan.
     val imagePage = imageIndex?.let { image -> pages.indexOfFirst { it.imageIndex == image }.takeIf { it >= 0 } }
-    val current = imagePage ?: pages.indexOfLast { it.imageIndex < 0 && it.start <= offset }.coerceAtLeast(0)
+    val current = imagePage ?: readerTextPageIndex(pages, offset)
     return ReaderPageProgress("本章 ${current + 1} / ${pages.size} 页")
+}
+
+private fun readerTextPageIndex(pages: List<ReaderTextPage>, offset: Int): Int {
+    // Pagination orders starts, including images and text that share an offset. Upper-bound
+    // search keeps the last eligible start, rather than selecting an arbitrary equal start.
+    var low = 0
+    var high = pages.size
+    while (low < high) {
+        val middle = (low + high) ushr 1
+        if (pages[middle].start <= offset) low = middle + 1 else high = middle
+    }
+    // Text can precede trailing image pages. Preserve indexOfLast's text-only semantics and
+    // its first-page fallback. Cost is O(log pages + consecutive images), not O(log pages)
+    // for a chapter made entirely of images.
+    var index = low - 1
+    while (index >= 0 && pages[index].imageIndex >= 0) index--
+    return index.coerceAtLeast(0)
 }

@@ -13,6 +13,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +38,7 @@ import kotlinx.coroutines.launch
 
 private enum class SettingsPage(val title: String) {
     SPEECH("朗读引擎"), CLOUD("WebDAV 备份与还原"), CACHE("清理缓存"),
-    FEEDBACK("问题反馈"), SUPPORT("支持作者"), ABOUT("关于"), AUTHOR("作者"),
+    FEEDBACK("问题反馈"), ABOUT("关于"), AUTHOR("作者"),
     PRIVACY("隐私政策"), TERMS("用户协议"), OPEN_SOURCE("开源相关"), CHANGELOG("更新日志")
 }
 
@@ -60,7 +62,11 @@ private enum class SettingsPage(val title: String) {
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
     onCheckUpdate: (suspend () -> AppUpdateResult)? = null) {
-    var pages by remember { mutableStateOf(emptyList<SettingsPage>()) }
+    // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
+    var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
+        save = { stack -> stack.map { it.name } },
+        restore = { names -> names.mapNotNull { name -> SettingsPage.entries.find { it.name == name } } }
+    )) { mutableStateOf(emptyList<SettingsPage>()) }
     var cleanup by remember { mutableStateOf<LibraryCleanupKind?>(null) }
     val page = pages.lastOrNull()
     val context = LocalContext.current
@@ -109,8 +115,6 @@ private enum class SettingsPage(val title: String) {
                     }
                     SettingsCard {
                         SettingsLink(Icons.Outlined.Feedback, "问题反馈", "", "settings_feedback", { open(SettingsPage.FEEDBACK) })
-                        SettingsSeparator()
-                        SettingsLink(Icons.Outlined.FavoriteBorder, "支持作者", "", "settings_support", { open(SettingsPage.SUPPORT) })
                         SettingsSeparator()
                         SettingsLink(Icons.Outlined.Info, "关于", "", "settings_about", { open(SettingsPage.ABOUT) })
                     }
@@ -166,7 +170,6 @@ private enum class SettingsPage(val title: String) {
                     }
                 }
                 SettingsPage.AUTHOR -> AuthorContent()
-                SettingsPage.SUPPORT -> SupportContent()
                 SettingsPage.FEEDBACK -> FeedbackContent()
                 SettingsPage.PRIVACY -> LegalDocumentContent("privacy")
                 SettingsPage.TERMS -> LegalDocumentContent("terms")

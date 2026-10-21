@@ -85,10 +85,6 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 internal data class ReaderTextPage(val start: Int, val end: Int, val imageIndex: Int = -1)
-internal data class ReaderDocument(val text: List<String>, val pageText: List<List<String>>, val errors: List<String>,
-    val sourceStyles: List<ReaderSourceStyles?> = emptyList(), val scrollBlocks: List<List<ReaderTextPage>> = emptyList(),
-    val scrollIndex: ReaderScrollIndex? = null, val chapters: List<Chapter> = emptyList(),
-    val readyChapters: Set<Int> = emptySet(), val readText: (suspend (Int) -> String)? = null)
 internal data class ReaderSearchResult(val chapter: Int, val page: Int, val offset: Int, val snippet: String)
 internal data class ReaderSearchDraft(val query: String, val replacement: String)
 private enum class ReaderPanel { INTERFACE, SETTINGS, FONTS, SPACING, CONTENTS, SEARCH, ANNOTATIONS }
@@ -250,6 +246,8 @@ internal fun ReaderScreen(
         settings.bold, settings.lineHeight, settings.letterSpacing, settings.paragraphSpacing, chineseConverter, pageViewport, settings.readingMode,
         density, layoutDirection, settings.useSourceCss, settings.marginLeft, settings.marginRight, settings.marginTop,
         settings.marginBottom) { linkedMapOf<Pair<Int, Int>, ReaderTextLayout>() }
+    // Heights are a lightweight layout index; they do not retain text or TextLayoutResult.
+    val scrollBlockHeights = remember(textLayouts) { mutableMapOf<Pair<Int, Int>, Int>() }
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val layoutSpec = remember(settings.fontPath, settings.fontName, settings.fontSize, settings.bold,
         settings.lineHeight, settings.letterSpacing, density, layoutDirection, pageViewport,
@@ -291,12 +289,15 @@ internal fun ReaderScreen(
     val chapterTitle = chapter?.let { readerChapterTitle(it, pageIndex) }.orEmpty()
     val currentText = document?.text?.getOrNull(chapterIndex).orEmpty()
     val currentPages = textPages.getOrNull(chapterIndex).orEmpty()
-    val pageCounts = if (raster) book.chapters.map { it.pages.size } else textPages.map { if (directScroll) it.size.coerceAtLeast(1) else it.size }
+    val pageCounts = remember(raster, book.chapters, textPages, directScroll) {
+        if (raster) book.chapters.map { it.pages.size }
+        else textPages.map { if (directScroll) it.size.coerceAtLeast(1) else it.size }
+    }
     val chapterStarts = remember(pageCounts) { pageCounts.runningFold(0, Int::plus).dropLast(1) }
     val chapterPageCount = pageCounts.getOrNull(chapterIndex) ?: 0
-    val totalPages = pageCounts.sum()
+    val totalPages = remember(pageCounts) { pageCounts.sum() }
     val visiblePageEnd = readerVisiblePageEnd(pageIndex, chapterPageCount, dualPage)
-    val globalPage = pageCounts.take(chapterIndex).sum() + visiblePageEnd
+    val globalPage = (chapterStarts.getOrNull(chapterIndex) ?: 0) + visiblePageEnd
     val scrollPageProgress = if (directScroll) rememberReaderPageProgress(importedBook, settings, layoutSpec,
         chapterIndex, characterOffset, currentPages.getOrNull(pageIndex)?.imageIndex?.takeIf { it >= 0 }) else null
     val atScrollEnd by remember(directScroll, totalPages, listState) { derivedStateOf {
@@ -327,11 +328,13 @@ internal fun ReaderScreen(
         if (latestChapterStore !== owner) return
         val current = document ?: return
         if (index !in current.text.indices || index !in current.chapters.indices) return
-        document = current.copy(text = current.text.toMutableList().apply { this[index] = loaded.text },
-            sourceStyles = current.sourceStyles.toMutableList().apply { this[index] = loaded.styles },
-            scrollBlocks = current.scrollBlocks.toMutableList().apply { this[index] = loaded.blocks },
-            chapters = current.chapters.toMutableList().apply { this[index] = loaded.chapter },
-            readyChapters = current.readyChapters + index)
+        if (index in current.readyChapters && current.text[index] === loaded.text) return
+        val visible = if (directScroll) listState.layoutInfo.visibleItemsInfo.mapNotNull {
+            (it.key as? String)?.substringBefore(':')?.toIntOrNull()
+        }.toSet() else emptySet()
+        val pinned = activeTextSelections.map { it.first }.toSet() + listOfNotNull(selectedPassage?.chapter, txtSelection?.chapter)
+        document = current.withLoadedChapter(index, loaded, importedBook.chapters,
+            visible + pinned + setOf(chapterIndex - 1, chapterIndex, chapterIndex + 1))
     }
 
     fun pauseSpeech() { speechPreparation?.cancel(); speechPreparation = null; speechResumePending = false; pendingSpeechLocation = null; speechOwnsPosition = false; if (!speech.pause()) speech.stop(); mediaAudio.pause() }
@@ -413,6 +416,7 @@ internal fun ReaderScreen(
         val parts = visibleKey.split(':', limit = 2)
         val visibleChapter = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it in book.chapters.indices } ?: return
         val visiblePage = parts.getOrNull(1)?.toIntOrNull() ?: return
+        if (!raster && visibleChapter !in document?.readyChapters.orEmpty()) return
         val previousPage = pageIndex
         val previousChapter = chapterIndex
         chapterIndex = visibleChapter
@@ -424,13 +428,37 @@ internal fun ReaderScreen(
             val measured = textLayouts[chapterIndex to pageIndex] ?: page?.takeIf { it.imageIndex < 0 }?.let {
                 val rendered = readerParagraphText(document?.sourceStyles?.getOrNull(chapterIndex)?.apply(text, it.start, it.end, textStyle)
                     ?: AnnotatedString(readerPageText(text, it)), textStyle, settings.paragraphSpacing, chineseConverter, text, it.start)
-                ReaderTextLayout(measurer.measure(rendered.text, style = textStyle, constraints = Constraints(maxWidth = textWidth)), rendered.offsetMapping)
+                ReaderTextLayout(measurer.measure(rendered.text, style = textStyle, constraints = Constraints(maxWidth = textWidth)), rendered.offsetMapping).also { measured ->
+                    textLayouts[chapterIndex to pageIndex] = measured
+                    if (textLayouts.size > 16) textLayouts.remove(textLayouts.keys.first())
+                }
             }
             ((page?.start ?: 0) + (measured?.let { it.offsets.transformedToOriginal(it.result.getOffsetForPosition(Offset(0f, scrollOffset.toFloat()))) } ?: 0)).coerceAtMost(page?.end ?: 0)
         }
         if (raster) { positionImagePath = null; if (previousChapter != chapterIndex) characterOffset = 0 }
     }
     val latestSyncScrollPosition by rememberUpdatedState { syncScrollPosition(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) }
+    val latestCommitPosition by rememberUpdatedState {
+        if (totalPages > 0 && !reflowing && !restoring && preparedLayoutGeneration == layoutGeneration &&
+            restoredLayoutGeneration == layoutGeneration && activeLayoutKey == currentLayoutKey) {
+            if (settings.readingMode == ReadingMode.SCROLL && !speechOwnsPosition) latestSyncScrollPosition()
+            val visiblePages = textPages.getOrNull(chapterIndex).orEmpty()
+            val exactProgress = if (atScrollEnd || atPagedEnd) 1f else if (!raster)
+                document?.scrollIndex?.progress(chapterIndex, characterOffset,
+                    visiblePages.getOrNull(pageIndex)?.imageIndex?.takeIf { it >= 0 }) ?: book.progress
+                else if (totalPages > 0) (((chapterStarts.getOrNull(chapterIndex) ?: 0) +
+                    readerVisiblePageEnd(pageIndex, pageCounts.getOrNull(chapterIndex) ?: 0, dualPage)).toFloat() / totalPages).coerceIn(0f, 1f)
+                else book.progress
+            onProgress(chapterIndex, pageIndex, characterOffset, exactProgress, positionImagePath)
+        }
+    }
+    fun closeReader() {
+        // A back press can arrive between sampled scroll updates. Commit the actual viewport
+        // before the owner clears activeBookId and flushes the position store.
+        latestCommitPosition()
+        stopSpeech()
+        onClose()
+    }
     fun seekGlobal(page: Int) {
         if (totalPages == 0) return
         var remainder = page.coerceIn(0, totalPages - 1)
@@ -787,7 +815,8 @@ internal fun ReaderScreen(
         }
     }
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, _ ->
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) latestCommitPosition()
             readerForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -845,7 +874,7 @@ internal fun ReaderScreen(
     BackHandler(enabled = (panel == null || panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS) && selectedPassage == null && txtSelection == null &&
         tappedNoteIds.isEmpty() && tappedSourceFootnote == null && speechError == null) {
         if (panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS) panel = null
-        else if (chromeVisible) chromeVisible = false else { stopSpeech(); onClose() }
+        else if (chromeVisible) chromeVisible = false else closeReader()
     }
     DisposableEffect(view, settings.keepScreenOn) {
         val previous = view.keepScreenOn
@@ -1068,13 +1097,19 @@ internal fun ReaderScreen(
     }
     LaunchedEffect(book.id, document != null, listState, settings.readingMode, currentLayoutKey, layoutGeneration) {
         if (document == null || settings.readingMode != ReadingMode.SCROLL) return@LaunchedEffect
+        val updates = ReaderScrollUpdateGate()
+        // Readiness is part of the observation: a user can stop on an evicted chapter before
+        // its IO finishes. The unchanged viewport must be synchronized when that text returns.
         snapshotFlow {
             val index = listState.firstVisibleItemIndex
-            Triple(index, listState.firstVisibleItemScrollOffset,
-                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key)
-        }.distinctUntilChanged().collect {
+            val key = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key
+            val visibleChapter = (key as? String)?.substringBefore(':')?.toIntOrNull()
+            val resident = raster || visibleChapter in document?.readyChapters.orEmpty()
+            Triple(Triple(index, listState.firstVisibleItemScrollOffset, key), listState.isScrollInProgress, resident)
+        }.distinctUntilChanged().collect { (anchor, moving, resident) ->
             if (!reflowing && !restoring && preparedLayoutGeneration == layoutGeneration && restoredLayoutGeneration == layoutGeneration &&
-                activeLayoutKey == currentLayoutKey && totalPages > 0 && !speechOwnsPosition) {
+                activeLayoutKey == currentLayoutKey && totalPages > 0 && !speechOwnsPosition &&
+                updates.shouldUpdate(anchor.third to resident, moving, android.os.SystemClock.uptimeMillis())) {
                 latestSyncScrollPosition()
             }
         }
@@ -1087,6 +1122,18 @@ internal fun ReaderScreen(
     }
     LaunchedEffect(book.id, document, volumeEvents, settings.volumePaging, settings.readingMode, chapterIndex, pageIndex, textPages, speech) {
         volumeEvents.collect { if (settings.volumePaging) move(it) }
+    }
+
+    suspend fun loadScrollChapter(sourceChapter: Int, owner: ReaderChapterStore, generation: Int) {
+        try {
+            val loaded = owner.load(sourceChapter)
+            currentCoroutineContext().ensureActive()
+            if (latestChapterStore !== owner || generation != layoutGeneration ||
+                activeReadingMode != ReadingMode.SCROLL || document == null) return
+            publishChapter(sourceChapter, loaded, owner)
+            textPages = textPages.toMutableList().apply { this[sourceChapter] = loaded.blocks }
+        } catch (cancelled: CancellationException) { throw cancelled }
+          catch (error: Exception) { paginationError = "章节读取失败：${error.message.orEmpty()}" }
     }
 
     // Lazy/animated content can be measured after document has been reset for new settings.
@@ -1143,7 +1190,7 @@ internal fun ReaderScreen(
                         }
                         Text(paginationError ?: if (renderDocument == null) "正在读取正文" else "正在排版 ${(paginationProgress * 100).toInt()}%",
                             color = muted, style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { stopSpeech(); onClose() }) { Text("退出阅读") }
+                        TextButton(onClick = { closeReader() }) { Text("退出阅读") }
                     }
                 }
                 chapterPageCount == 0 -> Text("这一章没有可阅读的内容", Modifier.align(Alignment.Center), color = muted)
@@ -1163,30 +1210,34 @@ internal fun ReaderScreen(
                                 modifier = Modifier.testTag("reader_image_${sourceChapter}_$index"),
                                 speechOffset = pdfSpeechOffset(sourceChapter, index), speechText = renderDocument.pageText.getOrNull(sourceChapter)?.getOrNull(index).orEmpty(),
                                 einkMode = einkMode)
-                        } else if (sourceChapter !in renderDocument.readyChapters) item(key = "$sourceChapter:0") {
+                        } else if (renderPages.getOrNull(sourceChapter).isNullOrEmpty()) item(key = "$sourceChapter:0") {
                             LaunchedEffect(renderStore, sourceChapter, renderGeneration) {
-                                runCatching { renderStore.load(sourceChapter) }.onSuccess { loaded ->
-                                    currentCoroutineContext().ensureActive()
-                                    if (latestChapterStore !== renderStore || renderGeneration != layoutGeneration ||
-                                        activeReadingMode != ReadingMode.SCROLL || document == null) return@onSuccess
-                                    publishChapter(sourceChapter, loaded, renderStore)
-                                    textPages = textPages.toMutableList().apply { this[sourceChapter] = loaded.blocks }
-                                }.onFailure { error -> if (error is CancellationException) throw error }
+                                loadScrollChapter(sourceChapter, renderStore, renderGeneration)
                             }
                             Box(Modifier.fillMaxWidth().height(with(density) { viewport.height.toDp() }), contentAlignment = Alignment.Center) {
                                 Text("正在读取 ${sourceChapterData.title}", color = muted, fontSize = 13.sp)
                             }
                         } else itemsIndexed(renderPages.getOrNull(sourceChapter).orEmpty(), key = { index, _ -> "$sourceChapter:$index" }) { index, page ->
-                            if (page.imageIndex >= 0) {
+                            if (sourceChapter !in renderDocument.readyChapters) {
+                                LaunchedEffect(renderStore, sourceChapter, renderGeneration) {
+                                    loadScrollChapter(sourceChapter, renderStore, renderGeneration)
+                                }
+                                // Preserve measured block heights while restoring an evicted chapter.
+                                // Replacing a whole chapter with one row would move every later anchor.
+                                val height = scrollBlockHeights[sourceChapter to index] ?: viewport.height
+                                Box(Modifier.fillMaxWidth().height(with(density) { height.coerceAtLeast(1).toDp() }))
+                            } else if (page.imageIndex >= 0) {
                                 val image = sourceChapterData.inlineImages[page.imageIndex]
                                 val color = annotations.lastOrNull { it.bookId == book.id && it.chapterIndex == sourceChapter && it.imagePath == image.path && it.characterOffset == page.start && it.kind != AnnotationKind.BOOKMARK }?.color?.let(::Color)
                                 ReaderImagePage(PageSource(image.path), textWidth, false, foreground,
                                     onTap = { tapImage(sourceChapter, index, page.start, image.path) }, onLongPress = { inlineImageSelection(sourceChapter, index, page) }, markColor = color,
-                                    modifier = Modifier.then(imageTapObserver).testTag("reader_inline_image_${sourceChapter}_${page.imageIndex}"), description = "正文插图", einkMode = einkMode)
+                                    modifier = Modifier.then(imageTapObserver).onSizeChanged { scrollBlockHeights[sourceChapter to index] = it.height }
+                                        .testTag("reader_inline_image_${sourceChapter}_${page.imageIndex}"), description = "正文插图", einkMode = einkMode)
                             } else ReaderSelectableText(rememberReaderAnnotatedPage(renderDocument.text.getOrNull(sourceChapter).orEmpty(), page, book.id, sourceChapter, annotations, highlightQuery,
                                 colors.primaryContainer, settings.nightMode, renderDocument.sourceStyles.getOrNull(sourceChapter), textStyle, spokenRange(sourceChapter),
                                 renderChapters.getOrNull(sourceChapter)?.sourceFootnotes.orEmpty()), textStyle, sourceChapter, index, page.start, selectionReset,
-                                onAction = { selection, kind -> openSelection(selection, kind) }, modifier = Modifier.fillMaxWidth().padding(bottom =
+                                onAction = { selection, kind -> openSelection(selection, kind) }, modifier = Modifier.fillMaxWidth()
+                                    .onSizeChanged { scrollBlockHeights[sourceChapter to index] = it.height }.padding(bottom =
                                     if (readerParagraphGapAfter(renderDocument.text.getOrNull(sourceChapter).orEmpty(), page.end))
                                         with(density) { (textStyle.fontSize.value * (renderDocument.sourceStyles.getOrNull(sourceChapter)
                                             ?.paragraphGapAfter(page.end, settings.paragraphSpacing) ?: settings.paragraphSpacing)).sp.toDp() } else 0.dp),
@@ -1261,7 +1312,7 @@ internal fun ReaderScreen(
                 modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
                 Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val actionSize = Modifier.size(if (showTextSave) 40.dp else 48.dp)
-                    IconButton(onClick = { stopSpeech(); onClose() }, modifier = actionSize) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回书架") }
+                    IconButton(onClick = { closeReader() }, modifier = actionSize) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回书架") }
                     Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     IconButton(onClick = ::toggleBookmark, modifier = actionSize) { Icon(Icons.Outlined.BookmarkBorder, "快速添加书签", tint = if (currentBookmarks.isNotEmpty()) colors.primary else colors.onSurface) }
                     if (editable) IconButton(onClick = {

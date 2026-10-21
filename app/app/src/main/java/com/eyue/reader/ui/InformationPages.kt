@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +29,6 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.eyue.reader.BuildConfig
 import com.eyue.reader.R
 import com.eyue.reader.data.AppUpdateClient
@@ -70,29 +68,6 @@ internal fun openAuthorLink(context: Context, url: String) {
         Text("byonesheart", style = MaterialTheme.typography.titleLarge)
         BrowserLink("GitHub · ERead", AUTHOR_REPOSITORY, "author_repository")
         BrowserLink("B站 · ByOnesHeart", AUTHOR_BILIBILI, "author_bilibili")
-    }
-}
-
-@Composable internal fun SupportContent() {
-    var enlarged by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("如果觉得好用，可以给我点个免费的赞吗？", style = MaterialTheme.typography.titleMedium)
-        BrowserLink("GitHub · ERead", AUTHOR_REPOSITORY, "support_repository")
-        BrowserLink("B站 · ByOnesHeart", AUTHOR_BILIBILI, "support_bilibili")
-        HorizontalDivider()
-        Text("打赏作者", style = MaterialTheme.typography.titleMedium)
-        Text("打赏完全自愿，不影响软件功能", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("微信赞赏码 · 点击查看大图", style = MaterialTheme.typography.bodySmall)
-        Image(painterResource(R.drawable.support_wechat), "微信赞赏码", contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp).clickable { enlarged = true }.testTag("support_wechat"))
-    }
-    if (enlarged) Dialog(onDismissRequest = { enlarged = false }) {
-        Surface(shape = MaterialTheme.shapes.large) {
-            Column(Modifier.padding(12.dp)) {
-                Image(painterResource(R.drawable.support_wechat), "微信赞赏码大图", Modifier.fillMaxWidth().weight(1f, fill = false), contentScale = ContentScale.Fit)
-                TextButton(onClick = { enlarged = false }, modifier = Modifier.align(Alignment.End)) { Text("关闭") }
-            }
-        }
     }
 }
 

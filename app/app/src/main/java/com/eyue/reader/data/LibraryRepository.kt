@@ -14,22 +14,44 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
+import java.security.MessageDigest
 
 class LibraryRepository(private val context: Context) {
     private val stateFile = AtomicFile(File(context.filesDir, "library.json"))
+    private val positionStore = ReadingPositionStore(context)
+    private val catalogueKey = stateFile.baseFile.canonicalPath
+    private data class PositionOwner(val generation: String, val contentKey: String)
+    private data class ContentKey(val book: Book, val key: String)
+    private val contentKeys = mutableMapOf<String, ContentKey>()
+    // Only load()/our successful save can grant this instance ownership. A different instance's
+    // fresh catalogue must never make an older reader's pending position look current.
+    private var observedOwners = emptyMap<String, PositionOwner>()
+    private var observedChapters = emptyMap<String, List<Chapter>>()
     private companion object {
         // AtomicFile needs a shared lock across the UI and background repository instances.
         val stateLock = Any()
+        val catalogues = mutableMapOf<String, Map<String, PositionOwner>>()
     }
 
     fun load(): LibraryState = synchronized(stateLock) {
-        if (!stateFile.baseFile.exists() && !File(stateFile.baseFile.path + ".bak").exists()) return LibraryState()
+        val (state, owners) = readSnapshot()
+        observedOwners = owners
+        catalogues[catalogueKey] = owners
+        val merged = state.copy(books = state.books.map { book ->
+            positionStore.read(book.id, owners.getValue(book.id).generation)?.applyTo(book) ?: book
+        }, readingSeconds = maxOf(state.readingSeconds, positionStore.readingSeconds()))
+        observedChapters = merged.books.associate { it.id to it.chapters }
+        merged
+    }
+
+    private fun readSnapshot(): Pair<LibraryState, Map<String, PositionOwner>> {
+        if (!stateFile.baseFile.exists() && !File(stateFile.baseFile.path + ".bak").exists()) return LibraryState() to emptyMap()
         try {
             val json = JSONObject(stateFile.readFully().toString(Charsets.UTF_8))
             val settings = readSettings(json.optJSONObject("settings") ?: JSONObject())
             val comic = json.optJSONObject("comicSettings")?.let { readSettings(it, ReaderSettings().withDefaultComicMargins()) }
                 ?: settings.withDefaultComicMargins()
-            return LibraryState(
+            val state = LibraryState(
                 books = json.array("books").objects().map(::readBook),
                 annotations = json.array("annotations").objects().map(::readAnnotation),
                 settings = settings,
@@ -49,13 +71,75 @@ class LibraryRepository(private val context: Context) {
                 commonVoiceRoles = if (json.has("commonVoiceRoles")) json.array("commonVoiceRoles").objects().map(BookVoiceRole::fromJson)
                     else defaultCommonVoiceRoles()
             )
+            val generations = json.optJSONObject("readingPositionOwners")
+            val owners = state.books.associate { book ->
+                val key = contentKey(book)
+                val saved = generations?.optJSONObject(book.id)
+                val generation = saved?.takeIf { it.optString("contentKey") == key }?.optString("generation")
+                    ?.takeIf { it.isNotEmpty() } ?: "legacy:$key"
+                book.id to PositionOwner(generation, key)
+            }
+            return state to owners
         } catch (error: Exception) {
             throw IllegalStateException("书架数据无法读取，原文件已保留：${error.message}", error)
         }
     }
 
-    fun save(state: LibraryState): Unit = synchronized(stateLock) {
-        val json = JSONObject().put("version", 13)
+    fun save(state: LibraryState, positionOverrides: Set<String> = emptySet()): Unit = synchronized(stateLock) {
+        val (previousState, previousOwners) = readSnapshot()
+        val previousBooks = previousState.books.associateBy { it.id }
+        val owners = state.books.associate { book ->
+            val key = contentKey(book)
+            val previous = previousOwners[book.id]
+            val explicit = book.id in positionOverrides && observedOwners[book.id] == previous
+            // New content (including chapter-rule migration) and explicit restore/history changes
+            // own their supplied anchor. A new generation makes old sidecars harmless even if
+            // the process stops after committing library.json and before sidecar cleanup.
+            val owner = if (previous?.contentKey == key && !explicit) previous
+                else PositionOwner(UUID.randomUUID().toString(), key)
+            book.id to owner
+        }
+        val merged = state.copy(books = state.books.map { book ->
+            val owner = owners.getValue(book.id)
+            val saved = positionStore.read(book.id, owner.generation)
+            // An explicit restore commits its new owner and anchor together in library.json.
+            // There may be no sidecar yet (including after a crash), so a stale structural
+            // writer must preserve that committed anchor instead of restoring its old copy.
+            val committed = if (previousOwners[book.id] == owner) previousBooks[book.id]?.let(ReadingPosition::from) else null
+            (saved ?: committed)?.applyTo(book) ?: book
+        }, readingSeconds = maxOf(state.readingSeconds, positionStore.readingSeconds()))
+        writeSnapshot(merged, owners)
+        // A structural merge may preserve a newer owner the caller never observed. Only our own
+        // replacement or a previously observed owner can grant subsequent position-write access.
+        observedOwners = owners.filter { (id, owner) -> previousOwners[id] != owner || observedOwners[id] == owner }
+        observedChapters = state.books.filter { it.id in observedOwners }.associate { it.id to it.chapters }
+        catalogues[catalogueKey] = owners
+        contentKeys.keys.retainAll(owners.keys)
+        positionStore.retain(owners.keys)
+    }
+
+    /** Position IO touches only small sidecars; it neither reads nor serializes library.json. */
+    fun saveReadingPositions(books: List<Book>, readingSeconds: Long): Unit = synchronized(stateLock) {
+        val current = catalogues[catalogueKey].orEmpty()
+        books.forEach { book ->
+            val observed = observedOwners[book.id] ?: return@forEach
+            if (current[book.id] != observed || observedChapters[book.id] !== book.chapters ||
+                contentKey(book) != observed.contentKey) return@forEach
+            val position = ReadingPosition.from(book)
+            val saved = positionStore.read(book.id, observed.generation)
+            // A delayed position from another instance cannot move a newer committed anchor back.
+            if (saved == null || position.lastReadAt >= saved.lastReadAt) {
+                if (position != saved) positionStore.write(book.id, observed.generation, position)
+            }
+        }
+        positionStore.saveReadingSeconds(readingSeconds)
+    }
+
+    private fun writeSnapshot(state: LibraryState, owners: Map<String, PositionOwner>) {
+        val generations = JSONObject().apply { owners.forEach { (id, owner) ->
+            put(id, JSONObject().put("generation", owner.generation).put("contentKey", owner.contentKey))
+        } }
+        val json = JSONObject().put("version", 13).put("readingPositionOwners", generations)
             .put("books", JSONArray(state.books.map(::writeBook)))
             .put("annotations", JSONArray(state.annotations.map(::writeAnnotation)))
             .put("settings", writeSettings(state.settings))
@@ -77,6 +161,29 @@ class LibraryRepository(private val context: Context) {
             stateFile.failWrite(output)
             throw error
         }
+    }
+
+    private fun contentKey(book: Book): String {
+        val cached = contentKeys[book.id]
+        if (cached != null && cached.book.chapters === book.chapters && cached.book.contentVersion == book.contentVersion &&
+            cached.book.sourcePath == book.sourcePath && cached.book.sourceUri == book.sourceUri &&
+            cached.book.addedAt == book.addedAt && cached.book.format == book.format && cached.book.mode == book.mode) return cached.key
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun add(value: Any?) {
+            val bytes = value.toString().toByteArray(Charsets.UTF_8)
+            digest.update(bytes.size.toString().toByteArray(Charsets.UTF_8)); digest.update(0.toByte()); digest.update(bytes)
+        }
+        add(book.contentVersion); add(book.sourcePath); add(book.sourceUri); add(book.addedAt); add(book.format); add(book.mode)
+        book.chapters.forEach { chapter ->
+            add(chapter.id); add(chapter.textPath); add(chapter.lazySourcePath); add(chapter.characterCount)
+            chapter.pages.forEach { add(it.path); add(it.pdfPage); add(it.textPath) }
+            chapter.inlineImages.forEach { add(it.offset); add(it.path) }
+        }
+        val key = digest.digest().joinToString("") { "%02x".format(it) }
+        // Progress copies preserve the chapter-list reference, so hashing a layout happens once
+        // per content revision rather than once per reading callback.
+        contentKeys[book.id] = ContentKey(book, key)
+        return key
     }
 
     @Synchronized

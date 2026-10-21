@@ -158,6 +158,52 @@ class CloudDownloadFeedbackRobolectricTest {
         assertEquals("测试上传入口已验证", vm.message)
     }
 
+    @Test fun repeatedInformationRestorePersistsTheLatestCloudPlaceholderPosition() {
+        for (fraction in listOf(.25f, .5f)) {
+            restoreInformation(remote.copy(progress = fraction, characterOffset = (fraction * 100).toInt()))
+            assertEquals(fraction, vm.state.books.single().progress, 0f)
+            assertEquals("Metadata refresh must survive a repository restart", fraction,
+                LibraryRepository(app).load().books.single().progress, 0f)
+        }
+    }
+
+    @Test fun keepingAllConflictingCopiesStillPersistsTheRefreshedPlaceholderPosition() {
+        val oldJob = requireNotNull(vm.viewModelScope.coroutineContext[Job])
+        store.clear()
+        await { oldJob.isCompleted }
+        val local = remote.copy(id = "local-same-title", cloudOnly = false, cloudEnabled = false)
+        LibraryRepository(app).save(LibraryState(books = listOf(local, remote)))
+        vm = ReaderViewModel(app)
+        store.put("reader", vm)
+        await { !vm.loading && vm.cloudConfigured }
+        restoreInformation(remote.copy(progress = .75f, characterOffset = 75), keepLocalId = local.id)
+        assertEquals(.75f, vm.state.books.single { it.id == remote.id }.progress, 0f)
+        val persisted = LibraryRepository(app).load()
+        assertEquals(.75f, persisted.books.single { it.id == remote.id }.progress, 0f)
+        assertFalse(persisted.books.single { it.id == local.id }.cloudOnly)
+    }
+
+    private fun restoreInformation(updated: Book, keepLocalId: String? = null) {
+        val parent = requireNotNull(vm.viewModelScope.coroutineContext[Job])
+        var existing = parent.children.toSet()
+        vm.restoreCloudBookInfo()
+        await { DownloadServiceShadow.pendingList != null }
+        val operations = parent.children.filterNot { it in existing }.toList()
+        DownloadServiceShadow.pendingList!!.also {
+            DownloadServiceShadow.pendingList = null
+            it.resumeWith(Result.success(listOf(CloudBookInfo(updated, emptyList(), ReaderSettings(), null, 1234, "metadata", 0, "", emptyList()))))
+        }
+        await { operations.all { it.isCompleted } }
+        if (keepLocalId != null) {
+            assertNotNull(vm.pendingCloudRestore)
+            existing = parent.children.toSet()
+            vm.resolveCloudRestoreSelections(mapOf(updated.id to CloudRestoreSelection(setOf(keepLocalId), true)), true)
+            val resolution = parent.children.filterNot { it in existing }.toList()
+            await { resolution.all { it.isCompleted } }
+        }
+        assertNull(vm.message)
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
         while (System.nanoTime() < deadline) {
@@ -174,6 +220,10 @@ class CloudDownloadFeedbackRobolectricTest {
         @Implementation fun account(): String = ACCOUNT
         @Implementation fun serverUrl(): String = "https://dav.example.invalid/"
         @Implementation fun identity(): String = ACCOUNT
+
+        @Suppress("UNUSED_PARAMETER")
+        @Implementation fun catalogBookIds(expectedIdentity: String, continuation: Continuation<Set<String>>): Any =
+            setOf("download-feedback")
 
         @Suppress("UNUSED_PARAMETER")
         @Implementation fun list(expectedIdentity: String?, continuation: Continuation<List<CloudBookInfo>>): Any {

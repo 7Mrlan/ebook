@@ -110,6 +110,68 @@ class ReaderPageProgressRobolectricTest {
         assertEquals("本章 1 / 1 页", readerPageProgress(all, 2, 1, 4).label)
     }
 
+    @Test fun textPageLookupReadsLogarithmicallyInLargeMixedChapter() {
+        val textPageCount = 65_536
+        val raw = buildList {
+            repeat(textPageCount) { index ->
+                if (index == 100) {
+                    add(ReaderTextPage(index * 10, index * 10, 0))
+                    add(ReaderTextPage(index * 10, index * 10, 1))
+                }
+                add(ReaderTextPage(index * 10, (index + 1) * 10))
+            }
+            add(ReaderTextPage(textPageCount * 10, textPageCount * 10, 2))
+            add(ReaderTextPage(textPageCount * 10, textPageCount * 10, 3))
+        }
+        val pages = CountingList(raw)
+        val chapters = mapOf(0 to pages)
+        val offsets = listOf(-1, 0, 9, 10, 999, 1_000, 1_001, textPageCount * 5,
+            textPageCount * 10 - 1, textPageCount * 10, Int.MAX_VALUE)
+        offsets.forEach { offset ->
+            val expected = raw.indexOfLast { it.imageIndex < 0 && it.start <= offset }.coerceAtLeast(0)
+            pages.reads = 0
+            assertEquals("offset=$offset", "本章 ${expected + 1} / ${raw.size} 页",
+                readerPageProgress(chapters, 1, 0, offset).label)
+            assertTrue("offset=$offset inspected ${pages.reads} pages; a lookup must not scan the chapter",
+                pages.reads <= 40)
+        }
+    }
+
+    @Test fun mixedPageLookupPreservesTextBoundariesAndMissingImageFallback() {
+        // Only start is ordered. Image identities need not be ordered, and the first match wins.
+        val pages = listOf(ReaderTextPage(0, 10), ReaderTextPage(10, 10, 7),
+            ReaderTextPage(10, 10, 3), ReaderTextPage(10, 20),
+            ReaderTextPage(20, 20, 7), ReaderTextPage(20, 20, 1))
+        val chapters = mapOf(0 to pages)
+        listOf(-1, 0, 9, 10, 19, 20, Int.MAX_VALUE).forEach { offset ->
+            val expected = pages.indexOfLast { it.imageIndex < 0 && it.start <= offset }.coerceAtLeast(0)
+            val label = "本章 ${expected + 1} / ${pages.size} 页"
+            assertEquals("text at offset=$offset", label, readerPageProgress(chapters, 1, 0, offset).label)
+            assertEquals("missing image at offset=$offset", label,
+                readerPageProgress(chapters, 1, 0, offset, imageIndex = 99).label)
+        }
+        assertEquals("本章 2 / 6 页", readerPageProgress(chapters, 1, 0, 20, imageIndex = 7).label)
+        assertEquals("本章 3 / 6 页", readerPageProgress(chapters, 1, 0, 10, imageIndex = 3).label)
+        assertEquals("本章 6 / 6 页", readerPageProgress(chapters, 1, 0, 20, imageIndex = 1).label)
+    }
+
+    @Test fun chaptersWithoutTextKeepTheFirstPageFallback() {
+        val pages = listOf(ReaderTextPage(0, 0, 4), ReaderTextPage(0, 0, 2))
+        assertEquals("本章 1 / 2 页", readerPageProgress(mapOf(0 to pages), 1, 0, 0).label)
+        assertEquals("本章 1 / 2 页", readerPageProgress(mapOf(0 to pages), 1, 0, 1, imageIndex = 99).label)
+        assertEquals("本章 2 / 2 页", readerPageProgress(mapOf(0 to pages), 1, 0, 0, imageIndex = 2).label)
+        assertEquals("本章页数计算中", readerPageProgress(mapOf(0 to emptyList()), 1, 0, 0).label)
+    }
+
+    private class CountingList<T>(private val values: List<T>) : AbstractList<T>() {
+        var reads = 0
+        override val size: Int get() = values.size
+        override fun get(index: Int): T {
+            reads++
+            return values[index]
+        }
+    }
+
     @Test fun actualInlineImagePaginationUsesOneSeparateScreenPage() = runBlocking {
         val text = "Opening paragraph.\n" + "Body text beside the harbor.\n".repeat(30)
         val original = book(text)

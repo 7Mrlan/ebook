@@ -49,9 +49,10 @@ class SettingsNavigationRobolectricTest {
 
     @Test fun mainSettingsUseCompactEntriesWithInlineDisplayChoicesWithoutServiceForms() {
         compose.setContent { MaterialTheme { SettingsScreen(LibraryState(), {}, {}, {}, {}) } }
-        listOf("theme", "speech", "cloud", "cache", "feedback", "support", "about").forEach {
+        listOf("theme", "speech", "cloud", "cache", "feedback", "about").forEach {
             compose.onNodeWithTag("settings_$it").assertExists()
         }
+        compose.onNodeWithTag("settings_support").assertDoesNotExist()
         compose.onNodeWithTag("speech_engine_toggle").assertDoesNotExist()
         compose.onNodeWithTag("cloud_open_account").assertDoesNotExist()
         compose.onNodeWithTag("settings_clear_history").assertDoesNotExist()
@@ -108,7 +109,7 @@ class SettingsNavigationRobolectricTest {
         compose.runOnIdle { assertEquals(1, speech); assertEquals(1, history) }
     }
 
-    @Test fun aboutPoliciesAndAuthorSupportFeedbackPagesContainTheirActualContent() {
+    @Test fun aboutPoliciesAndAuthorFeedbackPagesContainTheirActualContent() {
         compose.setContent { MaterialTheme { SettingsScreen(LibraryState(), {}, {}, {}, {}) } }
         compose.onNodeWithTag("settings_about").performScrollTo().performClick()
         compose.onNodeWithText("版本 ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
@@ -130,9 +131,12 @@ class SettingsNavigationRobolectricTest {
         compose.onNodeWithTag("feedback_bilibili").assertIsDisplayed()
         compose.onNodeWithTag("feedback_github").assertIsDisplayed()
         compose.onNodeWithTag("settings_back").performClick()
-        compose.onNodeWithTag("settings_support").performScrollTo().performClick()
-        compose.onNodeWithTag("settings_subpage_header").assertTextContains("支持作者", substring = true)
-        compose.onNodeWithTag("support_wechat").assertExists()
+        compose.onNodeWithTag("settings_support").assertDoesNotExist()
+        compose.onNodeWithTag("settings_about").performScrollTo().performClick()
+        compose.onNodeWithTag("settings_about_author").performScrollTo().performClick()
+        compose.onNodeWithText("byonesheart").assertIsDisplayed()
+        compose.onNodeWithTag("author_repository").assertExists()
+        compose.onNodeWithTag("author_bilibili").assertExists()
     }
 
     @Test fun deviceChoicesCommitOnlyExplicitChanges() {

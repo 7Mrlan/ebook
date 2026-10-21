@@ -1,5 +1,7 @@
 package com.eyue.reader.ui
 
+import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -635,18 +637,51 @@ private const val UNGROUPED_FILTER = "@ungrouped"
     }
 }
 
+internal data class BookCoverIdentity(
+    val path: String?, val cloudOnly: Boolean, val contentVersion: Int, val cloudBackupAt: Long
+)
+
+internal val LocalBookCoverCache = staticCompositionLocalOf<BookCoverBitmapCache?> { null }
+
+internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
+    private data class SourceStamp(val modified: Long, val length: Long)
+    private data class Entry(val stamp: SourceStamp, val bitmap: Bitmap)
+    private val entries = object : LruCache<BookCoverIdentity, Entry>(maxBytes) {
+        override fun sizeOf(key: BookCoverIdentity, value: Entry) = value.bitmap.allocationByteCount
+        // Evicted bitmaps can still be drawn by a composed Image. Let GC release them safely.
+    }
+
+    fun peek(identity: BookCoverIdentity): Bitmap? = entries.get(identity)?.bitmap
+
+    // Called on Dispatchers.IO only: filesystem metadata and decoding must never block composition.
+    fun load(identity: BookCoverIdentity): Bitmap? {
+        val file = identity.path?.let { java.io.File(it) } ?: return null
+        val cached = entries.get(identity)
+        if (!file.exists()) return cached?.bitmap
+        val stamp = SourceStamp(file.lastModified(), file.length())
+        if (cached != null && cached.stamp == stamp) return cached.bitmap
+        val decoded = BitmapLoader.decodeThumbnail(file) ?: return null
+        val bitmap = if (identity.cloudOnly) try { cloudBookCover(decoded) } finally { decoded.recycle() } else decoded
+        // Only the short LruCache operations synchronize; decoding never holds the cache lock.
+        entries.put(identity, Entry(stamp, bitmap))
+        return bitmap
+    }
+}
+
 @Composable fun BookCover(book: Book, modifier: Modifier = Modifier, onCloud: (() -> Unit)? = null,
     cloudBusy: Boolean = false, cloudInProgress: Boolean = false, cloudTaskLabel: String = "", cloudFraction: Float? = null,
     onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false) {
-    val bitmap by produceState<android.graphics.Bitmap?>(null, book.coverPath, book.cloudOnly) {
-        value = null
-        value = withContext(Dispatchers.IO) {
-            book.coverPath?.let { path ->
-                BitmapLoader.decodeThumbnail(java.io.File(path))?.let { cover ->
-                    if (book.cloudOnly) try { cloudBookCover(cover) } finally { cover.recycle() } else cover
-                }
-            }
+    val suppliedCache = LocalBookCoverCache.current
+    val cache = suppliedCache ?: remember { BookCoverBitmapCache() }
+    val identity = remember(book.coverPath, book.cloudOnly, book.contentVersion, book.cloudBackupAt) {
+        BookCoverIdentity(book.coverPath, book.cloudOnly, book.contentVersion, book.cloudBackupAt)
+    }
+    // A new source must not display the previous book's bitmap while its IO is pending.
+    val bitmap = key(cache, identity) {
+        val image by produceState(cache.peek(identity), cache, identity) {
+            value = withContext(Dispatchers.IO) { cache.load(identity) }
         }
+        image
     }
     val colors = listOf(Color(0xFF63705D), Color(0xFF7F8972), Color(0xFF6E8290), Color(0xFF9A816A))
     val base = colors[(book.title.hashCode() and Int.MAX_VALUE) % colors.size]
