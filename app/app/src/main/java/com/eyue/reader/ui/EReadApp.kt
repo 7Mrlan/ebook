@@ -50,7 +50,27 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
     val systemDark = isSystemInDarkTheme()
     SideEffect { vm.updateSystemTheme(systemDark) }
     val dark = vm.state.themeMode.isDark(systemDark)
-    MaterialTheme(colorScheme = if (vm.state.einkMode) einkAppColors(dark) else if (dark) DarkAppColors else LightAppColors) {
+    val motionEnabled = rememberAppMotionEnabled(vm.state.einkMode)
+    val appearanceMotion = rememberAppThemeMotion(motionEnabled)
+    val themeView = LocalView.current
+    val changeNight: (ThemeMode) -> Unit = { value ->
+        if (vm.state.themeMode != value) appearanceMotion.change(themeView, vm.state.appSkin, motionEnabled) { vm.setThemeMode(value) }
+        else if (appearanceMotion.hasPendingChange) appearanceMotion.cancel()
+    }
+    val toggleNight = { changeNight(if (dark) ThemeMode.LIGHT else ThemeMode.DARK) }
+    val changeSkin: (AppSkin) -> Unit = { value ->
+        if (vm.state.appSkin != value) appearanceMotion.change(themeView, value, motionEnabled) { vm.setAppSkin(value) }
+        else if (appearanceMotion.hasPendingChange) appearanceMotion.cancel()
+    }
+    val changeReaderSettings: (ReaderSettings) -> Unit = remember(vm, appearanceMotion, motionEnabled) {
+        { next ->
+            if (next.nightMode != vm.state.settings.nightMode) {
+                appearanceMotion.change(themeView, vm.state.appSkin, motionEnabled) { vm.settings(next) }
+            } else vm.settings(next)
+        }
+    }
+    EReadTheme(vm.state.appSkin, dark, vm.state.einkMode, motionEnabled) {
+      AppThemeMotionHost(appearanceMotion) {
         val state = vm.state.withResolvedTheme(systemDark)
         val settings = vm.readerSettings.copy(nightMode = dark)
         val density = LocalDensity.current
@@ -183,7 +203,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 ReaderScreen(book, settings, vm.readerAnnotations(book.id),
                     onClose = ::closeReader,
                     onProgress = { chapter, page, offset, progress, imagePath -> vm.progress(chapter, page, offset, progress, book.id, imagePath) },
-                    onSettings = vm::settings,
+                    onSettings = changeReaderSettings,
                     onAddAnnotation = vm::annotate, onDeleteAnnotation = vm::deleteAnnotation,
                     onImportFont = ::importFont, volumeEvents = volumeEvents,
                     onEditTxt = vm::editTxt, onChapterRules = { showChapterRules = true }, onImportBackground = ::importBackground,
@@ -220,22 +240,12 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             }
         } else {
             Scaffold(containerColor = Paper, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                    listOf("阅读" to Icons.AutoMirrored.Outlined.MenuBook, "书架" to Icons.Outlined.LibraryBooks,
-                        "设置" to Icons.Outlined.Tune).forEachIndexed { i, entry ->
-                        NavigationBarItem(selected = tab == i, onClick = { tab = i },
-                            icon = { Icon(entry.second, entry.first, Modifier.size(23.dp)) },
-                            label = { Text(entry.first, fontSize = 11.sp) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = Olive,
-                                selectedTextColor = Olive, indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                                unselectedIconColor = Muted, unselectedTextColor = Muted))
-                    }
-                }
+                AppNavigationBar(tab) { tab = it }
             }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
                     Column(Modifier.fillMaxSize().widthIn(max = 720.dp)) {
                         if (tab != 2) ModeTabs(vm.mode, { vm.mode = it }, { showNotes = true }, { showImport = true },
-                            importEnabled = !vm.loading, nightMode = dark, onToggleNight = vm::toggleNightMode)
+                            importEnabled = !vm.loading, nightMode = dark, onToggleNight = toggleNight)
                         if (vm.loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Olive) }
                         } else {
@@ -284,13 +294,14 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                             aiSpeechProfiles = vm.aiSpeechProfiles, onSelectAiSpeechProfile = vm::selectAiSpeechProfile,
                                             onSaveAiSpeechProfile = vm::saveAiSpeechProfile,
                                             onTestAiSpeechConnection = vm::testAiSpeechConnection,
-                                            onThemeMode = vm::setThemeMode, onClearAiSpeechCaches = vm::clearAiSpeechCaches,
+                                            onThemeMode = changeNight, onClearAiSpeechCaches = vm::clearAiSpeechCaches,
                                             onTestCloudDraftConnection = vm::testCloudDraftConnection,
                                             onAiSpeechFallback = vm::setAiSpeechFallback,
                                             onBookVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
                                             onCleanup = vm::cleanupLibrary, speechCacheRevision = vm.aiSpeechCacheRevision,
                                             meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
-                                            onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage)
+                                            onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage,
+                                            onAppSkin = changeSkin)
                                     }
                                 }
                             }
@@ -302,7 +313,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         if (showImport) {
             ModalBottomSheet(onDismissRequest = { showImport = false }, containerColor = Paper) {
                 Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp)) {
-                    Text("把故事带进来", fontFamily = FontFamily.Serif, fontSize = 26.sp)
+                    Text("导入书籍", style = MaterialTheme.typography.titleLarge)
                     Text("优先直接读取原文件，仅保存必要的阅读缓存", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
                     ImportOption(Icons.Outlined.Description, "导入文件", "EPUB、TXT、MOBI、PDF、图片 · 自动分类，支持多选") {
                         selectedImportMode = vm.mode; showImport = false; tab = 1
@@ -353,43 +364,31 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             onCancel = { leavingDraftIds = emptyList() },
             preparing = leavingDraftIds.any { it in vm.editingBookIds && it !in vm.bookSaveProgress })
     }
+    }
 }
 
 @Composable internal fun ModeTabs(mode: LibraryMode, onMode: (LibraryMode) -> Unit, onNotes: () -> Unit,
     onImport: () -> Unit = {}, importEnabled: Boolean = true, nightMode: Boolean = false, onToggleNight: () -> Unit = {}) {
-    Row(Modifier.padding(start = 24.dp, end = 16.dp, top = 8.dp).fillMaxWidth().height(48.dp).testTag("mode_tabs"),
+    Row(Modifier.padding(start = 24.dp, end = 16.dp, top = 8.dp).fillMaxWidth().height(56.dp).testTag("mode_tabs"),
         verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(13.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(4.dp)) {
-            listOf(LibraryMode.NOVEL to "小说", LibraryMode.COMIC to "漫画").forEach { (value, label) ->
-                val selected = mode == value
-                Row(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent).clickable { onMode(value) },
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Icon(if (value == LibraryMode.NOVEL) Icons.AutoMirrored.Outlined.MenuBook else Icons.Outlined.AutoStories,
-                        null, Modifier.size(16.dp), tint = if (selected) Olive else Muted)
-                    Text(label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) Olive else Muted, modifier = Modifier.padding(start = 7.dp))
-                }
-            }
-        }
+        LibraryModeSwitch(mode, onMode, Modifier.weight(1f))
         IconButton(onClick = onToggleNight, modifier = Modifier.testTag("top_night_mode")) {
-            Icon(if (nightMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+            Icon(if (nightMode) appIcon(AppIcon.SUN) else appIcon(AppIcon.MOON),
                 if (nightMode) "切换到日间模式" else "切换到夜间模式", tint = Ink)
         }
         IconButton(onClick = onNotes, modifier = Modifier.testTag("notebook_entry")) {
-            Icon(Icons.Outlined.Bookmarks, "书签与笔记", tint = Ink)
+            Icon(appIcon(AppIcon.BOOKMARK), "书签与笔记", tint = Ink)
         }
         IconButton(onClick = onImport, enabled = importEnabled, modifier = Modifier.testTag("top_import")) {
-            Icon(Icons.Outlined.Add, "导入书籍", tint = if (importEnabled) Ink else Muted)
+            Icon(appIcon(AppIcon.ADD), "导入书籍", tint = if (importEnabled) Ink else Muted)
         }
     }
 }
 
 @Composable private fun ImportOption(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surface).clickable(onClick = onClick).padding(17.dp),
+    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(appShape(14.dp)).background(MaterialTheme.colorScheme.surface).clickable(onClick = onClick).padding(17.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Olive, modifier = Modifier.size(22.dp)) }
+        Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.secondaryContainer, appShape(11.dp)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Olive, modifier = Modifier.size(22.dp)) }
         Column(Modifier.weight(1f).padding(start = 14.dp)) { Text(title, fontSize = 15.sp); Text(subtitle, color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp)) }
         Icon(Icons.Outlined.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
     }

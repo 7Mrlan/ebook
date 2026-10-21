@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.eyue.reader.data.ConsentStore
+import com.eyue.reader.data.AppSkin
 
 @Composable
 internal fun ConsentGate(onExit: () -> Unit, content: @Composable () -> Unit) {
@@ -29,7 +30,7 @@ internal fun ConsentGate(onExit: () -> Unit, content: @Composable () -> Unit) {
     var document by remember { mutableStateOf<String?>(null) }
     var saveFailed by remember { mutableStateOf(false) }
     BackHandler { if (document != null) document = null else onExit() }
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkAppColors else LightAppColors) {
+    EReadTheme(AppSkin.EDITORIAL, isSystemInDarkTheme(), eink = false, motion = false) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 if (document != null) {

@@ -65,6 +65,7 @@ class LibraryRepository(private val context: Context) {
                 cloudIdentity = json.nullableString("cloudIdentity"),
                 speechEngine = enumValue(json.optString("speechEngine"), SpeechEngine.SYSTEM),
                 themeMode = enumValue(json.optString("themeMode"), if (settings.nightMode) ThemeMode.DARK else ThemeMode.LIGHT),
+                appSkin = enumValue(json.optString("appSkin"), AppSkin.EDITORIAL),
                 aiSpeechFallback = json.optBoolean("aiSpeechFallback", false),
                 einkMode = json.optBoolean("einkMode", false),
                 tabletDualPage = json.optBoolean("tabletDualPage", false),
@@ -150,6 +151,7 @@ class LibraryRepository(private val context: Context) {
             .put("readingSeconds", state.readingSeconds).put("cloudAutoBackup", state.cloudAutoBackup)
             .put("cloudAutoBackupMetered", state.cloudAutoBackupMetered).put("cloudIdentity", state.cloudIdentity)
             .put("speechEngine", state.speechEngine.name).put("themeMode", state.themeMode.name)
+            .put("appSkin", state.appSkin.name)
             .put("aiSpeechFallback", state.aiSpeechFallback)
             .put("einkMode", state.einkMode).put("tabletDualPage", state.tabletDualPage)
             .put("commonVoiceRoles", JSONArray(state.commonVoiceRoles.map { it.toJson() }))

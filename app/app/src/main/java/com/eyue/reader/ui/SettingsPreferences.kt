@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +62,8 @@ private enum class SettingsPage(val title: String) {
     onCleanup: ((LibraryCleanupKind, Boolean) -> Unit)? = null, speechCacheRevision: Int = 0,
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
-    onCheckUpdate: (suspend () -> AppUpdateResult)? = null) {
+    onCheckUpdate: (suspend () -> AppUpdateResult)? = null,
+    onAppSkin: (AppSkin) -> Unit = {}) {
     // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
     var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
         save = { stack -> stack.map { it.name } },
@@ -69,6 +71,7 @@ private enum class SettingsPage(val title: String) {
     )) { mutableStateOf(emptyList<SettingsPage>()) }
     var cleanup by remember { mutableStateOf<LibraryCleanupKind?>(null) }
     val page = pages.lastOrNull()
+    val pageStates = rememberSaveableStateHolder()
     val context = LocalContext.current
     val cleanupUsage by produceState<Result<LibraryCleanupUsage>?>(null, state, speechCacheRevision, page == SettingsPage.CACHE) {
         value = if (page != SettingsPage.CACHE) null else try {
@@ -87,11 +90,17 @@ private enum class SettingsPage(val title: String) {
             }
             Text(page.title, style = MaterialTheme.typography.titleMedium)
         }
+        // Each destination owns its scroll anchor. Reusing the home offset can hide
+        // the first actions on a shorter child page after adding appearance choices.
+        pageStates.SaveableStateProvider(page?.name ?: "settings_home") {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             when (page) {
                 null -> {
+                    Text("设置", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
                     SettingsCard {
+                        AppSkinSelector(state.appSkin, state.settings.nightMode, onAppSkin)
+                        SettingsSeparator()
                         Column(Modifier.fillMaxWidth().padding(16.dp).testTag("settings_theme")) {
                             Text("夜间模式", style = MaterialTheme.typography.titleSmall)
                             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -177,6 +186,7 @@ private enum class SettingsPage(val title: String) {
                 SettingsPage.CHANGELOG -> CurrentChangelogContent()
             }
         }
+        }
     }
     cleanup?.let { kind ->
         CleanupDialog(cleanupTitle(kind) + "？", when (kind) {
@@ -222,7 +232,8 @@ private fun cleanupTag(kind: LibraryCleanupKind) = "settings_clear_" + when (kin
 }
 
 @Composable private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface), content = content)
+    val shape = appShape(12.dp)
+    Column(Modifier.fillMaxWidth().appPanel(shape, MaterialTheme.colorScheme.surface).clip(shape), content = content)
 }
 
 @Composable private fun SettingsSeparator() = HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 16.dp))

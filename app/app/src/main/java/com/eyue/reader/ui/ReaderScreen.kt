@@ -1314,7 +1314,7 @@ internal fun ReaderScreen(
                     val actionSize = Modifier.size(if (showTextSave) 40.dp else 48.dp)
                     IconButton(onClick = { closeReader() }, modifier = actionSize) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回书架") }
                     Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                    IconButton(onClick = ::toggleBookmark, modifier = actionSize) { Icon(Icons.Outlined.BookmarkBorder, "快速添加书签", tint = if (currentBookmarks.isNotEmpty()) colors.primary else colors.onSurface) }
+                    QuickBookmarkAction(currentBookmarks.isNotEmpty(), ::toggleBookmark, actionSize)
                     if (editable) IconButton(onClick = {
                         openTxtEditor(ReaderSelectedPassage(chapterIndex, pageIndex, 0, currentText.length, currentText))
                     }, enabled = document != null && !reflowing && !restoring && !textEditBusy, modifier = actionSize) { Icon(Icons.Outlined.Edit, "编辑当前章节") }
@@ -1341,12 +1341,12 @@ internal fun ReaderScreen(
                     IconButton(onClick = { jumpChapter(-1) }, enabled = chapterIndex > 0 && !reflowing && !restoring) {
                         Icon(Icons.Outlined.SkipPrevious, "上一章", Modifier.size(22.dp))
                     }
-                    Slider(progressDraft ?: if (!raster) progress else if (totalPages <= 1) 0f else (globalPage - 1).toFloat() / (totalPages - 1),
+                    ReaderProgressSlider(progressDraft ?: if (!raster) progress else if (totalPages <= 1) 0f else (globalPage - 1).toFloat() / (totalPages - 1),
                         onValueChange = { highlightQuery = ""; pauseSpeechForNavigation(); progressDraft = it }, onValueChangeFinished = {
                             progressDraft?.let(::seekProgress)
                             progressDraft = null
                         }, enabled = (!raster || totalPages > 1) && !reflowing && !restoring,
-                        modifier = Modifier.weight(1f).height(36.dp).testTag("reader_progress").semantics { contentDescription = "全书阅读进度" })
+                        modifier = Modifier.weight(1f).height(56.dp).testTag("reader_progress").semantics { contentDescription = "全书阅读进度" })
                     IconButton(onClick = { jumpChapter(1) }, enabled = chapterIndex < book.chapters.lastIndex && !reflowing && !restoring) {
                         Icon(Icons.Outlined.SkipNext, "下一章", Modifier.size(22.dp))
                     }
