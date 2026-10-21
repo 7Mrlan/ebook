@@ -15,3 +15,7 @@
 | [release/](release/) | 两端共用的安装包、说明文档、更新清单、图标和宣传素材。 |
 
 Windows 开发请先阅读 [Windows 端开发交接](release/docs/windows-handoff.md)；Android 构建与发布见 [GitHub 发布说明](release/docs/github-publish.md)。仓库许可证见 [LICENSE](LICENSE)。
+
+## 开发记录
+
+性能、交互与代码质量问题统一记录在 [修复台账](docs/performance/README.md)，包含原始审查证据、修复顺序、当前状态和验收限制。修改前请先阅读 [项目开发约定](AGENTS.md)，完成后更新对应记录。
