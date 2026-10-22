@@ -1,0 +1,29 @@
+{
+  "date": "2026-10-22",
+  "branch": "fix/cloud-backup-incremental",
+  "baseline": "af9048b",
+  "tasks": [
+    ":app:testDebugUnitTest",
+    ":app:assembleDebug",
+    ":app:assembleDebugAndroidTest"
+  ],
+  "result": "BUILD SUCCESSFUL",
+  "suites": 134,
+  "tests": 994,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 3,
+  "passed": 991,
+  "device": {
+    "serial": "emulator-5554",
+    "api": 36,
+    "class": "com.eyue.reader.data.cloud.CloudResourceDigestDeviceTest",
+    "tests": 3,
+    "passed": 3,
+    "hardware_phone": false
+  },
+  "code_commits": [
+    "652d2cb",
+    "820e73d"
+  ]
+}

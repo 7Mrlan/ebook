@@ -16,6 +16,6 @@
 
 ## 验证
 
-从 `app/` 执行 `./gradlew :app:testDebugUnitTest --console=plain`。需要 JDK 17+ 与 Android SDK 35；本机可使用 Android Studio 内的 JBR 21。基线为 122 个套件、910 个用例，907 通过、3 个可选真实 MOBI 语料测试跳过。
+从 `app/` 执行 `./gradlew :app:testDebugUnitTest --console=plain`。需要 JDK 17+ 与 Android SDK 35；本机可使用 Android Studio 内的 JBR 21。历史基线为 122 个套件、910 个用例，907 通过、3 个可选真实 MOBI 语料测试跳过；后续结果以 `docs/performance/` 对应批次记录及 `app/app/build/test-results/testDebugUnitTest/` 为准，不能沿用历史数字声称新改动通过。
 
 设备端交互与帧率验收单独记录；Robolectric 测试不能代替真机帧时间或堆驻留测量。
