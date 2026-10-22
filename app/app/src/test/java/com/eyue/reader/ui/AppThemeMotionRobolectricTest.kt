@@ -1,6 +1,7 @@
 package com.eyue.reader.ui
 
 import android.view.View
+import androidx.compose.ui.geometry.Offset
 import com.eyue.reader.data.AppSkin
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -14,6 +15,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AppThemeMotionRobolectricTest {
+    @Test fun aNewTouchSettlesThePendingThemeWithoutWaitingForCaptureOrReapplyingItLater() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val completion = CompletableDeferred<Unit>()
+        val applied = mutableListOf<AppSkin>()
+        val motion = AppThemeMotion(scope) { completion.await(); null }
+        try {
+            val view = View(RuntimeEnvironment.getApplication())
+            motion.change(view, AppSkin.PIXEL, true) { applied += AppSkin.PIXEL }
+            assertTrue(applied.isEmpty())
+            motion.recordTouch(Offset(12f, 24f))
+            assertEquals("The old frame must not hide a new interaction", listOf(AppSkin.PIXEL), applied)
+            assertFalse(motion.hasPendingChange)
+            completion.complete(Unit)
+            yield()
+            assertEquals(listOf(AppSkin.PIXEL), applied)
+        } finally { motion.cancel(); completion.complete(Unit); scope.cancel() }
+    }
+
     @Test fun rapidChoicesSerializeUncancellableCapturesAndOnlyApplyTheLatestChoice() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val completion = Channel<Unit>(Channel.UNLIMITED)

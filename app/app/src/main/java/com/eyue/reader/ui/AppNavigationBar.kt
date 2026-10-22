@@ -14,29 +14,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.AppSkin
-import kotlin.math.floor
 
 @Composable internal fun AppNavigationBar(selected: Int, onSelect: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val motion = LocalAppMotionEnabled.current
     val skin = LocalAppSkin.current
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     Column(Modifier.fillMaxWidth().background(colors.background).navigationBarsPadding()) {
         HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = colors.outlineVariant)
         BoxWithConstraints(Modifier.fillMaxWidth().height(68.dp)) {
             val cell = maxWidth / 3
             val spec: FiniteAnimationSpec<androidx.compose.ui.unit.Dp> = when {
                 !motion -> snap()
-                skin == AppSkin.PIXEL -> tween(260, easing = Easing { floor(it * 6) / 6 })
+                skin == AppSkin.PIXEL -> tween(260, easing = FastOutSlowInEasing)
                 else -> spring(dampingRatio = .8f, stiffness = 500f)
             }
             val position by animateDpAsState(cell * (selected.coerceIn(0, 2) + .5f) - 11.dp, spec, label = "navigation-indicator")
-            Box(Modifier.offset { IntOffset(position.roundToPx(), 0) }.width(22.dp)
+            Box(Modifier.graphicsLayer { translationX = position.toPx() * direction }.width(22.dp).testTag("navigation_indicator")
                 .height(if (skin == AppSkin.EDITORIAL) 2.dp else 3.dp).background(colors.primary))
             Row(Modifier.fillMaxSize().selectableGroup()) {
                 listOf(Triple("阅读", AppIcon.READ, 0), Triple("书架", AppIcon.LIBRARY, 1), Triple("设置", AppIcon.SETTINGS, 2)).forEach { (label, glyph, index) ->

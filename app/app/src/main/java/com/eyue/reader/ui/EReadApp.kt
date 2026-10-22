@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
@@ -83,6 +84,9 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 Density(density.density, density.fontScale), direction)
         }
         var tab by rememberSaveable { mutableIntStateOf(0) }
+        // A destination change must never remain hidden behind the previous theme frame,
+        // including semantic/keyboard actions and programmatic import/cloud navigation.
+        LaunchedEffect(tab, vm.mode, vm.activeBookId) { appearanceMotion.finishForInteraction() }
         val tabStates = rememberSaveableStateHolder()
         val coverCache = remember { BookCoverBitmapCache() }
         var query by rememberSaveable { mutableStateOf("") }
@@ -242,10 +246,13 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             Scaffold(containerColor = Paper, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
                 AppNavigationBar(tab) { tab = it }
             }) { padding ->
-                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.fillMaxSize().padding(padding).clipToBounds(), contentAlignment = Alignment.TopCenter) {
                     Column(Modifier.fillMaxSize().widthIn(max = 720.dp)) {
                         if (tab != 2) ModeTabs(vm.mode, { vm.mode = it }, { showNotes = true }, { showImport = true },
                             importEnabled = !vm.loading, nightMode = dark, onToggleNight = toggleNight)
+                        // Descendant graphics layers (covers, press feedback, overscroll) may
+                        // draw outside lazy-list bounds; this viewport owns the chrome boundary.
+                        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("main_page_viewport")) {
                         if (vm.loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Olive) }
                         } else {
@@ -301,10 +308,11 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                             onCleanup = vm::cleanupLibrary, speechCacheRevision = vm.aiSpeechCacheRevision,
                                             meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
                                             onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage,
-                                            onAppSkin = changeSkin)
+                                            onAppSkin = changeSkin, onNavigate = appearanceMotion::finishForInteraction)
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

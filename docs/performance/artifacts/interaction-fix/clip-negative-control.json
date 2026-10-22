@@ -1,0 +1,6 @@
+{
+  "expected_failure": true,
+  "failures": [
+    "java.lang.AssertionError: A scrolled graphics layer must not draw over the fixed header expected:<0> but was:<8610>"
+  ]
+}

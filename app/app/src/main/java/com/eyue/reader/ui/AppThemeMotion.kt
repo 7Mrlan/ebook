@@ -67,6 +67,7 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
     private val captureMutex = Mutex()
     private var generation = 0L
     private var job: Job? = null
+    private var pendingApply: (() -> Unit)? = null
     private val reveal = Animatable(1f)
     private var style by mutableStateOf(AppSkin.EDITORIAL)
     private var origin by mutableStateOf(Offset.Zero)
@@ -75,12 +76,34 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
 
     val hasPendingChange: Boolean get() = job?.isActive == true
 
-    fun recordTouch(point: Offset) { touch = point; touchTime = SystemClock.uptimeMillis() }
+    fun recordTouch(point: Offset) {
+        finishForInteraction()
+        touch = point
+        touchTime = SystemClock.uptimeMillis()
+    }
+
+    /** An old frame must not conceal a new gesture. The latest logical choice still commits
+     * once, even if an uncancellable PixelCopy has not returned; its generation is now stale. */
+    fun finishForInteraction() {
+        if (job == null && pendingApply == null) return
+        generation++
+        job?.cancel()
+        job = null
+        frame = null
+        applyPending()
+    }
+
+    private fun applyPending() {
+        val apply = pendingApply
+        pendingApply = null
+        apply?.invoke()
+    }
 
     fun change(view: View, skin: AppSkin, enabled: Boolean, apply: () -> Unit) {
         val owner = ++generation
         job?.cancel()
-        if (!enabled) { frame = null; apply(); return }
+        pendingApply = apply
+        if (!enabled) { job = null; frame = null; applyPending(); return }
         job = scope.launch {
             var unpresented: Bitmap? = null
             try {
@@ -90,14 +113,14 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
                 currentCoroutineContext().ensureActive()
                 if (owner != generation) return@launch
                 val bitmap = unpresented
-                if (bitmap == null) { frame = null; apply(); return@launch }
+                if (bitmap == null) { frame = null; applyPending(); return@launch }
                 reveal.snapTo(0f)
                 style = skin
                 origin = touch?.takeIf { SystemClock.uptimeMillis() - touchTime < 1_000L }
                     ?: Offset(view.width / 2f, view.height / 3f)
                 frame = ThemeFrame(bitmap)
                 unpresented = null
-                apply()
+                applyPending()
                 withFrameNanos { }
                 val duration = when (skin) { AppSkin.EDITORIAL -> 520; AppSkin.TOON -> 610; AppSkin.PIXEL -> 630 }
                 reveal.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
@@ -110,24 +133,24 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
         }
     }
 
-    fun cancel() { generation++; job?.cancel(); frame = null }
+    fun cancel() { generation++; job?.cancel(); job = null; pendingApply = null; frame = null }
 
     @Composable internal fun Overlay() {
         val current = frame ?: return
         val selected = style
         val point = origin
         val path = remember(current) { Path() }
-        // Stable tile order and geometry are built once per transition, not once per frame.
-        val tiles = remember(current, point) {
-            val cell = viewTileSize(current.bitmap.width, current.bitmap.height)
-            val cols = ceil(current.bitmap.width / cell).toInt()
-            val rows = ceil(current.bitmap.height / cell).toInt()
-            val scaledPoint = Offset(point.x * current.bitmap.width / max(1f, viewportWidth), point.y * current.bitmap.height / max(1f, viewportHeight))
-            (0 until rows).flatMap { y -> (0 until cols).map { x ->
-                Rect(x * cell, y * cell, min((x + 1) * cell, current.bitmap.width.toFloat()), min((y + 1) * cell, current.bitmap.height.toFloat()))
-            } }.sortedBy { rect -> (rect.center - scaledPoint).getDistance() + ((rect.left.toInt() * 17 + rect.top.toInt() * 31) % 29) }
+        // Pixel style is spatial, not a low frame rate. A bounded staircase opens
+        // continuously; row delays are calculated once and the bitmap is drawn only once.
+        val rowDelays = remember(current, point, selected) {
+            if (selected != AppSkin.PIXEL) FloatArray(0) else {
+                val centerY = (point.y / max(1f, viewportHeight)).coerceIn(0f, 1f)
+                val far = max(centerY, 1f - centerY).coerceAtLeast(.001f)
+                FloatArray(32) { row ->
+                    abs((row + .5f) / 32 - centerY) / far * .28f + (row * 7 % 5) * .008f
+                }
+            }
         }
-        val tileCount = remember(current) { intArrayOf(-1) }
         Canvas(Modifier.fillMaxSize()) {
             val p = reveal.value
             if (p >= 1f) return@Canvas
@@ -155,16 +178,15 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
                     path.addOval(Rect(center.x - rx, center.y - ry, center.x + rx, center.y + ry))
                 }
                 AppSkin.PIXEL -> {
-                    val count = (ceil(p * 12) / 12 * tiles.size).toInt().coerceIn(0, tiles.size)
-                    if (tileCount[0] != count) {
-                        path.reset()
-                        val sx = size.width / current.bitmap.width
-                        val sy = size.height / current.bitmap.height
-                        for (i in 0 until count) {
-                            val tile = tiles[i]
-                            path.addRect(Rect(tile.left * sx, tile.top * sy, tile.right * sx + 1, tile.bottom * sy + 1))
-                        }
-                        tileCount[0] = count
+                    path.reset()
+                    val reach = max(center.x, size.width - center.x)
+                    val rowHeight = size.height / rowDelays.size
+                    rowDelays.forEachIndexed { row, delay ->
+                        val t = ((p - delay) / (1f - delay)).coerceIn(0f, 1f)
+                        val extent = reach * t * t * (3 - 2 * t)
+                        if (extent > 0f) path.addRect(Rect(
+                            (center.x - extent).coerceAtLeast(0f), row * rowHeight,
+                            (center.x + extent).coerceAtMost(size.width), (row + 1) * rowHeight))
                     }
                 }
             }
@@ -177,12 +199,11 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
     internal var viewportHeight = 1f
 }
 
-private fun viewTileSize(width: Int, height: Int) = max(1f, max(width / 12f, height / 32f))
-
-@Composable internal fun rememberAppThemeMotion(enabled: Boolean): AppThemeMotion {
+@Composable internal fun rememberAppThemeMotion(enabled: Boolean,
+    capture: suspend (View) -> Bitmap? = ::captureThemeFrame): AppThemeMotion {
     val scope = rememberCoroutineScope()
-    val motion = remember(scope) { AppThemeMotion(scope) }
-    LaunchedEffect(enabled) { if (!enabled) motion.cancel() }
+    val motion = remember(scope) { AppThemeMotion(scope, capture) }
+    LaunchedEffect(enabled) { if (!enabled) motion.finishForInteraction() }
     DisposableEffect(motion) { onDispose { motion.cancel() } }
     return motion
 }

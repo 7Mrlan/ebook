@@ -1,9 +1,13 @@
 package com.eyue.reader.ui
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.eyue.reader.data.AppSkin
@@ -21,6 +25,75 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NativeThemeControlsRobolectricTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun pixelModeIndicatorMovesContinuouslyInsteadOfHoldingSixPositions() {
+        val mode = mutableStateOf(LibraryMode.NOVEL)
+        compose.setContent { EReadTheme(AppSkin.PIXEL, false, false, true) {
+            LibraryModeSwitch(mode.value, { mode.value = it })
+        } }
+        assertContinuousPositions("mode_indicator") { mode.value = LibraryMode.COMIC }
+    }
+
+    @Test fun pixelNavigationIndicatorMovesContinuouslyInsteadOfHoldingSixPositions() {
+        val selected = mutableStateOf(0)
+        compose.setContent { EReadTheme(AppSkin.PIXEL, false, false, true) {
+            AppNavigationBar(selected.value, { selected.value = it })
+        } }
+        assertContinuousPositions("navigation_indicator") { selected.value = 2 }
+    }
+
+    private fun assertContinuousPositions(tag: String, change: () -> Unit) {
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle(change)
+        val positions = (0 until 18).map {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithTag(tag).getUnclippedBoundsInRoot().left.value
+        }.distinct()
+        assertTrue("Continuous motion must not hold six coarse positions: $positions", positions.size > 10)
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test fun rtlReducedMotionPlacesIndicatorsInTheSelectedLogicalSlots() {
+        val mode = mutableStateOf(LibraryMode.NOVEL)
+        val tab = mutableStateOf(0)
+        compose.setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            EReadTheme(AppSkin.PIXEL, false, false, false) {
+                Column {
+                    LibraryModeSwitch(mode.value, { mode.value = it })
+                    AppNavigationBar(tab.value, { tab.value = it })
+                }
+            }
+        } }
+        compose.onNodeWithTag("mode_comic").performClick()
+        compose.onNodeWithTag("app_nav_2").performClick()
+        val indicator = compose.onNodeWithTag("mode_indicator").getUnclippedBoundsInRoot()
+        val selected = compose.onNodeWithTag("mode_comic").getUnclippedBoundsInRoot()
+        assertEquals((selected.left.value + selected.right.value) / 2, (indicator.left.value + indicator.right.value) / 2, .5f)
+        val nav = compose.onNodeWithTag("navigation_indicator").getUnclippedBoundsInRoot()
+        val selectedNav = compose.onNodeWithTag("app_nav_2").getUnclippedBoundsInRoot()
+        assertEquals((selectedNav.left.value + selectedNav.right.value) / 2, (nav.left.value + nav.right.value) / 2, .5f)
+        compose.onNodeWithTag("mode_comic").assertIsSelected()
+        compose.onNodeWithTag("app_nav_2").assertIsSelected()
+    }
+
+    @Test fun rapidReversalRetargetsTheLiveIndicatorWithoutCommittingAnOldSelection() {
+        val mode = mutableStateOf(LibraryMode.NOVEL)
+        val choices = mutableListOf<LibraryMode>()
+        compose.setContent { EReadTheme(AppSkin.PIXEL, false, false, true) {
+            LibraryModeSwitch(mode.value, { mode.value = it; choices += it })
+        } }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("mode_comic").performClick()
+        compose.mainClock.advanceTimeBy(80)
+        compose.onNodeWithTag("mode_novel").performClick()
+        compose.mainClock.advanceTimeBy(320)
+        compose.onNodeWithTag("mode_novel").assertIsSelected()
+        val indicator = compose.onNodeWithTag("mode_indicator").getUnclippedBoundsInRoot()
+        val selected = compose.onNodeWithTag("mode_novel").getUnclippedBoundsInRoot()
+        assertEquals((selected.left.value + selected.right.value) / 2, (indicator.left.value + indicator.right.value) / 2, .5f)
+        assertEquals(listOf(LibraryMode.COMIC, LibraryMode.NOVEL), choices)
+        compose.mainClock.autoAdvance = true
+    }
 
     @Test fun modeSelectionSurvivesSkinChangesAndDoesNotRecommitTheSelectedMode() {
         val mode = mutableStateOf(LibraryMode.NOVEL)

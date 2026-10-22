@@ -15,18 +15,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.AppSkin
 import com.eyue.reader.data.LibraryMode
-import kotlin.math.floor
 
 @Composable internal fun LibraryModeSwitch(mode: LibraryMode, onMode: (LibraryMode) -> Unit, modifier: Modifier = Modifier) {
     val skin = LocalAppSkin.current
     val motion = LocalAppMotionEnabled.current
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     val shape = appShape(12.dp)
     val selectedShape = appShape(8.dp)
     val colors = MaterialTheme.colorScheme
@@ -39,12 +41,12 @@ import kotlin.math.floor
         val target = if (mode == LibraryMode.NOVEL) 0.dp else slot
         val spec: FiniteAnimationSpec<androidx.compose.ui.unit.Dp> = when {
             !motion -> snap()
-            skin == AppSkin.PIXEL -> tween(240, easing = Easing { floor(it * 6) / 6 })
+            skin == AppSkin.PIXEL -> tween(240, easing = FastOutSlowInEasing)
             skin == AppSkin.TOON -> spring(dampingRatio = .72f, stiffness = 520f)
             else -> spring(dampingRatio = .9f, stiffness = 650f)
         }
         val offset by animateDpAsState(target, spec, label = "library-mode-indicator")
-        Box(Modifier.offset { IntOffset(offset.roundToPx(), 0) }.width(slot).fillMaxHeight()
+        Box(Modifier.graphicsLayer { translationX = offset.toPx() * direction }.width(slot).fillMaxHeight().testTag("mode_indicator")
             .appPanel(selectedShape, selectedFill))
         Row(Modifier.fillMaxSize()) {
             listOf(LibraryMode.NOVEL to "小说", LibraryMode.COMIC to "漫画").forEach { (value, label) ->

@@ -29,6 +29,18 @@ import org.robolectric.annotation.LooperMode
 class SettingsNavigationRobolectricTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun semanticSubpageNavigationSettlesAnAppearanceTransitionOnOpenAndBack() {
+        var navigations = 0
+        compose.setContent { MaterialTheme {
+            SettingsScreen(LibraryState(), {}, {}, {}, {}, onNavigate = { navigations++ })
+        } }
+        compose.onNodeWithTag("settings_cloud").performScrollTo().performClick()
+        compose.onNodeWithTag("cloud_open_account").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, navigations) }
+        compose.onNodeWithTag("settings_back").performClick()
+        compose.runOnIdle { assertEquals(2, navigations) }
+    }
+
     @Test fun updateNotesOpenASecondaryPageAndNewVersionsOfferCloudDownloads() {
         compose.setContent { MaterialTheme { SettingsScreen(LibraryState(), {}, {}, {}, {}, onCheckUpdate = {
             AppUpdateResult(true, "next", 99, "本次核心更新", null, "https://github.com/byonesheart/ERead/releases",

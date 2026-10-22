@@ -63,7 +63,7 @@ private enum class SettingsPage(val title: String) {
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
     onCheckUpdate: (suspend () -> AppUpdateResult)? = null,
-    onAppSkin: (AppSkin) -> Unit = {}) {
+    onAppSkin: (AppSkin) -> Unit = {}, onNavigate: () -> Unit = {}) {
     // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
     var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
         save = { stack -> stack.map { it.name } },
@@ -79,8 +79,8 @@ private enum class SettingsPage(val title: String) {
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { Result.failure(failure) }
     }
-    fun open(value: SettingsPage) { pages = pages + value }
-    fun back() { pages = pages.dropLast(1) }
+    fun open(value: SettingsPage) { onNavigate(); pages = pages + value }
+    fun back() { onNavigate(); pages = pages.dropLast(1) }
     BackHandler(enabled = page != null, onBack = ::back)
     Column(Modifier.fillMaxSize().testTag("settings_screen")) {
         if (page != null) Row(Modifier.fillMaxWidth().height(52.dp).semantics(mergeDescendants = true) {}.testTag("settings_subpage_header"),

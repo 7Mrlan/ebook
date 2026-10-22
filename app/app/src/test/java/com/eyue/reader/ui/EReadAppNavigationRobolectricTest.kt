@@ -3,6 +3,13 @@ package com.eyue.reader.ui
 import android.app.Application
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
 import android.os.Looper
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -40,6 +47,7 @@ class EReadAppNavigationRobolectricTest {
     private lateinit var application: Application
     private lateinit var vm: ReaderViewModel
     private lateinit var cover: File
+    private lateinit var view: View
     private val store = ViewModelStore()
 
     @Before fun setUp() {
@@ -58,6 +66,7 @@ class EReadAppNavigationRobolectricTest {
         application = object : Application() { init { attachBaseContext(isolated) } }
         cover = File(application.filesDir, "navigation-cover.png")
         val image = Bitmap.createBitmap(48, 72, Bitmap.Config.ARGB_8888)
+        image.eraseColor(android.graphics.Color.MAGENTA)
         try { cover.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
         finally { image.recycle() }
         LibraryRepository(application).save(LibraryState(books = (0 until 24).map { index ->
@@ -66,7 +75,7 @@ class EReadAppNavigationRobolectricTest {
                 addedAt = (24 - index).toLong(), contentVersion = 99)
         }))
         compose.runOnIdle { vm = ReaderViewModel(application); store.put("reader", vm) }
-        compose.setContent { EReadApp(vm, emptyFlow()) }
+        compose.setContent { view = LocalView.current; EReadApp(vm, emptyFlow()) }
         awaitState { !vm.loading && vm.state.books.size == 24 }
     }
 
@@ -129,6 +138,34 @@ class EReadAppNavigationRobolectricTest {
         selectTab("阅读")
         compose.waitForIdle()
         compose.onNodeWithContentDescription("《导航图书 0》封面").assertIsDisplayed()
+    }
+
+    @Test fun scrolledCoverLayerNeverPaintsOverModeHeaderAfterModeSwitch() {
+        compose.onNodeWithTag("mode_comic").performClick()
+        compose.onNodeWithTag("mode_novel").performClick()
+        compose.onNodeWithContentDescription("《导航图书 0》封面").assertIsDisplayed()
+        compose.onNodeWithTag("reading_home").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 120f) }
+        compose.waitForIdle()
+        val header = compose.onNodeWithTag("mode_tabs").getUnclippedBoundsInRoot()
+        val coverBounds = compose.onNodeWithContentDescription("《导航图书 0》封面").fetchSemanticsNode().boundsInRoot
+        val captured = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        compose.runOnIdle { view.draw(Canvas(captured)) }
+        val pixels = captured.asImageBitmap().toPixelMap()
+        // Some native Robolectric region-decoder backends return black for a valid
+        // solid PNG. Sample the decoded fixture, so the draw-boundary assertion uses
+        // the pixels actually supplied to Image rather than assuming decoder fidelity.
+        val decoded = requireNotNull(BitmapLoader.decodeThumbnail(cover))
+        val marker = try { decoded.getPixel(20, 20) } finally { decoded.recycle() }
+        var coverPixelsInHeader = 0
+        for (y in header.top.value.toInt() until header.bottom.value.toInt()) {
+            for (x in 0 until pixels.width) if (pixels[x, y].toArgb() == marker) coverPixelsInHeader++
+        }
+        assertEquals("A scrolled graphics layer must not draw over the fixed header", 0, coverPixelsInHeader)
+        assertTrue("The cover must remain visible inside its own viewport",
+            (coverBounds.top.toInt() until coverBounds.bottom.toInt()).any { y ->
+                (coverBounds.left.toInt() until coverBounds.right.toInt()).any { x -> pixels[x, y].toArgb() == marker }
+            })
+        captured.recycle()
     }
 
     private fun selectTab(label: String) {
