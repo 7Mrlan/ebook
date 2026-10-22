@@ -80,16 +80,24 @@ internal object CloudArchive {
         }
     }
 
-    fun inspect(assets: List<CloudAsset>, checkActive: () -> Unit = {}): List<CloudAssetRecord> {
+    fun inspect(assets: List<CloudAsset>, checkActive: () -> Unit = {},
+        reusable: Map<String, CloudAssetRecord> = emptyMap()): List<CloudAssetRecord> {
         require(assets.size < CLOUD_ENTRY_LIMIT)
         var total = 0L
         val seen = HashSet<String>()
         return assets.map { asset ->
+            checkActive()
             require(safeName(asset.name).startsWith("assets/") && seen.add(asset.name))
-            val digest = MessageDigest.getInstance("SHA-256")
-            val bytes = asset.open().use { copy(it, discard, CLOUD_ARCHIVE_LIMIT - total, checkActive, digest) }
-            total += bytes
-            CloudAssetRecord(asset.name, bytes, hex(digest.digest()))
+            val record = reusable[asset.name]?.also {
+                require(it.name == asset.name && it.bytes in 0..CLOUD_ARCHIVE_LIMIT - total &&
+                    it.sha256.matches(Regex("[a-f0-9]{64}")))
+            } ?: run {
+                val digest = MessageDigest.getInstance("SHA-256")
+                val bytes = asset.open().use { copy(it, discard, CLOUD_ARCHIVE_LIMIT - total, checkActive, digest) }
+                CloudAssetRecord(asset.name, bytes, hex(digest.digest()))
+            }
+            total += record.bytes
+            record
         }
     }
 

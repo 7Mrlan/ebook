@@ -37,12 +37,23 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 
-class CloudBackupService(
+class CloudBackupService private constructor(
     private val context: Context,
-    private val credentialStore: CloudCredentialStore = EncryptedCloudCredentialStore(context),
-    private val transportFactory: (CloudCredentials, () -> Unit) -> CloudTransport = { credentials, check -> WebDavCloudTransport(credentials, check) },
-    private val onProgress: (CloudOperationProgress) -> Unit = {}
+    private val credentialStore: CloudCredentialStore,
+    private val transportFactory: (CloudCredentials, () -> Unit) -> CloudTransport,
+    private val onProgress: (CloudOperationProgress) -> Unit,
+    private val resources: CloudResourceAccess
 ) {
+    constructor(context: Context,
+        credentialStore: CloudCredentialStore = EncryptedCloudCredentialStore(context),
+        transportFactory: (CloudCredentials, () -> Unit) -> CloudTransport = { credentials, check -> WebDavCloudTransport(credentials, check) },
+        onProgress: (CloudOperationProgress) -> Unit = {}
+    ) : this(context, credentialStore, transportFactory, onProgress, AndroidCloudResourceAccess(context))
+
+    internal constructor(context: Context, credentialStore: CloudCredentialStore,
+        transportFactory: (CloudCredentials, () -> Unit) -> CloudTransport, resources: CloudResourceAccess
+    ) : this(context, credentialStore, transportFactory, {}, resources)
+
     private val repository = LibraryRepository(context)
 
     fun account(): String? = credentialStore.read()?.account
@@ -114,6 +125,7 @@ class CloudBackupService(
             preflightCatalog(transport, book.id)
             onProgress(CloudOperationProgress("整理《${book.title}》的备份"))
             val assets = LinkedHashMap<String, CloudAsset>()
+            val assetSources = LinkedHashMap<String, String>()
             val references = HashMap<String, String>()
             fun path(source: String?): String? {
                 if (source == null) return null
@@ -122,7 +134,8 @@ class CloudBackupService(
                     val extension = source.substringBefore('?').substringAfterLast('.', "bin")
                         .lowercase().takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "bin"
                     val name = "assets/${assets.size.toString().padStart(6, '0')}.$extension"
-                    assets[name] = CloudAsset(name) { openDocumentStream(context, source) }
+                    assets[name] = CloudAsset(name) { resources.open(source) }
+                    assetSources[name] = source
                     name
                 }
             }
@@ -138,8 +151,10 @@ class CloudBackupService(
             val group = state.groups.firstOrNull { it.id == book.groupId && it.mode == book.mode }
             val directory = "books/${book.id}/"
             val assetList = assets.values.toList()
-            val inspected = CloudArchive.inspect(assetList, check)
-            val contentIdentity = cloudBookContentIdentity(context, book, check)
+            val digests = ResourceDigestCache(context, book.id, credentials.identity, resources)
+            val inspected = digests.inspect(assetList, assetSources, check)
+            val contentIdentity = digests.contentIdentity(context, book, check)
+            digests.save(check)
             val sourceHash = inspected.firstOrNull { it.name == portable.sourcePath }?.sha256
             val previous = transport.metadata(directory + "manifest.json")?.let { readManifest(it, book.id) }
             if (previous != null && previous.assets == inspected && contentBook(previous.info.book) == contentBook(portable)) {
@@ -147,6 +162,7 @@ class CloudBackupService(
                     group = group, backupAt = backupAt, readingSeconds = state.readingSeconds,
                     contentIdentity = contentIdentity, sourceSha256 = sourceHash)
                 onProgress(CloudOperationProgress("更新《${book.title}》的云端阅读记录", 1f))
+                digests.verify(check)
                 transport.putMetadata(directory + "manifest.json", writeManifest(info, inspected, previous.cover))
                 cloudOperationMutex.withCatalog(credentials.identity) { publishCatalog(transport, book.id, check) }
                 temporary.deleteRecursively()
@@ -213,6 +229,7 @@ class CloudBackupService(
             check()
             onProgress(CloudOperationProgress("提交云端图书记录", 1f))
             // The old manifest remains valid until all parts and the cover are uploaded successfully.
+            digests.verify(check)
             transport.putMetadata(directory + "manifest.json", writeManifest(info, inspected, cloudCover))
             cloudOperationMutex.withCatalog(credentials.identity) { publishCatalog(transport, book.id, check) }
             temporary.deleteRecursively()

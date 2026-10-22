@@ -4,12 +4,13 @@ import android.content.Context
 import com.eyue.reader.data.Book
 import com.eyue.reader.data.BookFormat
 import com.eyue.reader.data.LibraryMode
-import com.eyue.reader.data.openDocumentStream
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 
 /** Independent of filenames, chapter splitting, font/style, bookmarks and ZIP packaging. */
-internal fun cloudBookContentIdentity(context: Context, book: Book, check: () -> Unit = {}): String? {
+internal fun cloudBookContentIdentity(context: Context, book: Book, check: () -> Unit = {},
+    resources: CloudResourceAccess = AndroidCloudResourceAccess(context),
+    inspectedHash: (String) -> String? = { null }): String? {
     return try {
         val digest = MessageDigest.getInstance("SHA-256")
         if (book.mode == LibraryMode.NOVEL) {
@@ -19,7 +20,7 @@ internal fun cloudBookContentIdentity(context: Context, book: Book, check: () ->
             val chars = CharArray(8192)
             val normalized = ByteArray(chars.size * 2)
             var count = 0L
-            for (path in paths) openDocumentStream(context, requireNotNull(path)).reader(Charsets.UTF_8).use { input ->
+            for (path in paths) resources.open(requireNotNull(path)).reader(Charsets.UTF_8).use { input ->
                 while (true) {
                     check()
                     val size = input.read(chars)
@@ -40,7 +41,9 @@ internal fun cloudBookContentIdentity(context: Context, book: Book, check: () ->
             val hashes = HashMap<String, String>()
             for (page in pages) {
                 check()
-                val hash = hashes.getOrPut(page.path) { cloudSourceHash(context, page.path, check) }
+                val hash = hashes.getOrPut(page.path) {
+                    inspectedHash(page.path) ?: cloudSourceHash(context, page.path, check, resources)
+                }
                 digest.update("$hash:${page.pdfPage}\n".toByteArray(Charsets.UTF_8))
             }
             "pages-v1:${CloudArchive.hex(digest.digest())}"
@@ -49,9 +52,10 @@ internal fun cloudBookContentIdentity(context: Context, book: Book, check: () ->
       catch (_: Exception) { null }
 }
 
-internal fun cloudSourceHash(context: Context, path: String, check: () -> Unit = {}): String {
+internal fun cloudSourceHash(context: Context, path: String, check: () -> Unit = {},
+    resources: CloudResourceAccess = AndroidCloudResourceAccess(context)): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    openDocumentStream(context, path).use { input ->
+    resources.open(path).use { input ->
         val bytes = ByteArray(64 * 1024)
         while (true) {
             check()
