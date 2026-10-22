@@ -141,17 +141,29 @@ internal fun ReaderPreferenceSettings(settings: ReaderSettings, onSettings: (Rea
 }
 
 @Composable
-internal fun ReaderFontSettings(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit, onImport: () -> Unit, onClose: () -> Unit) {
+internal fun ReaderFontSettings(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit, onImport: () -> Unit,
+    onClose: () -> Unit, fontSelection: ReaderFontSelectionHandle? = null) {
+    val selectFont = fontSelection ?: rememberReaderFontSelection(settings, onSettings)
     ReaderDialogFrame("字体格式", settings, onClose) {
-        listOf("等宽字体").forEach { name ->
-            Row(Modifier.fillMaxWidth().clickable { onSettings(settings.copy(fontName = name, fontPath = null)) }
+        com.eyue.reader.data.ReaderFonts.bundled.forEach { font ->
+            Row(Modifier.fillMaxWidth().clickable { selectFont(font.name, null) }
+                .testTag("reader_bundled_font_${font.name}").padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(font.name)
+                    Text(font.description + " · 内置", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (settings.fontPath == null && settings.fontName == font.name) Text("已选", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+            }
+        }
+        listOf("跟随系统", "系统宋体", "系统黑体", "等宽字体").forEach { name ->
+            Row(Modifier.fillMaxWidth().clickable { selectFont(name, null) }
                 .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f))
                 if (settings.fontPath == null && settings.fontName == name) Text("已选", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
             }
         }
         settings.fonts.forEach { font ->
-            Row(Modifier.fillMaxWidth().clickable { onSettings(settings.copy(fontName = font.name, fontPath = font.path)) }
+            Row(Modifier.fillMaxWidth().clickable { selectFont(font.name, font.path) }
                 .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(font.name, Modifier.weight(1f))
                 if (settings.fontPath == font.path) Text("已选", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)

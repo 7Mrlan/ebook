@@ -1,0 +1,11 @@
+{
+  "versionName": "1.9.9",
+  "versionCode": 38,
+  "package": "com.eyue.reader",
+  "bytes": 38534025,
+  "sha256": "d5d013faa0fa7d7139c5f7a46c518d06db0eba4c013bdb2552b5fc9b363a7e2a",
+  "signerSha256": "d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2",
+  "debuggable": false,
+  "sourceBase": "274bf06",
+  "buildInputsUnchanged": true
+}

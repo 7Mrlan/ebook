@@ -19,6 +19,7 @@ import com.eyue.reader.data.ChineseConversion
 import com.eyue.reader.data.PageTurnStyle
 import com.eyue.reader.data.ReaderBackground
 import com.eyue.reader.data.ReaderSettings
+import com.eyue.reader.data.ReaderFonts
 import com.eyue.reader.data.ReadingMode
 import com.eyue.reader.data.autosaveAppearanceProfile
 import com.eyue.reader.data.saveAppearanceProfile
@@ -29,15 +30,21 @@ import kotlin.math.roundToInt
 internal fun ReaderCompactSettings(
     settings: ReaderSettings, raster: Boolean, onSettings: (ReaderSettings) -> Unit,
     onImportFont: () -> Unit, onImportBackground: () -> Unit,
-    onFonts: () -> Unit = onImportFont
+    onFonts: () -> Unit = onImportFont, fontSelection: ReaderFontSelectionHandle? = null
 ) {
+    val sharedFontSelection = fontSelection ?: rememberReaderFontSelection(settings, onSettings)
     var editingProfileId by remember { mutableStateOf<String?>(null) }
     val themedSettings = remember(settings) { settings.autosaveAppearanceProfile() }
     LaunchedEffect(themedSettings) {
         if (themedSettings != settings) onSettings(themedSettings)
     }
     val editingProfile = themedSettings.appearanceProfiles.firstOrNull { it.id == editingProfileId }
-    val updateSettings: (ReaderSettings) -> Unit = { onSettings(it.autosaveAppearanceProfile()) }
+    val updateSettings: (ReaderSettings) -> Unit = {
+        // Invalidate at the action boundary as well as disposal: P -> Q -> P can
+        // occur before composition observes Q, but its pending font is already stale.
+        if (it.activeAppearanceProfileId != themedSettings.activeAppearanceProfileId) sharedFontSelection.invalidate()
+        onSettings(it.autosaveAppearanceProfile())
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(if (editingProfile == null) "界面" else "界面 · ${editingProfile.name}",
@@ -49,7 +56,7 @@ internal fun ReaderCompactSettings(
                 editingProfileId = null
                 updateSettings(themedSettings.saveAppearanceProfile())
             })
-            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts)
+            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts, sharedFontSelection)
         }
     }
 }
@@ -68,7 +75,7 @@ internal fun ReaderPreferencesPanel(settings: ReaderSettings, onSettings: (Reade
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, onSettings: (ReaderSettings) -> Unit,
-    onImportBackground: () -> Unit, onFonts: () -> Unit) {
+    onImportBackground: () -> Unit, onFonts: () -> Unit, selectFont: ReaderFontSelectionHandle) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("背景", Modifier.width(34.dp), fontSize = 12.sp)
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -94,9 +101,10 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("字体", Modifier.width(34.dp), fontSize = 12.sp)
             FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("跟随系统" to "系统", "系统宋体" to "宋体", "系统黑体" to "黑体").forEach { (name, label) ->
+                (ReaderFonts.bundled.map { it.name to it.label } +
+                    listOf("跟随系统" to "系统", "系统宋体" to "宋体", "系统黑体" to "黑体")).forEach { (name, label) ->
                     FilterChip(settings.fontPath == null && settings.fontName == name,
-                        { onSettings(settings.copy(fontName = name, fontPath = null)) }, { Text(label, fontSize = 12.sp) }, Modifier.height(32.dp))
+                        { selectFont(name, null) }, { Text(label, fontSize = 12.sp) }, Modifier.height(32.dp).testTag("reader_font_$name"))
                 }
                 FilterChip(settings.bold, { onSettings(settings.copy(bold = !settings.bold)) }, { Text("加粗", fontSize = 12.sp) }, Modifier.height(32.dp))
                 TextButton(onClick = onFonts, contentPadding = PaddingValues(horizontal = 4.dp),

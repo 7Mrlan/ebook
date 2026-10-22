@@ -136,6 +136,9 @@ internal fun ReaderScreen(
 ) {
     val context = LocalContext.current
     val requestedSettings = settings
+    // Compact settings remains composed underneath the font dialog. Both surfaces
+    // share this reader-owned request generation, which also survives dialog dismissal.
+    val fontSelection = rememberReaderFontSelection(requestedSettings, onSettings, book.id)
     var activeReadingMode by remember(book.id) { mutableStateOf(settings.readingMode) }
     val settings = requestedSettings.copy(readingMode = activeReadingMode)
     val showTextSave = hasUnsavedText || saveProgress != null
@@ -1440,7 +1443,7 @@ internal fun ReaderScreen(
             Surface(color = colors.surface, shadowElevation = 4.dp,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = halfScreen).testTag("reader_settings_sheet")) {
                 if (panel != ReaderPanel.SETTINGS) ReaderCompactSettings(requestedSettings, raster, onSettings,
-                    onImportFont, onImportBackground, onFonts = { panel = ReaderPanel.FONTS })
+                    onImportFont, onImportBackground, onFonts = { panel = ReaderPanel.FONTS }, fontSelection = fontSelection)
                 else ReaderPreferencesPanel(requestedSettings, onSettings, onResetDefaults,
                     sourceCssAvailable = !raster && book.format in setOf(BookFormat.EPUB, BookFormat.MOBI))
             }
@@ -1476,7 +1479,7 @@ internal fun ReaderScreen(
         }, onDismiss = { txtSelection = null; selectionReset++ })
     }
     when (panel) {
-        ReaderPanel.FONTS -> ReaderFontSettings(settings, onSettings, { panel = ReaderPanel.INTERFACE; onImportFont() }, { panel = ReaderPanel.INTERFACE })
+        ReaderPanel.FONTS -> ReaderFontSettings(settings, onSettings, { panel = ReaderPanel.INTERFACE; onImportFont() }, { panel = ReaderPanel.INTERFACE }, fontSelection = fontSelection)
         ReaderPanel.SPACING -> ReaderSpacingSettings(settings, onSettings, { panel = null })
         ReaderPanel.CONTENTS -> {
             val speechStatus = rememberSpeechCacheStatus(importedBook, speechCacheConfig, speechCacheRevision, commonVoiceRoles)

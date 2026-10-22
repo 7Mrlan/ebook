@@ -105,7 +105,8 @@ internal suspend fun readerCachedChapterPages(
 
 internal fun readerLayoutPlatform(context: Context, settings: ReaderSettings): String {
     val configuration = context.resources.configuration
-    val systemFont = if (settings.fontPath == null) {
+    val bundled = if (settings.fontPath == null) com.eyue.reader.data.ReaderFonts.find(settings.fontName) else null
+    val systemFont = if (bundled != null) "bundled:${bundled.name}:${bundled.revision}" else if (settings.fontPath == null) {
         val family = when (settings.fontName) {
             "系统宋体" -> Typeface.SERIF
             "系统黑体" -> Typeface.SANS_SERIF

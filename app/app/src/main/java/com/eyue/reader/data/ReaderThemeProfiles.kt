@@ -6,11 +6,11 @@ import java.util.UUID
 
 /** Appearance only: applying a theme never changes navigation, speech, chapter rules or global theme mode. */
 data class ReaderAppearance(
-    val fontSize: Float = 19f,
-    val lineHeight: Float = 1.85f,
-    val paragraphSpacing: Float = .8f,
-    val letterSpacing: Float = 0f,
-    val fontName: String = "跟随系统",
+    val fontSize: Float = ReaderTypographyDefaults.FONT_SIZE,
+    val lineHeight: Float = ReaderTypographyDefaults.LINE_HEIGHT,
+    val paragraphSpacing: Float = ReaderTypographyDefaults.PARAGRAPH_SPACING,
+    val letterSpacing: Float = ReaderTypographyDefaults.LETTER_SPACING,
+    val fontName: String = ReaderTypographyDefaults.FONT_NAME,
     val fontPath: String? = null,
     val bold: Boolean = false,
     val background: ReaderBackground = ReaderBackground.PAPER,
@@ -19,8 +19,8 @@ data class ReaderAppearance(
     val showTime: Boolean = true,
     val showBattery: Boolean = true,
     val showChapter: Boolean = true,
-    val marginLeft: Float = 24f,
-    val marginRight: Float = 24f,
+    val marginLeft: Float = ReaderTypographyDefaults.HORIZONTAL_MARGIN,
+    val marginRight: Float = ReaderTypographyDefaults.HORIZONTAL_MARGIN,
     val marginTop: Float = 18f,
     val marginBottom: Float = 18f
 ) {
@@ -38,7 +38,7 @@ data class ReaderAppearance(
         .put("marginTop", marginTop.toDouble()).put("marginBottom", marginBottom.toDouble())
 
     companion object {
-        internal fun fromJson(json: JSONObject, defaults: ReaderAppearance = ReaderAppearance()): ReaderAppearance {
+        internal fun fromJson(json: JSONObject, defaults: ReaderAppearance = legacyReaderTypography().appearanceSnapshot()): ReaderAppearance {
             fun number(key: String, fallback: Float, range: ClosedFloatingPointRange<Float>): Float =
                 json.optDouble(key, fallback.toDouble()).toFloat().let { if (it.isFinite()) it.coerceIn(range) else fallback }
             fun path(key: String): String? = if (json.isNull(key)) null else json.optString(key).takeIf { it.isNotBlank() }
@@ -68,7 +68,7 @@ data class ReaderThemeProfile(val id: String = UUID.randomUUID().toString(), val
     internal fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("appearance", appearance.toJson())
 }
 
-internal fun readReaderThemeProfiles(array: JSONArray?, defaults: ReaderAppearance = ReaderAppearance()): List<ReaderThemeProfile> =
+internal fun readReaderThemeProfiles(array: JSONArray?, defaults: ReaderAppearance = legacyReaderTypography().appearanceSnapshot()): List<ReaderThemeProfile> =
     (0 until (array?.length() ?: 0)).mapNotNull { index ->
         val json = array?.optJSONObject(index) ?: return@mapNotNull null
         val id = json.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null

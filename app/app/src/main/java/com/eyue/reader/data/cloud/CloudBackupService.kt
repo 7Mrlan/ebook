@@ -608,7 +608,7 @@ class CloudBackupService private constructor(
             ShelfGroup(it.getString("name"), LibraryMode.valueOf(it.getString("mode")), it.getString("id"))
         }
         require(group == null || group.mode == book.mode) { "云端分组记录损坏" }
-        val defaults = if (book.mode == LibraryMode.COMIC) ReaderSettings().withDefaultComicMargins() else ReaderSettings()
+        val defaults = if (book.mode == LibraryMode.COMIC) com.eyue.reader.data.legacyReaderTypography().withDefaultComicMargins() else com.eyue.reader.data.legacyReaderTypography()
         val settings = repository.readSettings(json.getJSONObject("settings"), defaults)
         val backupAt = json.getLong("backupAt")
         require(backupAt > 0)

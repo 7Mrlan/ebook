@@ -167,13 +167,18 @@ internal fun openAuthorLink(context: Context, url: String) {
     LegalDocumentContent("open_source")
     val context = LocalContext.current
     var selected by remember { mutableStateOf<String?>(null) }
-    val files = remember(context) { context.assets.list("legal/licenses").orEmpty().sorted() }
+    val files = remember(context) {
+        context.assets.list("legal/licenses").orEmpty().sorted().map { "legal/licenses/$it" } +
+            context.assets.list("fonts").orEmpty().filter { it.endsWith(".txt") }.sorted().map { "fonts/$it" }
+    }
     Spacer(Modifier.height(12.dp))
     Text("许可证与上游声明", style = MaterialTheme.typography.titleSmall)
-    files.forEach { file -> TextButton(onClick = { selected = file }, modifier = Modifier.fillMaxWidth()) { Text(file) } }
+    Text("内置阅读字体：霞鹜文楷 Lite Medium、朱雀仿宋、Droid Sans Fallback。完整许可及版权声明随包保留。",
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+    files.forEach { file -> TextButton(onClick = { selected = file }, modifier = Modifier.fillMaxWidth()) { Text(file.substringAfterLast('/')) } }
     selected?.let { file ->
-        val content = remember(file) { context.assets.open("legal/licenses/$file").bufferedReader().use { it.readText() } }
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text(file) }, text = {
+        val content = remember(file) { context.assets.open(file).bufferedReader().use { it.readText() } }
+        AlertDialog(onDismissRequest = { selected = null }, title = { Text(file.substringAfterLast('/')) }, text = {
             SelectionContainer { Text(content, Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) }
         }, confirmButton = { TextButton(onClick = { selected = null }) { Text("关闭") } })
     }

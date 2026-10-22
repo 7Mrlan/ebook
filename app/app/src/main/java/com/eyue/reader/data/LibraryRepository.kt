@@ -49,7 +49,7 @@ class LibraryRepository(private val context: Context) {
         try {
             val json = JSONObject(stateFile.readFully().toString(Charsets.UTF_8))
             val settings = readSettings(json.optJSONObject("settings") ?: JSONObject())
-            val comic = json.optJSONObject("comicSettings")?.let { readSettings(it, ReaderSettings().withDefaultComicMargins()) }
+            val comic = json.optJSONObject("comicSettings")?.let { readSettings(it, legacyReaderTypography().withDefaultComicMargins()) }
                 ?: settings.withDefaultComicMargins()
             val state = LibraryState(
                 books = json.array("books").objects().map(::readBook),
@@ -315,7 +315,7 @@ class LibraryRepository(private val context: Context) {
         .put("kind", annotation.kind.name).put("endOffset", annotation.endOffset).put("color", annotation.color)
         .put("imagePath", annotation.imagePath).put("underlineStyle", annotation.underlineStyle.name)
 
-    internal fun readSettings(json: JSONObject, defaults: ReaderSettings = ReaderSettings()): ReaderSettings {
+    internal fun readSettings(json: JSONObject, defaults: ReaderSettings = legacyReaderTypography()): ReaderSettings {
         fun margin(key: String, fallback: Float): Float = json.optDouble(key, fallback.toDouble()).toFloat()
             .let { if (it.isFinite()) it.coerceIn(0f, 64f) else fallback }
         val background = enumValue(json.optString("background"), defaults.background)

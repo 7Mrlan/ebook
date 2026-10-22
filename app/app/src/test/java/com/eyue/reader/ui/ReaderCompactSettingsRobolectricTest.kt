@@ -123,7 +123,7 @@ class ReaderCompactSettingsRobolectricTest {
     }
 
     @Test fun pageMarginsHaveIndependentFineAdjustmentAndAutosaveTheSelectedTheme() {
-        var settings by mutableStateOf(ReaderSettings().saveAppearanceProfile())
+        var settings by mutableStateOf(ReaderSettings(marginLeft = 24f, marginRight = 24f).saveAppearanceProfile())
         compose.setContent { MaterialTheme { ReaderCompactSettings(settings, false, { settings = it }, {}, {}) } }
         compose.onNodeWithContentDescription("阅读左边距 增大").performScrollTo().performClick()
         compose.onNodeWithContentDescription("阅读右边距 减小").performScrollTo().performClick()
@@ -146,13 +146,15 @@ class ReaderCompactSettingsRobolectricTest {
         var settings by mutableStateOf(ReaderSettings(fonts = listOf(ImportedFont("自选字体", "/font.ttf"))))
         var imports = 0
         compose.setContent { MaterialTheme { ReaderFontSettings(settings, { settings = it }, { imports++ }, {}) } }
-        compose.onNodeWithText("自选字体").performClick()
+        compose.onNodeWithText("自选字体").performScrollTo().performClick()
+        compose.waitUntil(6_000) { settings.fontPath == "/font.ttf" }
         compose.runOnIdle { assertEquals("/font.ttf", settings.fontPath) }
-        compose.onNodeWithText("等宽字体").performClick()
+        compose.onNodeWithText("等宽字体").performScrollTo().performClick()
+        compose.waitUntil(6_000) { settings.fontPath == null }
         compose.runOnIdle { assertNull(settings.fontPath); assertEquals("等宽字体", settings.fontName) }
-        compose.onNodeWithText("导入 TTF / OTF 字体").performClick()
+        compose.onNodeWithText("导入 TTF / OTF 字体").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(1, imports) }
-        compose.onNodeWithText("跟随系统").assertDoesNotExist()
+        compose.onNodeWithText("跟随系统").assertExists()
     }
 
     @Test fun resetDefaultsNeedsConfirmationAndCancelKeepsCurrentSettings() {
@@ -222,7 +224,7 @@ class ReaderCompactSettingsRobolectricTest {
     }
 
     @Test fun namedThemeThumbnailsAutosaveAndRestoreAppearanceWithoutChangingNarrationOrPaging() {
-        var settings by mutableStateOf(ReaderSettings(ttsSpeed = 1.5f, readingMode = ReadingMode.PAGED, pageTurnStyle = PageTurnStyle.CURL))
+        var settings by mutableStateOf(ReaderSettings(fontSize = 19f, ttsSpeed = 1.5f, readingMode = ReadingMode.PAGED, pageTurnStyle = PageTurnStyle.CURL))
         compose.setContent { MaterialTheme { ReaderCompactSettings(settings, false, { settings = it }, {}, {}) } }
         compose.onNodeWithText("配置1").assertIsDisplayed()
         val firstId = settings.appearanceProfiles.first().id
@@ -242,7 +244,7 @@ class ReaderCompactSettingsRobolectricTest {
     }
 
     @Test fun creatingAThemeImmediatelySelectsItAndEditsAutosaveWithoutButtons() {
-        var settings by mutableStateOf(ReaderSettings().saveAppearanceProfile())
+        var settings by mutableStateOf(ReaderSettings(fontSize = 19f).saveAppearanceProfile())
         val first = settings.appearanceProfiles.single()
         compose.setContent { MaterialTheme { ReaderCompactSettings(settings, false, { settings = it }, {}, {}) } }
         compose.onNodeWithTag("reader_save_theme").assertDoesNotExist()
@@ -273,7 +275,7 @@ class ReaderCompactSettingsRobolectricTest {
     }
 
     @Test fun switchingThemesAfterAnEditKeepsItsAutomaticSaveAndSelectsTheOtherTheme() {
-        var settings by mutableStateOf(ReaderSettings().saveAppearanceProfile().copy(fontSize = 24f).saveAppearanceProfile())
+        var settings by mutableStateOf(ReaderSettings(fontSize = 19f).saveAppearanceProfile().copy(fontSize = 24f).saveAppearanceProfile())
         val profiles = settings.appearanceProfiles
         compose.setContent { MaterialTheme { ReaderCompactSettings(settings, false, { settings = it }, {}, {}) } }
         compose.onNodeWithTag("reader_theme_${profiles.first().id}").performTouchInput { longClick() }
@@ -290,7 +292,7 @@ class ReaderCompactSettingsRobolectricTest {
     }
 
     @Test fun longPressEditsTheSelectedThemeAndAutosavingDoesNotCreateAnotherProfile() {
-        var settings by mutableStateOf(ReaderSettings().saveAppearanceProfile().copy(fontSize = 24f).saveAppearanceProfile())
+        var settings by mutableStateOf(ReaderSettings(fontSize = 19f).saveAppearanceProfile().copy(fontSize = 24f).saveAppearanceProfile())
         val firstId = settings.appearanceProfiles.first().id
         val second = settings.appearanceProfiles.last()
         compose.setContent { MaterialTheme { ReaderCompactSettings(settings, false, { settings = it }, {}, {}) } }
@@ -310,7 +312,7 @@ class ReaderCompactSettingsRobolectricTest {
     }
 
     @Test fun deletingTheLastThemeRequiresConfirmationAndKeepsASelectedCurrentAppearance() {
-        var settings by mutableStateOf(ReaderSettings().saveAppearanceProfile())
+        var settings by mutableStateOf(ReaderSettings(fontSize = 19f).saveAppearanceProfile())
         val saved = settings.appearanceProfiles.single()
         compose.setContent { MaterialTheme { ReaderCompactSettings(settings, false, { settings = it }, {}, {}) } }
         compose.onNodeWithTag("reader_theme_${saved.id}").performTouchInput { longClick() }

@@ -3,8 +3,6 @@ package com.eyue.reader.ui
 import android.content.Context
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Density
@@ -16,6 +14,7 @@ import com.eyue.reader.data.Book
 import com.eyue.reader.data.BookFormat
 import com.eyue.reader.data.LibraryMode
 import com.eyue.reader.data.ReaderSettings
+import com.eyue.reader.data.ReaderTypographyDefaults
 import com.eyue.reader.data.loadChapterContent
 import com.eyue.reader.data.ChineseTextConverter
 import com.eyue.reader.data.readerSourceStyles
@@ -23,7 +22,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.io.File
 
 internal val ReaderBodyTopPadding = 26.dp
 internal val ReaderBodyBottomPadding = 32.dp
@@ -33,7 +31,7 @@ internal val ReaderTextVerticalPadding = 18.dp
 /** Physical page margins stay the same when the text direction changes. */
 internal fun readerContentPadding(settings: ReaderSettings): PaddingValues {
     fun margin(value: Float, fallback: Float) = (if (value.isFinite()) value.coerceIn(0f, 64f) else fallback).dp
-    return PaddingValues.Absolute(left = margin(settings.marginLeft, 24f), right = margin(settings.marginRight, 24f),
+    return PaddingValues.Absolute(left = margin(settings.marginLeft, ReaderTypographyDefaults.HORIZONTAL_MARGIN), right = margin(settings.marginRight, ReaderTypographyDefaults.HORIZONTAL_MARGIN),
         top = margin(settings.marginTop, 18f), bottom = margin(settings.marginBottom, 18f))
 }
 
@@ -54,13 +52,7 @@ internal data class ReaderLayoutSpec(
 /** Body viewport is the same measured size as ReaderScreen's reader_body, after its outer gutters. */
 internal fun readerLayoutSpec(settings: ReaderSettings, density: Density, direction: LayoutDirection,
                               bodyViewport: IntSize): ReaderLayoutSpec {
-    val family = settings.fontPath?.let { path -> runCatching { FontFamily(Font(File(path))) }.getOrNull() }
-        ?: when (settings.fontName) {
-            "系统宋体" -> FontFamily.Serif
-            "系统黑体" -> FontFamily.SansSerif
-            "等宽字体" -> FontFamily.Monospace
-            else -> FontFamily.Default
-        }
+    val family = readerFontFamily(settings)
     val workerDensity = Density(density.density, density.fontScale)
     val padding = readerContentPadding(settings)
     return ReaderLayoutSpec(

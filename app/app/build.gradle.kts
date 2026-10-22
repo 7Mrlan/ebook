@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Signing identity is explicit and lives outside the checkout. A build must never
+// silently generate a new key, since future updates must retain this certificate.
+val productionSigning = Properties().apply {
+    providers.environmentVariable("EREAD_SIGNING_PROPERTIES").orNull?.let { path ->
+        file(path).inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -11,12 +21,24 @@ android {
         applicationId = "com.eyue.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.9.8"
+        versionCode = 38
+        versionName = "1.9.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    signingConfigs {
+        if (productionSigning.isNotEmpty()) create("production") {
+            storeFile = file(requireNotNull(productionSigning.getProperty("storeFile")))
+            storePassword = requireNotNull(productionSigning.getProperty("storePassword"))
+            keyAlias = requireNotNull(productionSigning.getProperty("keyAlias"))
+            keyPassword = requireNotNull(productionSigning.getProperty("keyPassword"))
+        }
+    }
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            isDebuggable = false
+            signingConfig = signingConfigs.findByName("production")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

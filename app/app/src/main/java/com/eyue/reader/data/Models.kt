@@ -85,17 +85,17 @@ data class ImportedFont(val name: String, val path: String)
 data class ChapterRulePreset(val id: String = UUID.randomUUID().toString(), val name: String, val pattern: String)
 
 data class ReaderSettings(
-    val fontSize: Float = 19f,
-    val lineHeight: Float = 1.85f,
-    val paragraphSpacing: Float = 0.8f,
-    val fontName: String = "跟随系统",
+    val fontSize: Float = ReaderTypographyDefaults.FONT_SIZE,
+    val lineHeight: Float = ReaderTypographyDefaults.LINE_HEIGHT,
+    val paragraphSpacing: Float = ReaderTypographyDefaults.PARAGRAPH_SPACING,
+    val fontName: String = ReaderTypographyDefaults.FONT_NAME,
     val fontPath: String? = null,
     val bold: Boolean = false,
     val background: ReaderBackground = ReaderBackground.PAPER,
     val backgroundImagePath: String? = null,
     val nightMode: Boolean = false,
     val brightness: Float = -1f,
-    val letterSpacing: Float = 0f,
+    val letterSpacing: Float = ReaderTypographyDefaults.LETTER_SPACING,
     val readingMode: ReadingMode = ReadingMode.SCROLL,
     val pageTurnStyle: PageTurnStyle = PageTurnStyle.SLIDE,
     val chineseConversion: ChineseConversion = ChineseConversion.ORIGINAL,
@@ -114,8 +114,8 @@ data class ReaderSettings(
     val activeAppearanceProfileId: String? = null,
     val hierarchicalContents: Boolean = true,
     val useSourceCss: Boolean = false,
-    val marginLeft: Float = 24f,
-    val marginRight: Float = 24f,
+    val marginLeft: Float = ReaderTypographyDefaults.HORIZONTAL_MARGIN,
+    val marginRight: Float = ReaderTypographyDefaults.HORIZONTAL_MARGIN,
     val marginTop: Float = 18f,
     val marginBottom: Float = 18f
 )

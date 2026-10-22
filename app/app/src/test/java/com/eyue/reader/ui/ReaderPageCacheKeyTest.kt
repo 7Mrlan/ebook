@@ -20,7 +20,7 @@ import org.junit.rules.TemporaryFolder
 
 class ReaderPageCacheKeyTest {
     @get:Rule val files = TemporaryFolder()
-    private val settings = ReaderSettings()
+    private val settings = ReaderSettings(fontSize = 19f)
     private fun book(path: String? = null) = Book(id = "cache-book", title = "缓存小说", format = BookFormat.MOBI,
         mode = LibraryMode.NOVEL, chapters = listOf(Chapter(title = "第一章", textPath = path)))
     private fun key(book: Book = this.book(), settings: ReaderSettings = this.settings,

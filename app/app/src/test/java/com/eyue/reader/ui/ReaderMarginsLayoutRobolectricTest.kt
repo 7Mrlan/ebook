@@ -14,12 +14,12 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class ReaderMarginsLayoutRobolectricTest {
-    @Test fun defaultMarginsKeepTheOriginalBodyAndPermanentStatusGutters() {
+    @Test fun referenceMarginsKeepThePermanentStatusGutters() {
         val density = Density(1f)
         val body = readerBodyViewport(density, IntSize(360, 800))
         assertEquals(IntSize(360, 742), body)
         val layout = readerLayoutSpec(ReaderSettings(), density, LayoutDirection.Ltr, body)
-        assertEquals(312, layout.textWidth)
+        assertEquals(300, layout.textWidth)
         assertEquals(706, layout.textHeight)
     }
 
@@ -42,7 +42,7 @@ class ReaderMarginsLayoutRobolectricTest {
         assertEquals(1, small.textHeight)
         val padding = readerContentPadding(ReaderSettings(marginLeft = Float.NaN, marginRight = -1f,
             marginTop = Float.POSITIVE_INFINITY, marginBottom = 80f))
-        assertEquals(24.dp, padding.calculateLeftPadding(LayoutDirection.Ltr))
+        assertEquals(30.dp, padding.calculateLeftPadding(LayoutDirection.Ltr))
         assertEquals(0.dp, padding.calculateRightPadding(LayoutDirection.Ltr))
         assertEquals(18.dp, padding.calculateTopPadding())
         assertEquals(64.dp, padding.calculateBottomPadding())

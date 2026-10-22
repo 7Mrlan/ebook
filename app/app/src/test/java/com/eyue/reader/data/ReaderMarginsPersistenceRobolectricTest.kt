@@ -55,7 +55,7 @@ class ReaderMarginsPersistenceRobolectricTest {
         repository.save(state)
         assertEquals(state, repository.load())
         val resetNovel = state.resetReaderPreferences(LibraryMode.NOVEL)
-        assertEquals(24f, resetNovel.settings.marginLeft)
+        assertEquals(30f, resetNovel.settings.marginLeft)
         assertEquals(18f, resetNovel.settings.marginBottom)
         assertSame(comic, resetNovel.comicSettings)
         val resetComic = state.resetReaderPreferences(LibraryMode.COMIC)

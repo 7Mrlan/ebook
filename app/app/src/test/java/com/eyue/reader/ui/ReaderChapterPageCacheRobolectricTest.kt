@@ -35,7 +35,7 @@ class ReaderChapterPageCacheRobolectricTest {
     private lateinit var context: Context
     private lateinit var book: Book
     private val text = "甲乙😀丙丁戊己"
-    private val settings = ReaderSettings()
+    private val settings = ReaderSettings(fontSize = 19f)
     private val pages = listOf(ReaderTextPage(0, 4), ReaderTextPage(4, text.length))
 
     @Before fun setUp() {

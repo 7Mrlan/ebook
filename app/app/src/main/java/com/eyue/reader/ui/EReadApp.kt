@@ -54,6 +54,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
     val motionEnabled = rememberAppMotionEnabled(vm.state.einkMode)
     val appearanceMotion = rememberAppThemeMotion(motionEnabled)
     val themeView = LocalView.current
+    WarmReaderFont(vm.readerSettings)
     val changeNight: (ThemeMode) -> Unit = { value ->
         if (vm.state.themeMode != value) appearanceMotion.change(themeView, vm.state.appSkin, motionEnabled) { vm.setThemeMode(value) }
         else if (appearanceMotion.hasPendingChange) appearanceMotion.cancel()
