@@ -70,6 +70,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var cloudMetadataJob: Job? = null
     private var cloudMetadataEpoch = 0
     private val cloudHistory = CloudBackupHistory(application)
+    private val cloudFingerprintIndex = CloudBackupFingerprintIndex(repository)
+    private var cloudFingerprintEpoch by mutableStateOf(0L)
     private var openJob: Job? = null
     private var sessionStarted = 0L
     private var foreground = false
@@ -175,14 +177,27 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            combine(snapshotFlow { state to cloudIdentity.takeIf { cloudConfigured } }, cloudHistory.changes()) { snapshot, _ -> snapshot }
-                .collectLatest { (snapshot, account) ->
+            combine(snapshotFlow { Triple(state, cloudIdentity.takeIf { cloudConfigured }, cloudFingerprintEpoch) },
+                cloudHistory.changes()) { snapshot, _ -> snapshot }
+                .collectLatest { (snapshot, account, epoch) ->
                     delay(120)
-                    val dirty = if (account == null) emptySet() else withContext(Dispatchers.IO) {
+                    val (candidate, dirty) = if (account == null) null to emptySet<String>() else withContext(Dispatchers.IO) {
                         val job = kotlinx.coroutines.currentCoroutineContext()
-                        cloudDirtyBookIds(repository, snapshot, account, cloudHistory) { job.ensureActive() }
+                        val scanned = cloudFingerprintIndex.scan(snapshot, epoch) { job.ensureActive() }
+                        val ids = scanned.fingerprints.filter { (id, fingerprint) ->
+                            job.ensureActive()
+                            fingerprint != cloudHistory.uploadedDigest(account, id)
+                        }.keys.toSet()
+                        job.ensureActive()
+                        scanned to ids
                     }
-                    if (state == snapshot && cloudIdentity.takeIf { cloudConfigured } == account) cloudDirtyBookIds = dirty
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    // A cancelled or superseded IO scan must not publish dirty badges or renew
+                    // cached resource checks for a state/account that is no longer displayed.
+                    if (state === snapshot && cloudIdentity.takeIf { cloudConfigured } == account &&
+                        cloudFingerprintEpoch == epoch && (candidate == null || cloudFingerprintIndex.commit(candidate))) {
+                        cloudDirtyBookIds = dirty
+                    }
                 }
         }
         viewModelScope.launch {
@@ -600,6 +615,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resumeSession() {
         foreground = true
+        cloudFingerprintEpoch++
         if (activeBookId != null && sessionStarted == 0L) sessionStarted = System.currentTimeMillis()
         if (!loading) viewModelScope.launch { refreshCloudConfiguration() }
     }
@@ -825,6 +841,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             }
             cloudAccount = account.orEmpty()
             cloudServerUrl = server ?: com.eyue.reader.data.cloud.DEFAULT_WEBDAV_SERVER
+            if (cloudIdentity.takeIf { cloudConfigured } != identity.takeIf { account != null }) cloudFingerprintEpoch++
             cloudIdentity = identity
             cloudConfigured = account != null
             if (identity != null) {
