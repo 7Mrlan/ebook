@@ -80,8 +80,9 @@ try {
     if ('assembleDebug' -in $Tasks -and (Test-Path -LiteralPath $apkPath)) {
         $artifactRoot = Join-Path $buildRepositoryRoot 'release\android'
         New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
-        $versionSource = [IO.File]::ReadAllText((Join-Path $buildProjectRoot 'app\build.gradle.kts'))
-        $artifactVersion = [regex]::Match($versionSource, 'versionName\s*=\s*"([^"]+)"').Groups[1].Value
+        $metadataPath = Join-Path (Split-Path -Parent $apkPath) 'output-metadata.json'
+        $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+        $artifactVersion = $metadata.elements[0].versionName
         if ([string]::IsNullOrWhiteSpace($artifactVersion)) { throw 'Cannot read the APK version name.' }
         Copy-Item -LiteralPath $apkPath -Destination (Join-Path $artifactRoot "ERead-$artifactVersion-debug.apk") -Force
     }
