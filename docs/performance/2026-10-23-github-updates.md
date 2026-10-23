@@ -4,7 +4,7 @@
 
 “关于”的作者入口和页面已删除；更新检查、下载、更新日志及问题反馈统一到 `7Mrlan/ebook`。百度/夸克更新字段、解析和按钮已删除，当前两份更新清单与下载说明移除网盘。上游许可证、版权和历史发布记录保留。
 
-手动检查仍使用匿名 GET、固定源、20 秒请求限制、512 KiB 响应限制和协程取消保护。只接受当前仓库的 HTTPS Release/APK，拒绝旧仓库、外部域、凭据、查询串、编码路径和路径穿越。更新日志页打开当前 GitHub Releases；下载链接交由浏览器和系统安装流程处理。
+用户最终确认仅自用，仓库已恢复为私有。默认“检查更新”直接打开浏览器的 GitHub 最新 Release，复用浏览器登录会话，不在 APK 中嵌入 GitHub Token、Cookie 或账号密码；更新日志也指向同仓库。既有更新清单解析器保留当前仓库 URL 与大小/取消限制，但不再由默认私有更新入口匿名调用。清单供 CI 版本递增使用。
 
 main 的应用或发布代码推送触发 Android Release，定向测试后使用原正式身份签名，核对包名、版本、不可调试与证书。APK、SHA256、update.json 全部上传草稿后公开，再同步两份清单。版本号由脚本统一计算，包含失败草稿的编号预留；旧源码重跑不能覆盖新代码，发布前后允许纯文档和清单同步提交，避免有效的排队构建被自动清单提交阻断。Secrets 已配置；密钥未写入仓库或日志。
 
@@ -18,4 +18,9 @@ main 的应用或发布代码推送触发 Android Release，定向测试后使�
 
 验证命令：从 app/ 执行 `./gradlew :app:testDebugUnitTest --tests '*AppUpdateClientRobolectricTest' --tests '*SettingsNavigationRobolectricTest' :app:assembleRelease -PreleaseVersionCode=41 -PreleaseVersionName=1.9.11+build.41 --console=plain`；仓库根执行 `python3 -B -m unittest discover -s scripts -p 'test_*.py'`。
 
-发布前独立只读复审发现旧 run 回滚与跨 SHA 草稿复用，均按上述边界修复；随后修复只比较 SHA 造成文档推进阻断发布的问题。云端 Actions 与首个自动 Release 状态在实际推送后补录。没有运行完整测试，没有进行设备端 GitHub 下载及覆盖安装验收。
+发布前独立只读复审发现旧 run 回滚与跨 SHA 草稿复用，均按上述边界修复；随后修复只比较 SHA 造成文档推进阻断发布的问题。首个完整云端运行 39941247708 成功，已发布 v1.9.11+build.41 的正式 APK、SHA256、update.json，并自动提交更新清单。最初 SDK Action 默认 tools 包已下架，明确 packages: platform-tools 后通过。私有浏览器更新修正将发布下一版。没有运行完整测试，没有进行设备端 GitHub 下载及覆盖安装验收。
+
+
+私有更新入口回归先复现“点击后没有打开浏览器”，再修复默认分支；安装包版本名读取同步修正为 output-metadata.json，避免 Gradle 版本覆盖参数使本地打包脚本生成空版本文件名。macOS 正式打包脚本实跑成功，输出 ERead-1.9.11+build.41-release.apk；PowerShell 同步改为读取相同构建元数据，未在 Windows 运行。
+
+私有入口修正后定向回归为 19 个 Android 用例（更新解析5、设置导航14），0失败/错误/跳过；versionCode42、versionName1.9.11+build.42 正式签名构建成功。发布脚本7例与actionlint再次通过。

@@ -23,11 +23,9 @@ GitHub Actions 使用 `contents: write` 权限创建 Release、标签并同步�
 
 ## 软件内更新
 
-「关于 → 检查更新」只在点击后匿名请求：
+仓库保持私有，仅供仓库所有者使用。「关于 → 检查更新」直接打开浏览器中的 `https://github.com/7Mrlan/ebook/releases/latest`；先在手机浏览器登录有权限的 GitHub 账号，即可查看新版本和下载 APK。「更新日志」打开同一仓库的 Releases。
 
-`https://raw.githubusercontent.com/7Mrlan/ebook/main/update.json`
-
-只接受 `7Mrlan/ebook` 的 HTTPS Release 页面和 APK 地址。保留请求取消、超时、响应大小限制，不传书籍、设备标识、服务账号或密钥。发现更高 versionCode 时展示更新说明并提供 GitHub 下载；下载后由 Android 安装器安装。「更新日志」进入 [GitHub Releases](https://github.com/7Mrlan/ebook/releases)。百度和夸克更新渠道已移除，个人 WebDAV 备份功能不受影响。
+软件不匿名读取私有仓库的更新清单，也不将 GitHub Token、Cookie 或账号密码写入 APK。更新清单仍作为 Release 附件与两份仓库文件保存，由 Actions 使用自身 GITHUB_TOKEN 读取并生成下一版编号。百度和夸克更新渠道已移除，个人 WebDAV 备份功能不受影响。
 
 相同正式签名可覆盖升级；早期 debug 签名与正式签名不同。软件不申请安装未知应用权限，不在后台静默下载或安装。
 

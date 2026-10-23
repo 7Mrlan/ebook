@@ -25,7 +25,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.eyue.reader.BuildConfig
-import com.eyue.reader.data.AppUpdateClient
 import com.eyue.reader.data.APP_RELEASES_URL
 import com.eyue.reader.data.AppUpdateResult
 import kotlinx.coroutines.CancellationException
@@ -63,7 +62,6 @@ internal fun openAuthorLink(context: Context, url: String) {
 @Composable internal fun AboutIntro(onCheckUpdate: (suspend () -> AppUpdateResult)? = null, onOpenChangelog: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val client = remember { AppUpdateClient() }
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<AppUpdateResult?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -71,10 +69,15 @@ internal fun openAuthorLink(context: Context, url: String) {
         Text("E阅", style = MaterialTheme.typography.titleLarge)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("版本 ${BuildConfig.VERSION_NAME}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Muted)
-            TextButton(onClick = {
+            TextButton(onClick = checkUpdate@{
+                // Private releases use the browser's GitHub session; the APK owns no access token.
+                if (onCheckUpdate == null) {
+                    openAuthorLink(context, "$APP_RELEASES_URL/latest")
+                    return@checkUpdate
+                }
                 checking = true; result = null; error = null
                 scope.launch {
-                    try { result = onCheckUpdate?.invoke() ?: client.check(BuildConfig.VERSION_CODE) }
+                    try { result = onCheckUpdate.invoke() }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (failure: Exception) { error = failure.message ?: "无法连接更新服务器，请稍后重试" }
                     finally { checking = false }
@@ -101,6 +104,7 @@ internal fun openAuthorLink(context: Context, url: String) {
                 }
             }
         }
+        Text("在浏览器登录 GitHub 后，可查看最新版本并下载安装包。", style = MaterialTheme.typography.bodySmall, color = Muted)
         Text("本地小说与漫画阅读器，支持 EPUB、TXT、MOBI、PDF、图片和漫画文件夹。管理个人书架，记录书签笔记，使用系统或 AI 语音朗读，并可选用 WebDAV 备份。", style = MaterialTheme.typography.bodyMedium)
         OutlinedButton(onClick = onOpenChangelog, modifier = Modifier.testTag("settings_open_changelog")) { Text("更新日志") }
     }

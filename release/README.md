@@ -8,7 +8,7 @@
 
 ## 下载方式
 
-从 [GitHub Releases](https://github.com/7Mrlan/ebook/releases/latest) 下载最新正式签名 APK。软件内「关于 → 检查更新」和「更新日志」连接同一仓库。
+先在浏览器登录自己的 GitHub 账号，再从 [GitHub Releases](https://github.com/7Mrlan/ebook/releases/latest) 下载最新正式签名 APK。软件内「关于 → 检查更新」和「更新日志」连接同一仓库。
 
 下载 APK 后安装即可使用。
 

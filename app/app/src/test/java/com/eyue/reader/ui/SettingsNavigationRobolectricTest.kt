@@ -28,6 +28,17 @@ import org.robolectric.annotation.LooperMode
 class SettingsNavigationRobolectricTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun privateRepositoryUpdateUsesTheSignedInBrowserInsteadOfAnAnonymousManifest() {
+        compose.setContent { MaterialTheme { AboutIntro() } }
+        compose.onNodeWithTag("settings_check_update").performClick()
+        compose.runOnIdle {
+            val intent = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication()).nextStartedActivity
+            assertEquals("https://github.com/7Mrlan/ebook/releases/latest", intent?.data?.toString())
+            assertNull(intent?.getStringExtra("Authorization"))
+        }
+        compose.onNodeWithTag("settings_update_result").assertDoesNotExist()
+    }
+
     @Test fun semanticSubpageNavigationSettlesAnAppearanceTransitionOnOpenAndBack() {
         var navigations = 0
         compose.setContent { MaterialTheme {
