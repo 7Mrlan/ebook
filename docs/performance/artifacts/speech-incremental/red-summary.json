@@ -1,0 +1,67 @@
+{
+  "phase": "red",
+  "note": "Compileable compatibility seams preserve production behavior; new snapshot loader deliberately absent. Behavior regressions fail at their assertions.",
+  "suites": [
+    {
+      "suite": "com.eyue.reader.data.AiSpeechChapterSnapshotRobolectricTest",
+      "tests": 5,
+      "failures": 5,
+      "errors": 0,
+      "skipped": 0,
+      "failed": [
+        "cancellationIsNotConvertedToAReadFailure",
+        "changingSourceDuringReadCannotPublishEvidence",
+        "readFailureRemainsAFailureInsteadOfAnEmptyChapter",
+        "unknownVersionIsExplicitRatherThanInventingATrustedTimestamp",
+        "fullChapterSnapshotBindsExistingDigestToOrderedPagePaths"
+      ]
+    },
+    {
+      "suite": "com.eyue.reader.data.AiSpeechIncrementalStatusRobolectricTest",
+      "tests": 3,
+      "failures": 3,
+      "errors": 0,
+      "skipped": 0,
+      "failed": [
+        "unchangedStatusQueryDoesNotRewriteCompletionManifest",
+        "suffixOnlyPreparationNeverRecordsAFullChapter",
+        "oldSnapshotKeysCannotBeRecordedAgainstNewSameVersionText"
+      ]
+    },
+    {
+      "suite": "com.eyue.reader.ui.AiReaderSpeechRobolectricTest",
+      "tests": 17,
+      "failures": 2,
+      "errors": 0,
+      "skipped": 0,
+      "failed": [
+        "chapterSourceContinuesThroughEveryChapterWithoutReloadingCompletedChapters",
+        "waitingForTheNextChapterCannotDelayThePreparedFirstAudio"
+      ]
+    },
+    {
+      "suite": "com.eyue.reader.ui.ReaderSpeechRobolectricTest",
+      "tests": 16,
+      "failures": 4,
+      "errors": 0,
+      "skipped": 0,
+      "failed": [
+        "pausingWhileNextChapterLoadsWaitsForExplicitResume",
+        "stoppingWhileNextChapterLoadsRejectsItsLateResult",
+        "aChapterReadFailureIsVisibleAndDoesNotSkipToAnotherChapter",
+        "chapterSourceStartsBeforeReadingNextAndPullsOnlyAfterCurrentUtteranceCompletes"
+      ]
+    },
+    {
+      "suite": "com.eyue.reader.ui.ReaderSpeechRoleContextRobolectricTest",
+      "tests": 3,
+      "failures": 2,
+      "errors": 0,
+      "skipped": 0,
+      "failed": [
+        "scrollingAiStartedMidParagraphKeepsTheRoleMentionBeforeItsReadingAnchor",
+        "pagedAiStartedMidParagraphKeepsFullChapterContextWithoutReplayingEarlierText"
+      ]
+    }
+  ]
+}
