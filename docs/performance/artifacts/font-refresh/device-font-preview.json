@@ -1,0 +1,19 @@
+{
+  "device": "isolated API36 AVD",
+  "apk": "1.9.10 / 39",
+  "default": "配置1",
+  "font": "霞鹜臻楷",
+  "fontSize": 21,
+  "lineHeight": 2.0,
+  "paragraphSpacing": 0.85,
+  "naturalTracking": 0,
+  "wideTracking": 2.2,
+  "fonts": [
+    "臻楷",
+    "文楷",
+    "小赖",
+    "悠哉"
+  ],
+  "profileSwitchingAndRestartPersistence": true,
+  "scope": "Focused visual/functional preview; not real-device performance acceptance."
+}

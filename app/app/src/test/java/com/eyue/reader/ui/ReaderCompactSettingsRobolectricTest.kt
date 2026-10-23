@@ -98,11 +98,13 @@ class ReaderCompactSettingsRobolectricTest {
         } }
         compose.onNodeWithText("自选字体").assertDoesNotExist()
         compose.onNodeWithText("等宽字体").assertDoesNotExist()
-        compose.onNodeWithText("宋体").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals("系统宋体", settings.fontName); assertNull(settings.fontPath) }
+        compose.onNodeWithText("文楷").performScrollTo().performClick()
+        compose.waitUntil(6_000) { settings.fontName == "霞鹜文楷屏幕版" }
+        compose.runOnIdle { assertEquals("霞鹜文楷屏幕版", settings.fontName); assertNull(settings.fontPath) }
         compose.onNodeWithText("加粗").performClick()
-        compose.onNodeWithText("黑体").performClick()
-        compose.runOnIdle { assertEquals("系统黑体", settings.fontName); assertTrue(settings.bold) }
+        compose.onNodeWithText("小赖").performClick()
+        compose.waitUntil(6_000) { settings.fontName == "小赖" }
+        compose.runOnIdle { assertEquals("小赖", settings.fontName); assertTrue(settings.bold) }
         compose.onNodeWithText("系统", substring = false).performClick()
         compose.runOnIdle { assertEquals("跟随系统", settings.fontName); assertTrue(settings.bold) }
         compose.onNodeWithTag("reader_more_fonts").performClick()

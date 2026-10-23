@@ -362,11 +362,12 @@ class LibraryRepository(private val context: Context) {
             chapterRules = presets, activeChapterRuleId = selected.id,
             appearanceProfiles = readReaderThemeProfiles(json.optJSONArray("appearanceProfiles"), defaults.appearanceSnapshot()),
             activeAppearanceProfileId = json.nullableString("activeAppearanceProfileId"),
+            appearancePresetsVersion = json.optInt("appearancePresetsVersion", 0),
             hierarchicalContents = json.optBoolean("hierarchicalContents", defaults.hierarchicalContents),
             useSourceCss = json.optBoolean("useSourceCss", defaults.useSourceCss),
             marginLeft = margin("marginLeft", defaults.marginLeft), marginRight = margin("marginRight", defaults.marginRight),
             marginTop = margin("marginTop", defaults.marginTop), marginBottom = margin("marginBottom", defaults.marginBottom)
-        )
+        ).withAvailableReaderFonts()
     }
 
     internal fun writeSettings(settings: ReaderSettings): JSONObject {
@@ -392,6 +393,7 @@ class LibraryRepository(private val context: Context) {
         .put("ttsFollowPage", settings.ttsFollowPage)
         .put("appearanceProfiles", JSONArray(settings.appearanceProfiles.map { it.toJson() }))
         .put("activeAppearanceProfileId", settings.activeAppearanceProfileId)
+        .put("appearancePresetsVersion", settings.appearancePresetsVersion)
         .put("hierarchicalContents", settings.hierarchicalContents)
         .put("useSourceCss", settings.useSourceCss)
         .put("marginLeft", settings.marginLeft.toDouble()).put("marginRight", settings.marginRight.toDouble())

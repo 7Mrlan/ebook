@@ -19,10 +19,8 @@ private val bundledFamilies by lazy {
 
 internal fun readerFontFamily(settings: ReaderSettings): FontFamily =
     settings.fontPath?.let { path -> runCatching { FontFamily(Font(File(path))) }.getOrNull() }
-        ?: bundledFamilies[settings.fontName]
+        ?: bundledFamilies[ReaderFonts.resolveName(settings.fontName)]
         ?: when (settings.fontName) {
-            "系统宋体" -> FontFamily.Serif
-            "系统黑体" -> FontFamily.SansSerif
             "等宽字体" -> FontFamily.Monospace
             else -> FontFamily.Default
         }

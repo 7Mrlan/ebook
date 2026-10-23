@@ -155,7 +155,7 @@ internal fun ReaderFontSettings(settings: ReaderSettings, onSettings: (ReaderSet
                 if (settings.fontPath == null && settings.fontName == font.name) Text("已选", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
             }
         }
-        listOf("跟随系统", "系统宋体", "系统黑体", "等宽字体").forEach { name ->
+        listOf("跟随系统", "等宽字体").forEach { name ->
             Row(Modifier.fillMaxWidth().clickable { selectFont(name, null) }
                 .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f))

@@ -1,0 +1,17 @@
+{
+  "version": "1.9.10",
+  "versionCode": 39,
+  "bytes": 73188316,
+  "sha256": "c0f88f049c70e199ddc7386e47e7f6f39980731346c1eb168d48a356b4de9823",
+  "certificateSha256": "d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2",
+  "debuggable": false,
+  "zipAlignment16KiB": true,
+  "fontSha256": {
+    "reader_zhenkai.ttf": "bf4ea8c39b51784469020120125715d3075137233fe337b5d0a7327f9dfc03bd",
+    "reader_wenkai.ttf": "0df4009ac9dce6eb3b8cb4c4e90de67bb9745e8992a255c03a58dd5fe3f1e503",
+    "reader_xiaolai.ttf": "e2f68daf0e72777a8cf58bc83de1b98634b251e537ddbfca24b0ae50d1802da2",
+    "reader_yozai.ttf": "05f50f252b45197d0d6148a4abc3e37c7cd4cfdf03c955b57c25d53d924f835f"
+  },
+  "buildInputsUnchanged": true,
+  "sourceInputs": 165
+}

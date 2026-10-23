@@ -1,0 +1,55 @@
+{
+  "scope": "17 focused cases across final catalog run (8) and unchanged preset/selection/panel run (9). No full suite or lint.",
+  "suites": [
+    {
+      "name": "com.eyue.reader.ui.ReaderDefaultProfilesRobolectricTest",
+      "tests": "4",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T00:45:39",
+      "hostname": "mac",
+      "time": "0.047"
+    },
+    {
+      "name": "com.eyue.reader.ui.ReaderFontSelectionTest",
+      "tests": "4",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T00:45:43",
+      "hostname": "mac",
+      "time": "0.02"
+    },
+    {
+      "name": "com.eyue.reader.ui.ReaderFontPanelsRobolectricTest",
+      "tests": "1",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T00:45:39",
+      "hostname": "mac",
+      "time": "3.863"
+    },
+    {
+      "name": "com.eyue.reader.ui.ReaderFontRefreshRobolectricTest",
+      "tests": "5",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T00:47:15",
+      "hostname": "mac",
+      "time": "0.059"
+    },
+    {
+      "name": "com.eyue.reader.ui.BundledReaderFontsRobolectricTest",
+      "tests": "3",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T00:47:14",
+      "hostname": "mac",
+      "time": "1.517"
+    }
+  ]
+}

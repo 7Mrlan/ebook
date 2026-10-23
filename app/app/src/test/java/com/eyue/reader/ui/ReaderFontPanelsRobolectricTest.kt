@@ -31,7 +31,7 @@ class ReaderFontPanelsRobolectricTest {
         compose.setContent {
             val scope = rememberCoroutineScope()
             val actor = remember { ReaderFontSelection(scope) {
-                if (it.fontName == "朱雀仿宋") withContext(NonCancellable) { gate.await() }
+                if (it.fontName == "霞鹜文楷屏幕版") withContext(NonCancellable) { gate.await() }
             } }
             val handle = remember { ReaderFontSelectionHandle({ name, path ->
                 actor.select(name, path, { settings }, { settings = it; choices += it.fontName })
@@ -43,7 +43,7 @@ class ReaderFontPanelsRobolectricTest {
             }
         }
         try {
-            compose.onNodeWithText("仿宋").performScrollTo().performClick()
+            compose.onNodeWithText("文楷").performScrollTo().performClick()
             compose.onNodeWithTag("reader_more_fonts").performScrollTo().performClick()
             compose.onNodeWithText("等宽字体").performScrollTo().performClick()
             compose.runOnIdle { assertEquals("等宽字体", settings.fontName) }

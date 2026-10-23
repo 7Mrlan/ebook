@@ -188,8 +188,8 @@ class ReaderScreenStartupRobolectricTest {
         assertTrue(sheet.fetchSemanticsNode().boundsInRoot.height <= windowHeight / 2f + 1f)
         compose.onNodeWithText("行距").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("字距").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("黑体").performScrollTo().performClick()
-        compose.onNodeWithText("黑体").assertIsSelected()
+        compose.onNodeWithText("系统").performScrollTo().performClick()
+        compose.onNodeWithText("系统").assertIsSelected()
         sheet.assertIsDisplayed()
     }
 

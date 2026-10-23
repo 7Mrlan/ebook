@@ -1,0 +1,30 @@
+[
+  {
+    "key": "zhenkai",
+    "name": "霞鹜臻楷",
+    "glyphs": 23964,
+    "unicode": 23879,
+    "gb2312_missing": 0
+  },
+  {
+    "key": "wenkai",
+    "name": "霞鹜文楷屏幕版",
+    "glyphs": 48280,
+    "unicode": 47883,
+    "gb2312_missing": 0
+  },
+  {
+    "key": "xiaolai",
+    "name": "小赖",
+    "glyphs": 44917,
+    "unicode": 44871,
+    "gb2312_missing": 0
+  },
+  {
+    "key": "yozai",
+    "name": "悠哉",
+    "glyphs": 25801,
+    "unicode": 26006,
+    "gb2312_missing": 0
+  }
+]

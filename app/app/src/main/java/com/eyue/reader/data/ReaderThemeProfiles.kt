@@ -58,7 +58,7 @@ data class ReaderAppearance(
                 marginLeft = number("marginLeft", defaults.marginLeft, 0f..64f),
                 marginRight = number("marginRight", defaults.marginRight, 0f..64f),
                 marginTop = number("marginTop", defaults.marginTop, 0f..64f),
-                marginBottom = number("marginBottom", defaults.marginBottom, 0f..64f))
+                marginBottom = number("marginBottom", defaults.marginBottom, 0f..64f)).withAvailableReaderFont()
         }
     }
 }
@@ -102,10 +102,43 @@ fun ReaderSettings.saveAppearanceProfile(profileId: String? = null): ReaderSetti
     return copy(appearanceProfiles = appearanceProfiles + profile, activeAppearanceProfileId = profile.id)
 }
 
+/** Settings own the initialization marker: autosave must not recreate a deleted preset.
+ * Existing profile IDs and live customization survive the one-time addition of the two defaults. */
+private fun ReaderSettings.withInitialAppearancePresets(): ReaderSettings {
+    if (appearancePresetsVersion >= 1) return this
+    val natural = ReaderAppearance().let {
+        if (marginLeft == 0f && marginRight == 0f && marginTop == 0f && marginBottom == 0f)
+            it.copy(marginLeft = 0f, marginRight = 0f, marginTop = 0f, marginBottom = 0f) else it
+    }
+    val wide = natural.copy(letterSpacing = 2.2f)
+    val profiles = appearanceProfiles.toMutableList()
+    fun addPreset(id: String, number: Int, appearance: ReaderAppearance): ReaderThemeProfile {
+        profiles.firstOrNull { it.appearance == appearance }?.let { return it }
+        val used = profiles.map { it.name }.toSet()
+        val name = if ("配置$number" !in used) "配置$number" else
+            if (number == 1) "自然排版" else "舒展排版"
+        val profile = ReaderThemeProfile(id, name, appearance)
+        // Stable IDs also protect a partially restored profile list from duplicate keys.
+        profiles.firstOrNull { it.id == id }?.let { return it }
+        profiles += profile
+        return profile
+    }
+    addPreset("builtin-natural-v1", 1, natural)
+    addPreset("builtin-wide-v1", 2, wide)
+    val active = profiles.firstOrNull { it.id == activeAppearanceProfileId }
+        ?: profiles.firstOrNull { it.appearance == appearanceSnapshot() }
+        ?: ReaderThemeProfile(name = if (profiles.none { it.name == "配置3" }) "配置3" else "当前排版",
+            appearance = appearanceSnapshot()).also { profiles += it }
+    return copy(appearanceProfiles = profiles, activeAppearanceProfileId = active.id,
+        appearancePresetsVersion = 1)
+}
+
 fun ReaderSettings.ensureActiveAppearanceProfile(): ReaderSettings {
-    if (appearanceProfiles.isEmpty()) return saveAppearanceProfile()
-    if (appearanceProfiles.any { it.id == activeAppearanceProfileId }) return this
-    return saveAppearanceProfile(appearanceProfiles.first().id)
+    val initialized = withInitialAppearancePresets()
+    if (initialized.appearanceProfiles.isEmpty()) return initialized.saveAppearanceProfile()
+    if (initialized.appearanceProfiles.any { it.id == initialized.activeAppearanceProfileId }) return initialized
+    // A missing active ID must not overwrite the first saved profile with unrelated live values.
+    return initialized.saveAppearanceProfile()
 }
 
 fun ReaderSettings.autosaveAppearanceProfile(): ReaderSettings {

@@ -102,7 +102,7 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
             Text("字体", Modifier.width(34.dp), fontSize = 12.sp)
             FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 (ReaderFonts.bundled.map { it.name to it.label } +
-                    listOf("跟随系统" to "系统", "系统宋体" to "宋体", "系统黑体" to "黑体")).forEach { (name, label) ->
+                    listOf("跟随系统" to "系统")).forEach { (name, label) ->
                     FilterChip(settings.fontPath == null && settings.fontName == name,
                         { selectFont(name, null) }, { Text(label, fontSize = 12.sp) }, Modifier.height(32.dp).testTag("reader_font_$name"))
                 }

@@ -22,6 +22,20 @@ class ReaderFontSelectionTest {
         } finally { ready.complete(Unit); scope.cancel() }
     }
 
+    @Test fun resetCancelsAPendingChoiceEvenWhenTheActiveProfileIdStaysTheSame() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val ready = CompletableDeferred<Unit>()
+        var settings = ReaderSettings(fontName = "previous", activeAppearanceProfileId = "profile-a")
+        val selection = ReaderFontSelection(scope) { withContext(NonCancellable) { ready.await() } }
+        try {
+            selection.select("pending", null, { settings }, { settings = it })
+            selection.invalidate()
+            settings = ReaderSettings(activeAppearanceProfileId = "profile-a")
+            ready.complete(Unit); yield()
+            assertEquals(ReaderSettings().fontName, settings.fontName)
+        } finally { ready.complete(Unit); scope.cancel() }
+    }
+
     @Test fun aLateNonCancellableFontLoadCannotOverwriteTheLastChoice() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val first = CompletableDeferred<Unit>()

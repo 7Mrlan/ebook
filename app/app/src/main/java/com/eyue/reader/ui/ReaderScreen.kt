@@ -1444,7 +1444,11 @@ internal fun ReaderScreen(
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = halfScreen).testTag("reader_settings_sheet")) {
                 if (panel != ReaderPanel.SETTINGS) ReaderCompactSettings(requestedSettings, raster, onSettings,
                     onImportFont, onImportBackground, onFonts = { panel = ReaderPanel.FONTS }, fontSelection = fontSelection)
-                else ReaderPreferencesPanel(requestedSettings, onSettings, onResetDefaults,
+                else ReaderPreferencesPanel(requestedSettings, onSettings, {
+                    // Reset keeps the active profile ID, so cancel its pending font before replacing appearance.
+                    fontSelection.invalidate()
+                    onResetDefaults()
+                },
                     sourceCssAvailable = !raster && book.format in setOf(BookFormat.EPUB, BookFormat.MOBI))
             }
         }
