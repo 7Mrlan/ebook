@@ -18,9 +18,12 @@ main 的应用或发布代码推送触发 Android Release，定向测试后使�
 
 验证命令：从 app/ 执行 `./gradlew :app:testDebugUnitTest --tests '*AppUpdateClientRobolectricTest' --tests '*SettingsNavigationRobolectricTest' :app:assembleRelease -PreleaseVersionCode=41 -PreleaseVersionName=1.9.11+build.41 --console=plain`；仓库根执行 `python3 -B -m unittest discover -s scripts -p 'test_*.py'`。
 
-发布前独立只读复审发现旧 run 回滚与跨 SHA 草稿复用，均按上述边界修复；随后修复只比较 SHA 造成文档推进阻断发布的问题。首个完整云端运行 39941247708 成功，已发布 v1.9.11+build.41 的正式 APK、SHA256、update.json，并自动提交更新清单。最初 SDK Action 默认 tools 包已下架，明确 packages: platform-tools 后通过。私有浏览器更新修正将发布下一版。没有运行完整测试，没有进行设备端 GitHub 下载及覆盖安装验收。
+发布前独立只读复审发现旧 run 回滚与跨 SHA 草稿复用，均按上述边界修复；随后修复只比较 SHA 造成文档推进阻断发布的问题。首个完整云端运行 39941247708 成功，已发布 v1.9.11+build.41 的正式 APK、SHA256、update.json，并自动提交更新清单。最初 SDK Action 默认 tools 包已下架，明确 packages: platform-tools 后通过。随后私有浏览器入口修正已通过第二轮完整工作流 39943027624，自动发布 v1.9.11+build.42 并同步清单。没有运行完整测试，没有进行设备端 GitHub 下载及覆盖安装验收。
 
 
 私有更新入口回归先复现“点击后没有打开浏览器”，再修复默认分支；安装包版本名读取同步修正为 output-metadata.json，避免 Gradle 版本覆盖参数使本地打包脚本生成空版本文件名。macOS 正式打包脚本实跑成功，输出 ERead-1.9.11+build.41-release.apk；PowerShell 同步改为读取相同构建元数据，未在 Windows 运行。
 
 私有入口修正后定向回归为 19 个 Android 用例（更新解析5、设置导航14），0失败/错误/跳过；versionCode42、versionName1.9.11+build.42 正式签名构建成功。发布脚本7例与actionlint再次通过。
+
+
+最终发布：[v1.9.11+build.42](https://github.com/7Mrlan/ebook/releases/tag/v1.9.11%2Bbuild.42)，源码 f8403f9，Android code42。APK 79,153,957 bytes，SHA256 `07c9b027fa7949bc05e99fd031a08660dc242a00df6f43f572577bf040908f46`。通过 GitHub 下载后重新验证 SHA256、包名、版本、非 debuggable 和原正式签名。登录 Chrome 的 latest 页面已跳转本版，附件列表经同一浏览器会话读取返回 HTTP200 并包含实际 APK；未进行 Android 设备覆盖安装。仓库最终确认 PRIVATE。两份清单已由 Actions 自动更新为42。详细证据见 [验证摘要](artifacts/github-updates/local-validation.json)。

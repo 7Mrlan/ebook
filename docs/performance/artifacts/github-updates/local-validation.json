@@ -25,5 +25,13 @@
   "deviceValidation": "not performed",
   "fullUnitSuite": "not run",
   "privateUpdateMode": "signed-in browser opens releases/latest",
-  "firstSuccessfulWorkflow": "https://github.com/7Mrlan/ebook/actions/runs/39941247708"
+  "firstSuccessfulWorkflow": "https://github.com/7Mrlan/ebook/actions/runs/39941247708",
+  "finalWorkflow": "https://github.com/7Mrlan/ebook/actions/runs/39943027624",
+  "finalWorkflowConclusion": "success",
+  "repositoryVisibility": "PRIVATE",
+  "publishedTag": "v1.9.11+build.42",
+  "publishedApkSha256": "07c9b027fa7949bc05e99fd031a08660dc242a00df6f43f572577bf040908f46",
+  "publishedApkBytes": 79153957,
+  "downloadedApkVerified": true,
+  "browserAuthenticatedReleaseAssetsHttpStatus": 200
 }
