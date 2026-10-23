@@ -1,8 +1,8 @@
 {
-  "versionCode": 43,
-  "versionName": "2.0.0",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.0",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.0/ERead-2.0.0-release.apk",
+  "versionCode": 44,
+  "versionName": "2.0.1",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.1",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.1/ERead-2.0.1-release.apk",
   "mirrors": [
     {
       "name": "百度网盘",
@@ -16,9 +16,9 @@
     }
   ],
   "changelog": [
-    "阅读外观面板改为紧凑排版：滑块单行、字体与加粗合并、夜间开关移入标题行，半屏可见项翻倍。",
-    "修复大书导入与打开卡死：位置索引改按压缩包条目长度计算，1430 章首次索引 27 毫秒。",
-    "三套主题的阅读菜单、设置分组与翻页控件统一排版。",
+    "阅读配置改成一排芯片：纸张色块 + 配置名 + 选中对勾，高度 78dp 降到 34dp。",
+    "新建固定在配置行右侧；长按进入管理，选中项自动滚动到可见位置。",
+    "阅读外观整块高度再降 44dp，打开面板即可看到文字与排版。",
     "更多功能请自行体验。"
   ]
 }

@@ -28,6 +28,17 @@ internal fun ReaderSettingsHeading(title: String, subtitle: String? = null, modi
     }
 }
 
+/** The surface a settings group sits on. Shared so scrolled edges can fade into the same colour. */
+@Composable
+internal fun readerSectionFill(): Color {
+    val colors = MaterialTheme.colorScheme
+    return when (LocalAppSkin.current) {
+        AppSkin.EDITORIAL -> colors.surface
+        AppSkin.TOON -> colors.surfaceContainerLow
+        AppSkin.PIXEL -> colors.surface
+    }
+}
+
 /**
  * Group geometry follows the app skin; spacing and reading order stay identical across skins.
  * Spacing stays tight on purpose: this sheet is scanned top to bottom, so the divider separates
@@ -39,11 +50,7 @@ internal fun ReaderSettingSection(title: String, subtitle: String? = null,
     val skin = LocalAppSkin.current
     val colors = MaterialTheme.colorScheme
     val inset = if (skin == AppSkin.EDITORIAL) 0.dp else 12.dp
-    val fill = when (skin) {
-        AppSkin.EDITORIAL -> Color.Transparent
-        AppSkin.TOON -> colors.surfaceContainerLow
-        AppSkin.PIXEL -> colors.surface
-    }
+    val fill = if (skin == AppSkin.EDITORIAL) Color.Transparent else readerSectionFill()
     Surface(color = fill, shape = appShape(if (skin == AppSkin.TOON) 18.dp else 4.dp),
         border = if (skin == AppSkin.PIXEL) BorderStroke(1.dp, colors.outlineVariant) else null,
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
