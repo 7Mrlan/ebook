@@ -694,11 +694,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (book.readerAnchor == anchor) return
         val decoded = com.eyue.reader.engine.ReaderAnchor.decode(anchor)
         if (decoded is com.eyue.reader.engine.ReaderAnchor.Unknown) return
-        val fraction = (decoded as? com.eyue.reader.engine.ReaderAnchor.Publication)?.locator?.let {
-            org.json.JSONObject(it).optJSONObject("locations")?.optDouble("totalProgression", book.progress.toDouble())?.toFloat()
-        } ?: book.progress
+        if (decoded is com.eyue.reader.engine.ReaderAnchor.Publication && decoded.originalSha256 != null &&
+            book.sourceSha256 != null && decoded.originalSha256 != book.sourceSha256) return
+        val position = readerCompatibilityPosition(book, decoded)
+        // Precise anchors are authoritative; legacy fields remain synchronized for AI chapter
+        // selection and older backup readers instead of staying frozen at the import position.
         state = state.copy(books = state.books.map { if (it.id == bookId) it.copy(readerAnchor = anchor,
-            progress = fraction.coerceIn(0f, 1f), lastReadAt = System.currentTimeMillis()) else it })
+            chapterIndex = position.chapter, pageIndex = position.page, characterOffset = position.offset,
+            progress = position.progress, lastReadAt = System.currentTimeMillis(), positionImagePath = null) else it })
         pendingPositions[bookId] = ++positionRevision
         scheduleSave()
     }

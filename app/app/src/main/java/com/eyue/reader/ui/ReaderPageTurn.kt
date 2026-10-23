@@ -167,7 +167,7 @@ internal fun ReaderPageTurnFrame(
 }
 
 /** A diagonal, curved fold with mirrored print and a shaded paper back, in either paging direction. */
-private fun Modifier.readerPaperFold(visibility: State<Float>, vertical: Boolean, paper: Color): Modifier = drawWithContent {
+internal fun Modifier.readerPaperFold(visibility: State<Float>, vertical: Boolean, paper: Color): Modifier = drawWithContent {
     val amount = (1f - visibility.value).coerceIn(0f, 1f)
     if (amount <= .001f) { drawContent(); return@drawWithContent }
     if (amount >= .999f) return@drawWithContent

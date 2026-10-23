@@ -59,30 +59,21 @@ class AiSpeechCache(private val context: Context) {
         val sourceDigests = mutableMapOf<Int, String>()
         val indices = book.chapters.indices.toSet()
         val active = currentCoroutineContext()
-        val seeds = if (config?.rolePromptEnabled == true) aiSpeechChapterSeeds(book, config, indices, common) else emptyMap()
-        if (config != null) for (index in indices) {
-            active.ensureActive()
-            try {
-                val keys = aiSpeechPlannedChapter(book, config, index, common, seeds[index]) { active.ensureActive() }
-                    .map { key(config, it.chunk.text, it.roleInstructions) }.toList()
-                if (recordPlannedChapterCompletion(book, config, index, common, seeds[index], keys, expectedGeneration)) current += index
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-              catch (_: IOException) { }
-        }
+        // A badge reads completion records, never the conversion planner. In particular, querying
+        // a new EPUB must not extract every resource or reopen the publication in the background.
         val manifests = synchronized(lock) { directory(book.id).listFiles()?.filter { it.name.startsWith("chapter-") && it.extension == "json" }.orEmpty() }
-        var roleSeeds: Map<Int, String?>? = if (config?.rolePromptEnabled == true) seeds else null
+        var roleSeeds: Map<Int, String?>? = null
         for (file in manifests) {
             active.ensureActive()
             val row = synchronized(lock) { runCatching { JSONObject(AtomicFile(file).readFully().toString(Charsets.UTF_8)) }.getOrNull() } ?: continue
             val index = row.optInt("chapter", -1)
-            if (index !in indices || row.optInt("version", -1) != book.contentVersion ||
-                row.optString("configuration") == config?.let(::configurationIdentity)) continue
+            if (index !in indices || row.optInt("version", -1) != book.contentVersion) continue
             val roleEnabled = row.optBoolean("rolePromptEnabled")
             if (row.optString("roles") != roleScope(book, roleEnabled, common)) continue
             try {
                 if (row.optString("source") != sourceDigests.getOrPut(index) { sourceDigest(book, index) }) continue
-                if (roleEnabled) {
-                    if (roleSeeds == null) roleSeeds = aiSpeechRoleChapterSeeds(book, indices, common)
+                if (roleEnabled && !hasImmutableSpeechSource(book, index)) {
+                    if (roleSeeds == null) roleSeeds = aiSpeechRoleChapterSeeds(book, indices, common, context)
                     if (row.optString("seed") != roleSeeds?.get(index).orEmpty()) continue
                 }
                 val extension = row.optString("extension").takeIf { it in setOf("wav", "mp3") } ?: continue
@@ -90,7 +81,10 @@ class AiSpeechCache(private val context: Context) {
                 if (keys.length() > 0 && (0 until keys.length()).all { offset ->
                     val key = keys.getString(offset)
                     key.matches(Regex("[0-9a-f]{64}")) && find(book.id, key, extension) != null
-                }) other += index
+                }) {
+                    if (row.optString("configuration") == config?.let(::configurationIdentity)) current += index
+                    else other += index
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
               catch (_: IOException) { }
         }
@@ -103,11 +97,13 @@ class AiSpeechCache(private val context: Context) {
         if (book.mode != LibraryMode.NOVEL || book.cloudOnly || chapterIndex !in book.chapters.indices) return@withContext false
         val expectedGeneration = generation(book.id)
         val common = commonRoles ?: if (config.rolePromptEnabled) LibraryRepository(context).load().commonVoiceRoles else emptyList()
-        val seed = aiSpeechChapterSeeds(book, config, setOf(chapterIndex), common)[chapterIndex]
+        val prepared = prepareAiSpeechChapter(context, book, chapterIndex)
+        val seed = aiSpeechChapterSeeds(book, config, setOf(chapterIndex), common, context)[chapterIndex]
         val active = currentCoroutineContext()
-        val keys = aiSpeechPlannedChapter(book, config, chapterIndex, common, seed) { active.ensureActive() }
+        val keys = aiSpeechPlannedChapter(prepared, config, chapterIndex, common, seed) { active.ensureActive() }
             .map { key(config, it.chunk.text, it.roleInstructions) }.toList()
-        recordPlannedChapterCompletion(book, config, chapterIndex, common, seed, keys, expectedGeneration)
+        recordAiSpeechReadable(context, book, chapterIndex, keys.isNotEmpty())
+        recordPlannedChapterCompletion(prepared, config, chapterIndex, common, seed, keys, expectedGeneration)
     }
 
     internal fun recordPlannedChapterCompletion(book: Book, config: AiSpeechConfig, chapter: Int,
@@ -149,6 +145,8 @@ class AiSpeechCache(private val context: Context) {
                 .put("common", JSONArray(commonRoles.map { it.toJson() })).toString().toByteArray(Charsets.UTF_8))
         internal fun configurationIdentity(config: AiSpeechConfig): String = digest((key(config, "") + ":" + config.rolePromptEnabled).toByteArray(Charsets.UTF_8))
         private fun sourceDigest(book: Book, chapter: Int): String {
+            if (hasImmutableSpeechSource(book, chapter)) return readerCacheToken(
+                readerSpeechSourceIdentity(book) + ":" + chapter + ":" + book.chapters[chapter].publicationHref)
             val digest = MessageDigest.getInstance("SHA-256")
             aiSpeechChapterSegments(book, chapter).forEach { segment ->
                 digest.update("${segment.page}:${segment.offset}:${segment.text.length}:".toByteArray(Charsets.UTF_8))
@@ -156,6 +154,8 @@ class AiSpeechCache(private val context: Context) {
             }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
+        private fun hasImmutableSpeechSource(book: Book, chapter: Int): Boolean = !book.hasTextEdits &&
+            (book.chapters[chapter].publicationHref != null || (book.format == BookFormat.PDF && book.contentVersion >= 8))
         internal fun key(config: AiSpeechConfig, text: String, roleInstructions: String = ""): String = digest(
             (config.protocol.name + "\n" + config.endpoint + "\n").toByteArray(Charsets.UTF_8) + config.request(text, roleInstructions))
     }

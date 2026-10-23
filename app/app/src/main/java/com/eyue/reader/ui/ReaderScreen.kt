@@ -64,6 +64,11 @@ import com.eyue.reader.data.AiSpeechConfig
 import com.eyue.reader.data.UnderlineStyle
 import com.eyue.reader.data.ChineseConversion
 import com.eyue.reader.data.ChineseTextConverter
+import com.eyue.reader.data.loadChapterContent
+import com.eyue.reader.engine.ReaderAnchor
+import com.eyue.reader.engine.ReaderDecoration
+import com.eyue.reader.engine.ReaderSelection
+import com.eyue.reader.engine.ReaderEngineException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -138,10 +143,24 @@ internal fun ReaderScreen(
     if (book.format in setOf(BookFormat.EPUB, BookFormat.MOBI, BookFormat.PDF) && !book.hasTextEdits &&
         (book.sourcePath != null || book.sourceUri != null)) {
         EngineReaderScreen(book, settings, annotations, onClose, onReaderAnchor, onSettings,
-            onAddAnnotation, onDeleteAnnotation, onImportFont, onImportBackground, onSpeechSettings, volumeEvents)
+            onAddAnnotation, onDeleteAnnotation, onImportFont, onImportBackground, onSpeechSettings, volumeEvents,
+            onResetDefaults, onGenerateSpeech, speechGenerationBusy, speechCacheConfig, speechCacheRevision,
+            speechGeneration, onCancelSpeech, commonVoiceRoles, onRoleSelection, einkMode)
         return
     }
+    ReaderWindowPolicy(settings)
     val context = LocalContext.current
+    var nativeDecorations by remember(book.id) { mutableStateOf<List<ReaderDecoration>>(emptyList()) }
+    val nativeBaseAnnotations = annotations
+    val annotations = remember(nativeBaseAnnotations, nativeDecorations) {
+        if (nativeDecorations.isEmpty()) nativeBaseAnnotations else {
+            val overlays = nativeDecorations.associateBy { it.id }
+            nativeBaseAnnotations.map { annotation -> overlays[annotation.id]?.let { decoration ->
+                annotation.copy(color = decoration.color.toLong() and 0xffffffffL,
+                    kind = if (decoration.underline) AnnotationKind.UNDERLINE else AnnotationKind.HIGHLIGHT)
+            } ?: annotation }
+        }
+    }
     val requestedSettings = settings
     // Compact settings remains composed underneath the font dialog. Both surfaces
     // share this reader-owned request generation, which also survives dialog dismissal.
@@ -155,6 +174,10 @@ internal fun ReaderScreen(
     val chineseConverter = chineseDisplay?.takeIf { it.first == settings.chineseConversion }?.second
     val conversionReady = settings.chineseConversion == ChineseConversion.ORIGINAL || chineseConverter != null
     val importedBook = book
+    val nativeTextSession = remember(importedBook.id, importedBook.contentVersion) {
+        if (importedBook.format == BookFormat.TXT) NativeTextReaderSession(context, importedBook) else null
+    }
+    DisposableEffect(nativeTextSession) { onDispose { nativeTextSession?.close() } }
     var document by remember(book.id) { mutableStateOf<ReaderDocument?>(null) }
     val book = importedBook.copy(chapters = document?.chapters?.takeIf { it.size == importedBook.chapters.size } ?: importedBook.chapters)
     val chapterStore = remember(importedBook.id, importedBook.chapters, settings.useSourceCss) {
@@ -181,6 +204,7 @@ internal fun ReaderScreen(
     }
     val speechFactory = LocalReaderSpeechFactory.current
     val speech = remember(book.id, speechFactory) { speechFactory(context) }
+    val nativeSpeechQueue = remember(book.id, speech) { NativeReaderSpeechQueue(scope, speech) }
     val mediaAudio = remember(book.id) { ReaderAudioSession(context, book.title) }
     val speaking by speech.playing.collectAsState()
     val speechError by speech.error.collectAsState()
@@ -203,9 +227,9 @@ internal fun ReaderScreen(
     val directScroll = !raster && settings.readingMode == ReadingMode.SCROLL
     val editable = !raster && !book.cloudOnly && book.mode == LibraryMode.NOVEL &&
         book.format in setOf(BookFormat.TXT, BookFormat.EPUB, BookFormat.MOBI)
-    var chapterIndex by remember(book.id) { mutableIntStateOf(book.chapterIndex.coerceIn(0, (book.chapters.size - 1).coerceAtLeast(0))) }
+    var chapterIndex by remember(book.id) { mutableIntStateOf((nativeTextSession?.initialAnchor?.chapter ?: book.chapterIndex).coerceIn(0, (book.chapters.size - 1).coerceAtLeast(0))) }
     var pageIndex by remember(book.id) { mutableIntStateOf(book.pageIndex.coerceAtLeast(0)) }
-    var characterOffset by remember(book.id) { mutableIntStateOf(book.characterOffset.coerceAtLeast(0)) }
+    var characterOffset by remember(book.id) { mutableIntStateOf((nativeTextSession?.initialAnchor?.offset ?: book.characterOffset).coerceAtLeast(0)) }
     var positionImagePath by remember(book.id) { mutableStateOf(book.positionImagePath) }
     var initialPositionPending by remember(book.id) { mutableStateOf(true) }
     var restoreRequest by remember(book.id) { mutableIntStateOf(0) }
@@ -245,7 +269,7 @@ internal fun ReaderScreen(
     var lastPagePending by remember(book.id) { mutableStateOf(false) }
     var layoutImageHint by remember(book.id) { mutableStateOf<Int?>(null) }
     var speechPreparation by remember(book.id) { mutableStateOf<Job?>(null) }
-    var speechTexts by remember(book.id) { mutableStateOf<List<String>>(emptyList()) }
+    var speechTexts by remember(book.id) { mutableStateOf<List<String>>(emptyList(), referentialEqualityPolicy()) }
     var speechSpeedDraft by remember(settings.ttsSpeed) { mutableFloatStateOf(settings.ttsSpeed) }
     var reflowing by remember(book.id) { mutableStateOf(false) }
     var paginationProgress by remember(book.id) { mutableFloatStateOf(0f) }
@@ -347,8 +371,8 @@ internal fun ReaderScreen(
             visible + pinned + setOf(chapterIndex - 1, chapterIndex, chapterIndex + 1))
     }
 
-    fun pauseSpeech() { speechPreparation?.cancel(); speechPreparation = null; speechResumePending = false; pendingSpeechLocation = null; speechOwnsPosition = false; if (!speech.pause()) speech.stop(); mediaAudio.pause() }
-    fun stopSpeech() { pauseSpeech(); speech.stop(); mediaAudio.stop(); speechTexts = emptyList(); speechSessionActive = false; spokenLocation = null; followPagePrompt = false }
+    fun pauseSpeech() { speechPreparation?.cancel(); speechPreparation = null; speechResumePending = false; pendingSpeechLocation = null; speechOwnsPosition = false; if (!nativeSpeechQueue.pause() && !speech.pause()) speech.stop(); mediaAudio.pause() }
+    fun stopSpeech() { pauseSpeech(); nativeSpeechQueue.stop(); mediaAudio.stop(); speechTexts = emptyList(); speechSessionActive = false; spokenLocation = null; followPagePrompt = false }
     fun dismissAnnotationBubble() {
         if (selectedPassage != null || tappedNoteIds.isNotEmpty() || tappedSourceFootnote != null || activeTextSelections.isNotEmpty()) {
             selectedPassage = null; tappedNoteIds = emptyList(); tappedSourceFootnote = null; activeTextSelections = emptySet(); selectionReset++
@@ -364,10 +388,10 @@ internal fun ReaderScreen(
         pendingSpeechLocation = null
         speechOwnsPosition = false
         if (speechSessionActive && !latestTtsFollowPage) { followPagePrompt = true; return }
-        if (speech.playing.value || speechPreparation?.isActive == true || mediaAudio.pending != null) {
+        if (speech.playing.value || nativeSpeechQueue.active.value || speechPreparation?.isActive == true || mediaAudio.pending != null) {
             speechResumePending = true
             speechPreparation?.cancel(); speechPreparation = null
-            if (!speech.pause()) speech.stop()
+            if (!nativeSpeechQueue.pause() && !speech.pause()) speech.stop()
             mediaAudio.pause()
         }
     }
@@ -460,6 +484,7 @@ internal fun ReaderScreen(
                     readerVisiblePageEnd(pageIndex, pageCounts.getOrNull(chapterIndex) ?: 0, dualPage)).toFloat() / totalPages).coerceIn(0f, 1f)
                 else book.progress
             onProgress(chapterIndex, pageIndex, characterOffset, exactProgress, positionImagePath)
+            nativeTextSession?.publish(chapterIndex, characterOffset)?.let { onReaderAnchor(it.encode()) }
         }
     }
     fun closeReader() {
@@ -553,7 +578,8 @@ internal fun ReaderScreen(
             val offset = characterOffset.coerceIn(0, text.length)
             onAddAnnotation(Annotation(bookId = book.id, chapterIndex = chapterIndex, pageIndex = pageIndex,
                 characterOffset = characterOffset, quote = if (positionImagePath != null) "正文插图" else text.substring(offset, minOf(text.length, offset + 180)),
-                kind = AnnotationKind.BOOKMARK, imagePath = positionImagePath))
+                kind = AnnotationKind.BOOKMARK, imagePath = positionImagePath,
+                readerAnchor = nativeTextSession?.anchor(chapterIndex, characterOffset)?.encode()))
             scope.launch { snackbar.showSnackbar("已添加书签") }
         }
     }
@@ -678,57 +704,30 @@ internal fun ReaderScreen(
     }?.second
     fun startSpeechAt(startChapter: Int, startPage: Int, startOffset: Int) {
         speechPreparation?.cancel()
+        speechPreparation = null
         speechResumePending = false
         speechNavigationVersion = manualNavigationVersion
-        speech.stop()
+        nativeSpeechQueue.stop()
         pendingSpeechLocation = null
         followPagePrompt = false
         speechSessionActive = true
-        val pageSnapshot = textPages
-        val modeSnapshot = settings.readingMode
-        speechPreparation = scope.launch {
-        val texts = if (raster) emptyList() else withContext(Dispatchers.IO) {
-            importedBook.chapters.map { chapter ->
-                currentCoroutineContext().ensureActive()
-                chapter.textPath?.let { path -> runCatching { File(path).readText() }.getOrDefault("") }.orEmpty()
-            }
-        }
-        speechTexts = texts
-        val source = mutableListOf<ReaderSpeechSegment>()
-        document?.let { loaded ->
-            for (chapterNumber in startChapter until book.chapters.size) {
-                if (raster) loaded.pageText.getOrNull(chapterNumber).orEmpty().forEachIndexed { pageNumber, text ->
-                    if (chapterNumber > startChapter || pageNumber >= startPage) {
-                        val offset = if (chapterNumber == startChapter && pageNumber == startPage) startOffset.coerceIn(0, text.length) else 0
-                        source += ReaderSpeechSegment(chapterNumber, pageNumber, offset, text.substring(offset),
-                            roleContext = text.takeIf { speech.usesChapterSegments })
-                    }
-                } else if (!speech.usesChapterSegments && modeSnapshot != ReadingMode.SCROLL && pageSnapshot.getOrNull(chapterNumber)?.isNotEmpty() == true) {
-                    val text = texts.getOrNull(chapterNumber).orEmpty()
-                    pageSnapshot.getOrNull(chapterNumber).orEmpty().forEachIndexed { pageNumber, page ->
-                        if (page.imageIndex < 0 && (chapterNumber > startChapter || pageNumber >= startPage)) {
-                            val offset = if (chapterNumber == startChapter && pageNumber == startPage)
-                                startOffset.coerceIn(page.start, page.end) else page.start
-                            if (offset < page.end) source += ReaderSpeechSegment(chapterNumber, pageNumber, offset,
-                                text.substring(offset, page.end))
-                        }
-                    }
-                } else {
-                    val text = texts.getOrNull(chapterNumber).orEmpty()
-                    val offset = if (chapterNumber == startChapter) startOffset.coerceIn(0, text.length) else 0
-                    source += ReaderSpeechSegment(chapterNumber, 0, offset, text.substring(offset),
-                        roleContext = text.takeIf { speech.usesChapterSegments })
-                }
-            }
-        }
+        // The chapter-sized queue owns text loading. The compatibility list only pins the
+        // active neighbourhood for sentence stepping; it cannot retain a whole novel.
+        speechTexts = nativeSpeechTextWindow(importedBook.chapters.size, speechTexts, startChapter)
         mediaAudio.play {
-            speech.start(source, latestTtsSpeed) { segment, offset ->
-                if (speech.playing.value) latestFollowSpeech(segment, offset)
-            }
-            speechOwnsPosition = speech.playing.value && latestTtsFollowPage
-            mediaAudio.update(speech.playing.value, true, latestTtsSpeed)
-        }
-        speechPreparation = null
+            nativeSpeechQueue.start(context, importedBook, raster, startChapter, startPage, startOffset,
+                speed = { latestTtsSpeed }, onText = { index, text ->
+                    speechTexts = nativeSpeechTextWindow(importedBook.chapters.size, speechTexts, index, text)
+                }, onLocation = { segment, offset ->
+                    if (speech.playing.value) latestFollowSpeech(segment, offset)
+                }, onComplete = {
+                    speechSessionActive = false; speechOwnsPosition = false; mediaAudio.stop()
+                }, onError = { error ->
+                    speechSessionActive = false; speechOwnsPosition = false; mediaAudio.stop()
+                    scope.launch { snackbar.showSnackbar(error.message ?: "朗读失败，原文已保留") }
+                })
+            speechOwnsPosition = latestTtsFollowPage
+            mediaAudio.update(false, true, latestTtsSpeed)
         }
     }
     fun startSpeech() {
@@ -766,7 +765,7 @@ internal fun ReaderScreen(
             return
         }
         mediaAudio.play {
-            if (speech.resume()) { speechOwnsPosition = latestTtsFollowPage; mediaAudio.update(true, true, latestTtsSpeed) }
+            if (nativeSpeechQueue.resume() || speech.resume()) { speechOwnsPosition = latestTtsFollowPage; mediaAudio.update(speech.playing.value, true, latestTtsSpeed) }
             else {
                 val location = spokenLocation
                 if (location == null) startSpeech() else startSpeechAt(location.first.chapter,
@@ -776,42 +775,61 @@ internal fun ReaderScreen(
     }
     fun stepSpeech(direction: Int) {
         val location = spokenLocation
-        var targetChapter = location?.first?.chapter ?: chapterIndex
-        var targetPage = location?.first?.page ?: pageIndex
-        val text = if (raster) document?.pageText?.getOrNull(targetChapter)?.getOrNull(targetPage).orEmpty()
-            else speechTexts.getOrNull(targetChapter) ?: document?.text?.getOrNull(targetChapter).orEmpty()
         val point = location?.second ?: characterOffset
-        var targetOffset = readerSpeechStep(text, point, direction)
-        if (direction > 0 && targetOffset >= text.length) {
-            if (raster && targetPage + 1 < book.chapters[targetChapter].pages.size) targetPage++
-            else if (targetChapter < book.chapters.lastIndex) { targetChapter++; targetPage = 0 }
-            else { pauseSpeech(); return }
-            targetOffset = 0
-        } else if (direction < 0 && targetOffset == 0 && point <= 1 && (targetChapter > 0 || raster && targetPage > 0)) {
-            if (raster && targetPage > 0) targetPage-- else { targetChapter--; targetPage = if (raster) book.chapters[targetChapter].pages.lastIndex else 0 }
-            val previous = if (raster) document?.pageText?.getOrNull(targetChapter)?.getOrNull(targetPage).orEmpty()
-                else speechTexts.getOrNull(targetChapter) ?: document?.text?.getOrNull(targetChapter).orEmpty()
-            targetOffset = readerSpeechParagraph(previous, previous.lastIndex)?.first ?: 0
+        val initialChapter = location?.first?.chapter ?: chapterIndex
+        val initialPage = location?.first?.page ?: pageIndex
+        val residentSpeech = speechTexts
+        val residentDocument = document
+        pauseSpeech()
+        speechPreparation = scope.launch {
+            try {
+                val target = withContext(Dispatchers.IO) {
+                    fun rasterText(chapter: Int, page: Int): String = residentDocument?.pageText?.getOrNull(chapter)?.getOrNull(page)
+                        ?: importedBook.chapters[chapter].pages.getOrNull(page)?.textPath?.let { File(it).readText() }.orEmpty()
+                    suspend fun text(chapter: Int, page: Int): String = if (raster) rasterText(chapter, page) else
+                        residentSpeech.getOrNull(chapter)?.takeIf { it.isNotEmpty() }
+                            ?: residentDocument?.text?.getOrNull(chapter)?.takeIf { it.isNotEmpty() }
+                            ?: loadChapterContent(context, importedBook, chapter).text
+                    var chapter = initialChapter
+                    var page = initialPage
+                    val content = text(chapter, page)
+                    var offset = readerSpeechStep(content, point, direction)
+                    if (direction > 0 && offset >= content.length) {
+                        if (raster && page + 1 < importedBook.chapters[chapter].pages.size) page++
+                        else if (chapter < importedBook.chapters.lastIndex) { chapter++; page = 0 }
+                        else return@withContext null
+                        offset = 0
+                    } else if (direction < 0 && offset == 0 && point <= 1 && (chapter > 0 || raster && page > 0)) {
+                        if (raster && page > 0) page-- else { chapter--; page = if (raster) importedBook.chapters[chapter].pages.lastIndex else 0 }
+                        val previous = text(chapter, page)
+                        offset = readerSpeechParagraph(previous, previous.lastIndex)?.first ?: 0
+                    }
+                    Triple(chapter, page, offset)
+                }
+                currentCoroutineContext().ensureActive()
+                speechPreparation = null
+                target?.let { (chapter, page, offset) -> startSpeechAt(chapter, if (raster) page else locatePage(chapter, offset), offset) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (error: Exception) { speechPreparation = null; snackbar.showSnackbar(error.message ?: "无法读取朗读章节") }
         }
-        startSpeechAt(targetChapter, if (raster) targetPage else locatePage(targetChapter, targetOffset), targetOffset)
     }
     val latestStartSpeech by rememberUpdatedState<() -> Unit>({ resumeSpeech() })
     fun toggleSpeech() {
-        if (speechSessionActive) { if (speech.playing.value) pauseSpeech() else resumeSpeech() } else startSpeech()
+        if (speechSessionActive) { if (speech.playing.value || nativeSpeechQueue.active.value && !nativeSpeechQueue.paused.value) pauseSpeech() else resumeSpeech() } else startSpeech()
     }
 
     SideEffect {
         mediaAudio.onPause = ::pauseSpeech
         mediaAudio.onPlay = ::resumeSpeech
         mediaAudio.onStop = ::stopSpeech
-        mediaAudio.onError = { message -> scope.launch { snackbar.showSnackbar(message) } }
+        mediaAudio.onError = { message -> nativeSpeechQueue.stop(); speechSessionActive = false; speechOwnsPosition = false; scope.launch { snackbar.showSnackbar(message) } }
         mediaAudio.update(speaking, speechSessionActive, settings.ttsSpeed)
     }
     DisposableEffect(speech, mediaAudio) { onDispose {
         restartSpeechForEngine = speechSessionActive &&
-            (restartSpeechForEngine || speech.playing.value || speechPreparation?.isActive == true || mediaAudio.pending != null)
+            (restartSpeechForEngine || speech.playing.value || nativeSpeechQueue.active.value || speechPreparation?.isActive == true || mediaAudio.pending != null)
         speechPreparation?.cancel(); speechPreparation = null; speechOwnsPosition = false
-        mediaAudio.pause(); speech.release()
+        nativeSpeechQueue.close(); mediaAudio.pause(); speech.release()
     } }
     DisposableEffect(mediaAudio) { onDispose { mediaAudio.stop() } }
     LaunchedEffect(speech) {
@@ -886,11 +904,6 @@ internal fun ReaderScreen(
         if (panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS) panel = null
         else if (chromeVisible) chromeVisible = false else closeReader()
     }
-    DisposableEffect(view, settings.keepScreenOn) {
-        val previous = view.keepScreenOn
-        view.keepScreenOn = settings.keepScreenOn
-        onDispose { view.keepScreenOn = previous }
-    }
     DisposableEffect(activity, settings.nightMode) {
         val controller = activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView) }
         controller?.isAppearanceLightStatusBars = !settings.nightMode
@@ -900,18 +913,11 @@ internal fun ReaderScreen(
             controller?.isAppearanceLightNavigationBars = !latestNightMode
         }
     }
-    DisposableEffect(activity, settings.brightness) {
-        val window = activity?.window
-        val previous = window?.attributes?.screenBrightness
-        window?.let { owner -> owner.attributes = owner.attributes.apply {
-            screenBrightness = if (settings.brightness < 0f) -1f else settings.brightness.coerceIn(0.01f, 1f)
-        } }
-        onDispose { if (window != null && previous != null) window.attributes = window.attributes.apply { screenBrightness = previous } }
-    }
     LaunchedEffect(importedBook.id, importedBook.chapters, settings.useSourceCss) {
         document = null
         if (!raster) {
             val lengths = readerChapterLengths(context, importedBook)
+            nativeTextSession?.updateLengths(lengths)
             document = ReaderDocument(List(book.chapters.size) { "" }, emptyList(), emptyList(),
                 List(book.chapters.size) { null }, List(book.chapters.size) { emptyList() },
                 ReaderScrollIndex(lengths, importedBook.chapters.map { it.inlineImages }, emptyList()), importedBook.chapters,
@@ -1127,8 +1133,10 @@ internal fun ReaderScreen(
     LaunchedEffect(book.id, chapterIndex, pageIndex, characterOffset, positionImagePath, totalPages, progress, reflowing, restoring,
         layoutGeneration, preparedLayoutGeneration, restoredLayoutGeneration) {
         if (totalPages > 0 && !reflowing && !restoring && preparedLayoutGeneration == layoutGeneration &&
-            restoredLayoutGeneration == layoutGeneration && activeLayoutKey == currentLayoutKey)
+            restoredLayoutGeneration == layoutGeneration && activeLayoutKey == currentLayoutKey) {
             onProgress(chapterIndex, pageIndex, characterOffset, progress, positionImagePath)
+            nativeTextSession?.publish(chapterIndex, characterOffset)?.let { onReaderAnchor(it.encode()) }
+        }
     }
     LaunchedEffect(book.id, document, volumeEvents, settings.volumePaging, settings.readingMode, chapterIndex, pageIndex, textPages, speech) {
         volumeEvents.collect { if (settings.volumePaging) move(it) }
@@ -1152,7 +1160,8 @@ internal fun ReaderScreen(
     val renderChapters = book.chapters
     val renderStore = chapterStore
     val renderGeneration = layoutGeneration
-    Box(Modifier.fillMaxSize().background(background).safeDrawingPadding()) {
+    val nativeReaderContent: @Composable (Modifier) -> Unit = { nativeModifier ->
+    Box(nativeModifier.background(background).safeDrawingPadding()) {
         backgroundImage?.let { bitmap ->
             Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(if (settings.nightMode) Color.Black.copy(alpha = .72f) else Color.White.copy(alpha = .72f)))
@@ -1461,6 +1470,27 @@ internal fun ReaderScreen(
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
+    }
+    if (nativeTextSession != null) {
+        nativeTextSession.bind(NativeTextReaderBindings(content = nativeReaderContent,
+            navigate = { anchor -> jump(anchor.chapter, offset = anchor.offset) }, move = ::move,
+            settings = requestedSettings, changeSettings = onSettings,
+            selection = {
+                (selectedPassage ?: txtSelection)?.takeIf { !it.raster }?.let { selected ->
+                    nativeTextSession.anchor(selected.chapter, selected.start)?.let { ReaderSelection(selected.quote, it) }
+                }
+            }, decorations = { values ->
+                if (values.any { decoration -> decoration.anchor !is ReaderAnchor.Text || nativeBaseAnnotations.none { it.id == decoration.id } }) {
+                    throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "文本标注缺少原始范围，已有笔记已保留")
+                }
+                nativeDecorations = values
+            }))
+        nativeTextSession.Content(Modifier.fillMaxSize())
+    } else nativeReaderContent(Modifier.fillMaxSize())
+    LaunchedEffect(nativeTextSession, document != null) {
+        if (document != null && nativeTextSession?.unresolvedInitialPosition == true)
+            snackbar.showSnackbar("无法解释原文本位置，已保留原记录并按兼容位置打开")
+    }
 
     if (speechError != null) AlertDialog(onDismissRequest = { speech.clearError() }, title = { Text("朗读失败") },
         text = { ReaderDialogAppearance(settings); Text(speechError.orEmpty()) }, confirmButton = { TextButton(onClick = { speech.clearError() }) { Text("知道了") } })
@@ -1471,7 +1501,8 @@ internal fun ReaderScreen(
                 onAddAnnotation(Annotation(bookId = book.id, chapterIndex = selected.chapter, pageIndex = selected.page,
                     characterOffset = selected.start, endOffset = selected.end, quote = selected.quote,
                     note = if (editorKind == AnnotationKind.NOTE) noteDraft.trim() else "", kind = editorKind, color = markColor,
-                    imagePath = selected.imagePath, underlineStyle = underlineStyle))
+                    imagePath = selected.imagePath, underlineStyle = underlineStyle,
+                    readerAnchor = nativeTextSession?.anchor(selected.chapter, selected.start)?.encode()))
                 clearSelection()
                 scope.launch { snackbar.showSnackbar("已保存${when (editorKind) { AnnotationKind.NOTE -> "笔记"; AnnotationKind.UNDERLINE -> "划线"; else -> "彩色标记" }}") }
             }, onDismiss = ::clearSelection, underlineStyle = underlineStyle, onUnderlineStyle = { underlineStyle = it })
@@ -1527,7 +1558,7 @@ internal fun ReaderScreen(
 }
 
 @Composable
-private fun ReaderToolbarAction(description: String, icon: ImageVector, label: String = description,
+internal fun ReaderToolbarAction(description: String, icon: ImageVector, label: String = description,
     tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
     Column(Modifier.width(48.dp).clickable(onClick = onClick).padding(vertical = 8.dp).semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1536,7 +1567,7 @@ private fun ReaderToolbarAction(description: String, icon: ImageVector, label: S
 }
 
 @Composable
-private fun ReaderStatus(settings: ReaderSettings, chapterTitle: String, color: Color, hasBookmark: Boolean) {
+internal fun ReaderStatus(settings: ReaderSettings, chapterTitle: String, color: Color, hasBookmark: Boolean) {
     val context = LocalContext.current
     var time by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
     var battery by remember { mutableIntStateOf(-1) }

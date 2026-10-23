@@ -99,7 +99,15 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
         }
     }
 
-    override fun start(source: List<ReaderSpeechSegment>, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit) {
+    override fun start(source: List<ReaderSpeechSegment>, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit) =
+        startPlayback(source, speed, onLocation, null)
+
+    override fun startWithCompletion(source: List<ReaderSpeechSegment>, speed: Float,
+        onLocation: (ReaderSpeechSegment, Int) -> Unit, onComplete: () -> Unit) =
+        startPlayback(source, speed, onLocation, onComplete)
+
+    private fun startPlayback(source: List<ReaderSpeechSegment>, speed: Float,
+        onLocation: (ReaderSpeechSegment, Int) -> Unit, onComplete: (() -> Unit)?) {
         stop()
         this.speed = speed.coerceIn(.5f, 2f)
         val token = generation
@@ -107,6 +115,7 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
         errorState.value = null
         job = scope.launch {
             var temporary: File? = null
+            var completed = false
             val downloads = mutableSetOf<File>()
             try {
                 val config = if (configProvider != null || synthesize == null) withContext(Dispatchers.IO) {
@@ -124,11 +133,18 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                 val planningContext = currentCoroutineContext()
                 val plans = if (useRoles) withContext(Dispatchers.IO) {
                     val planner = AiSpeechRolePlanner(bookId.orEmpty(), roles, commonRoles) { planningContext.ensureActive() }
-                    var seed: String? = null
-                    liveBook?.let { book ->
-                        for (chapter in 0 until source.first().chapter.coerceAtMost(book.chapters.size)) {
-                            seed = planner.seedRoleId(aiSpeechChapterSegments(book, chapter).toList(), seed)
+                    val continuity = source.firstOrNull()?.continuity
+                    var seed: String? = continuity?.previousDialogueRoleId
+                    // Modern sessions carry the completed previous chapter's speaker. Re-scanning
+                    // earlier resources would both re-open the book and break bounded loading.
+                    liveBook?.takeIf { continuity == null || !continuity.initialized }?.let { book ->
+                        val first = source.first().chapter
+                        if (first in book.chapters.indices && book.format != com.eyue.reader.data.BookFormat.PDF) {
+                            seed = com.eyue.reader.data.aiSpeechRoleChapterSeeds(book,
+                                setOf(first), commonRoles, context)[first]
                         }
+                        continuity?.previousDialogueRoleId = seed
+                        continuity?.initialized = true
                     }
                     planner.plan(source, seed).iterator()
                 } else aiSpeechChunks(source).map { PlannedAiSpeechChunk(it, "", null) }.iterator()
@@ -201,6 +217,8 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                         if (playbackFile == null) {
                             playFallback(chunk, token, requireNotNull(failure), onLocation)
                             onLocation(segment, segment.offset + end)
+                            if (token == generation && chunk.text.any { it in "“”「」『』\"" })
+                                segment.continuity?.previousDialogueRoleId = planned.roleId
                             continue
                         }
                         temporary = playbackFile.takeIf { it in downloads }
@@ -262,11 +280,18 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                         temporary?.let { it.delete(); downloads -= it }; audio = null
                         temporary = null
                         onLocation(segment, segment.offset + end)
-                        if (liveBook != null && config != null && upcoming.firstOrNull()?.first?.chunk?.segment?.chapter != segment.chapter) {
-                            if (withContext(Dispatchers.IO) { cache.recordChapterCompletion(liveBook, config, segment.chapter, commonRoles) }) onCacheChanged()
+                        if (token == generation && chunk.text.any { it in "“”「」『』\"" })
+                            segment.continuity?.previousDialogueRoleId = planned.roleId
+                        if (segment.completesChapter && liveBook != null && config != null && upcoming.firstOrNull()?.first?.chunk?.segment?.chapter != segment.chapter) {
+                            val recorded = try { withContext(Dispatchers.IO) {
+                                cache.recordChapterCompletion(liveBook, config, segment.chapter, commonRoles)
+                            } } catch (cancelled: CancellationException) { throw cancelled }
+                              catch (_: IOException) { false }
+                            if (recorded) onCacheChanged()
                         }
                     }
                 }
+                completed = true
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (error: Exception) { if (token == generation) errorState.value = error.message ?: "AI 朗读失败" }
             finally {
@@ -277,6 +302,7 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                     progressJob?.cancel(); progressJob = null; reportLocation = null
                     player?.release(); player = null
                     audio?.delete(); audio = null
+                    if (completed) onComplete?.invoke()
                 }
             }
         }

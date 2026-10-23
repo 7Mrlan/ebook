@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -111,28 +112,30 @@ internal fun ReaderMoreSettings(settings: ReaderSettings, onSettings: (ReaderSet
 internal fun ReaderPreferenceSettings(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit,
     onResetDefaults: () -> Unit = {}, sourceCssAvailable: Boolean = false) {
     var confirmReset by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (sourceCssAvailable) {
-            ReaderToggle("使用原书 CSS", settings.useSourceCss, Modifier.testTag("reader_use_source_css")) {
-                onSettings(settings.copy(useSourceCss = it))
-            }
-            Text("保留原书文字排版，字体使用当前所选字体。", fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            HorizontalDivider()
+    Column(Modifier.fillMaxWidth()) {
+        if (sourceCssAvailable) ReaderSettingSection("原书排版") {
+            ReaderSettingToggle("使用原书 CSS", settings.useSourceCss, Modifier.testTag("reader_use_source_css"),
+                description = "保留作者排版，字体仍使用当前选择") { onSettings(settings.copy(useSourceCss = it)) }
         }
-        ReaderToggle("时间", settings.showTime) { onSettings(settings.copy(showTime = it)) }
-        ReaderToggle("电量", settings.showBattery) { onSettings(settings.copy(showBattery = it)) }
-        ReaderToggle("章节名称", settings.showChapter) { onSettings(settings.copy(showChapter = it)) }
-        ReaderToggle("音量键翻页", settings.volumePaging) { onSettings(settings.copy(volumePaging = it)) }
-        ReaderToggle("阅读时保持亮屏", settings.keepScreenOn) { onSettings(settings.copy(keepScreenOn = it)) }
-        HorizontalDivider()
-        ReaderAdjustableSlider("语速", "系统朗读语速", settings.ttsSpeed, .5f..2f, .1f,
-            { onSettings(settings.copy(ttsSpeed = it)) }, { String.format(Locale.getDefault(), "%.1f×", it) })
-        ReaderToggle("朗读与阅读页面同步", settings.ttsFollowPage) { onSettings(settings.copy(ttsFollowPage = it)) }
-        HorizontalDivider()
-        TextButton(onClick = { confirmReset = true }, modifier = Modifier.testTag("reader_reset_defaults")) { Text("恢复本模式默认设置") }
+        ReaderSettingSection("阅读信息") {
+            ReaderSettingToggle("时间", settings.showTime) { onSettings(settings.copy(showTime = it)) }
+            ReaderSettingToggle("电量", settings.showBattery) { onSettings(settings.copy(showBattery = it)) }
+            ReaderSettingToggle("章节名称", settings.showChapter) { onSettings(settings.copy(showChapter = it)) }
+        }
+        ReaderSettingSection("屏幕与操作") {
+            ReaderSettingToggle("音量键翻页", settings.volumePaging) { onSettings(settings.copy(volumePaging = it)) }
+            ReaderSettingToggle("保持屏幕常亮", settings.keepScreenOn) { onSettings(settings.copy(keepScreenOn = it)) }
+        }
+        ReaderSettingSection("朗读") {
+            ReaderAdjustableSlider("语速", "系统朗读语速", settings.ttsSpeed, .5f..2f, .1f,
+                { onSettings(settings.copy(ttsSpeed = it)) }, { String.format(Locale.getDefault(), "%.1f×", it) })
+            ReaderSettingToggle("页面跟随朗读", settings.ttsFollowPage,
+                description = "朗读时自动定位到正在读的内容") { onSettings(settings.copy(ttsFollowPage = it)) }
+        }
+        ReaderSettingAction("恢复本模式默认设置", { confirmReset = true }, Modifier.testTag("reader_reset_defaults"),
+            description = "恢复当前小说或漫画模式的阅读偏好")
     }
-    if (confirmReset) AlertDialog(onDismissRequest = { confirmReset = false },
+    if (confirmReset) AlertDialog(onDismissRequest = { confirmReset = false }, shape = appShape(20.dp),
         title = { Text("恢复本模式默认设置？") },
         text = { Text("恢复当前小说或漫画模式的阅读设置，另一模式的设置保持不变。") },
         confirmButton = { TextButton(onClick = { confirmReset = false; onResetDefaults() },
@@ -144,61 +147,57 @@ internal fun ReaderPreferenceSettings(settings: ReaderSettings, onSettings: (Rea
 internal fun ReaderFontSettings(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit, onImport: () -> Unit,
     onClose: () -> Unit, fontSelection: ReaderFontSelectionHandle? = null) {
     val selectFont = fontSelection ?: rememberReaderFontSelection(settings, onSettings)
-    ReaderDialogFrame("字体格式", settings, onClose) {
-        com.eyue.reader.data.ReaderFonts.bundled.forEach { font ->
-            Row(Modifier.fillMaxWidth().clickable { selectFont(font.name, null) }
-                .testTag("reader_bundled_font_${font.name}").padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(font.name)
-                    Text(font.description + " · 内置", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (settings.fontPath == null && settings.fontName == font.name) Text("已选", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+    ReaderDialogFrame("阅读字体", settings, onClose) {
+        ReaderSettingSection("内置字体") {
+            com.eyue.reader.data.ReaderFonts.bundled.forEach { font ->
+                ReaderSettingAction(font.name, { selectFont(font.name, null) }, Modifier.testTag("reader_bundled_font_${font.name}"),
+                    description = font.description, selected = settings.fontPath == null && settings.fontName == font.name)
             }
         }
-        listOf("跟随系统", "等宽字体").forEach { name ->
-            Row(Modifier.fillMaxWidth().clickable { selectFont(name, null) }
-                .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(name, Modifier.weight(1f))
-                if (settings.fontPath == null && settings.fontName == name) Text("已选", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+        ReaderSettingSection("系统字体") {
+            listOf("跟随系统", "等宽字体").forEach { name ->
+                ReaderSettingAction(name, { selectFont(name, null) }, selected = settings.fontPath == null && settings.fontName == name)
             }
         }
-        settings.fonts.forEach { font ->
-            Row(Modifier.fillMaxWidth().clickable { selectFont(font.name, font.path) }
-                .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(font.name, Modifier.weight(1f))
-                if (settings.fontPath == font.path) Text("已选", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+        ReaderSettingSection("我的字体", if (settings.fonts.isEmpty()) "可导入 TTF 或 OTF 字体" else null) {
+            settings.fonts.forEach { font ->
+                ReaderSettingAction(font.name, { selectFont(font.name, font.path) }, selected = settings.fontPath == font.path)
             }
+            ReaderSettingAction("导入字体", onImport, description = "TTF / OTF 文件")
         }
-        TextButton(onClick = onImport) { Text("导入 TTF / OTF 字体") }
     }
 }
 
 @Composable
 internal fun ReaderSpacingSettings(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit, onClose: () -> Unit) {
-    var lineHeightDraft by remember(settings.lineHeight) { mutableFloatStateOf(settings.lineHeight) }
-    var paragraphSpacingDraft by remember(settings.paragraphSpacing) { mutableFloatStateOf(settings.paragraphSpacing) }
-    var letterSpacingDraft by remember(settings.letterSpacing) { mutableFloatStateOf(settings.letterSpacing) }
-    ReaderDialogFrame("间距", settings, onClose) {
-        ReaderSettingLabel("行间距", String.format(Locale.getDefault(), "%.2f", lineHeightDraft))
-        Slider(lineHeightDraft, { lineHeightDraft = it }, Modifier.semantics { contentDescription = "阅读行间距" }, valueRange = 1.2f..2.4f,
-            onValueChangeFinished = { if (lineHeightDraft != settings.lineHeight) onSettings(settings.copy(lineHeight = lineHeightDraft)) })
-        ReaderSettingLabel("段间距", String.format(Locale.getDefault(), "%.1f", paragraphSpacingDraft))
-        Slider(paragraphSpacingDraft, { paragraphSpacingDraft = it }, Modifier.semantics { contentDescription = "阅读段间距" }, valueRange = 0f..2f,
-            onValueChangeFinished = { if (paragraphSpacingDraft != settings.paragraphSpacing) onSettings(settings.copy(paragraphSpacing = paragraphSpacingDraft)) })
-        ReaderSettingLabel("字间距", String.format(Locale.getDefault(), "%.1f", letterSpacingDraft))
-        Slider(letterSpacingDraft, { letterSpacingDraft = it }, Modifier.semantics { contentDescription = "阅读字间距" }, valueRange = -0.2f..3f,
-            onValueChangeFinished = { if (letterSpacingDraft != settings.letterSpacing) onSettings(settings.copy(letterSpacing = letterSpacingDraft)) })
+    ReaderDialogFrame("文字间距", settings, onClose) {
+        ReaderSettingSection("排版节奏") {
+            ReaderAdjustableSlider("行距", "阅读行间距", settings.lineHeight, 1.2f..2.4f, .05f,
+                { onSettings(settings.copy(lineHeight = it)) }, { String.format(Locale.getDefault(), "%.2f", it) })
+            ReaderAdjustableSlider("段距", "阅读段间距", settings.paragraphSpacing, 0f..2f, .1f,
+                { onSettings(settings.copy(paragraphSpacing = it)) }, { String.format(Locale.getDefault(), "%.1f", it) })
+            ReaderAdjustableSlider("字距", "阅读字间距", settings.letterSpacing, -.2f..3f, .1f,
+                { onSettings(settings.copy(letterSpacing = it)) }, { String.format(Locale.getDefault(), "%.1f", it) })
+        }
     }
 }
 
 @Composable
 private fun ReaderDialogFrame(title: String, settings: ReaderSettings, onClose: () -> Unit, content: @Composable () -> Unit) {
-    AlertDialog(onDismissRequest = onClose, title = { Text(title) }, confirmButton = { TextButton(onClick = onClose) { Text("完成") } },
-        text = {
-            ReaderDialogAppearance(settings)
-            Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
-        })
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        ReaderDialogAppearance(settings)
+        Surface(Modifier.padding(horizontal = 20.dp).widthIn(max = 560.dp).fillMaxWidth(), shape = appShape(20.dp),
+            color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(20.dp).heightIn(max = 600.dp)) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "关闭$title") }
+                }
+                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) { content() }
+                TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End)) { Text("完成") }
+            }
+        }
+    }
 }
 
 @Composable
@@ -623,22 +622,6 @@ internal fun ReaderPanelTitle(title: String, subtitle: String) {
     Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun ReaderSettingLabel(label: String, value: String = "") {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-        if (value.isNotEmpty()) Text(value, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun ReaderToggle(label: String, checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), fontSize = 14.sp)
-        Switch(checked, onChange)
     }
 }
 

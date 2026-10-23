@@ -12,7 +12,7 @@ import com.eyue.reader.data.LibraryMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import com.eyue.reader.data.aiSpeechChapterSegments
+import com.eyue.reader.data.aiSpeechReadableChapters
 
 internal data class ReaderSpeechCacheStatus(val chapters: Set<Int> = emptySet(), val complete: Boolean = false,
     val otherChapters: Set<Int> = emptySet())
@@ -26,9 +26,7 @@ internal fun rememberSpeechCacheStatus(book: Book, config: AiSpeechConfig?, revi
         if (book.mode == LibraryMode.NOVEL && !book.cloudOnly) {
             value = try { withContext(Dispatchers.IO) {
                 val cached = AiSpeechCache(context).chapterCacheStatus(book, config, commonRoles)
-                val readable = book.chapters.indices.filter { index ->
-                    aiSpeechChapterSegments(book, index).any { aiSpeechChunks(listOf(it)).any() }
-                }
+                val readable = aiSpeechReadableChapters(context, book)
                 ReaderSpeechCacheStatus(cached.currentChapters, readable.isNotEmpty() && cached.currentChapters.containsAll(readable), cached.otherChapters)
             } }
             catch (cancelled: CancellationException) { throw cancelled }

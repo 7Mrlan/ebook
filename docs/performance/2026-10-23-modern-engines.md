@@ -65,3 +65,7 @@ EPUB/MOBI/PDF 的导入时间、各格式首次打开/翻页响应、峰值内�
 APK 为 `ERead-2.0.0-rc.1-release.apk`，versionCode 41，147732945 bytes（约 140.9 MiB）。SHA256：`8168ac69c8b834004bbf0f162a38289c7c81e2677d67a284648ef49906edf627`。正式证书 SHA256：`d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2`，与 1.9.11 相同。
 
 核对了包名、最低/目标 SDK、非 debuggable、16 KiB ZIP 对齐、4 ABI 的双 native 库、19 份原始图标及包内 19 个 launcher 配置；旧 drawable/ic_launcher 资源已不存在。AAPT 重命名资源文件，因此以编译资源表核对。证据见 artifacts/modern-engines/release-verification.json 与 compiler-version.txt。普通字体切换不改变会话身份的两个回归先红后绿。设备、视觉和性能仍由设计者验收。
+
+## RC2 后续
+
+上述未完成迁移项在 RC2 继续实施，当前状态以[RC2 阅读流程记录](2026-10-23-reader-rc2.md)为准。RC1 的测试结果不外推至 RC2；设备与性能仍待验收。

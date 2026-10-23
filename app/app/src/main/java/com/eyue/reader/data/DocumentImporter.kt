@@ -108,6 +108,11 @@ class DocumentImporter(private val context: Context) {
                             BookFormat.PDF -> importPdf(source, source.absolutePath, directory, transaction.id, item.name.substringBeforeLast('.'), mode)
                             BookFormat.IMAGES -> error("图片应合并导入")
                         }
+                        if (format == BookFormat.EPUB || format == BookFormat.MOBI) {
+                            report("准备阅读位置索引", parsed.title)
+                            com.eyue.reader.engine.ReadiumEngine.prepare(context,
+                                parsed.renditionPath?.let(::File) ?: source, transaction.sha256)
+                        }
                         val book = parsed.copy(sourceFileName = item.name, sourceFileBytes = source.length(),
                             sourcePath = source.absolutePath, sourceUri = item.permissionUri.toString(), sourceLinked = false,
                             sourceSha256 = transaction.sha256)

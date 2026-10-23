@@ -6,6 +6,12 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
@@ -19,6 +25,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -37,7 +45,11 @@ internal class PdfSessionFactory(private val loader: PdfLoader) {
         } catch (error: SecurityException) {
             throw ReaderEngineException(ReaderEngineException.Kind.PERMISSION, "PDF 读取权限已失效，请重新选择原文件", error)
         }
-        try { return PdfSession(document, initial) }
+        try {
+            if (initial != null && initial.page !in 0 until document.pageCount)
+                throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "原 PDF 页码超出当前文档，旧记录已保留")
+            return PdfSession(document, initial)
+        }
         catch (error: Throwable) { document.close(); throw error }
     }
 }
@@ -50,6 +62,8 @@ private class PdfSession(private val document: PdfDocument, private val initial:
     private var decorations: List<ReaderDecoration> = emptyList()
     private val position = MutableStateFlow<ReaderAnchor?>(initial)
     override val location = position.asStateFlow()
+    private val events = MutableSharedFlow<ReaderInteraction>(extraBufferCapacity = 8)
+    override val interactions = events.asSharedFlow()
     private val pages = object : AbstractList<ReaderEntry>() {
         override val size = document.pageCount
         override fun get(index: Int): ReaderEntry {
@@ -62,14 +76,61 @@ private class PdfSession(private val document: PdfDocument, private val initial:
 
     @Composable override fun Content(modifier: Modifier) {
         val scope = rememberCoroutineScope()
-        PdfViewer(document, viewer, modifier.onSizeChanged { viewport = it }, ocrProvider = null,
+        var pendingTap by remember { mutableStateOf<Job?>(null) }
+        var lastTapTime by remember { mutableStateOf(0L) }
+        PdfViewer(document, viewer, modifier.onSizeChanged { viewport = it }.pointerInput(Unit) {
+            // Observe a completed single tap without consuming drag, pinch or text-selection input.
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                pendingTap?.cancel()
+                var tap = true
+                var up = down
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.size != 1) tap = false
+                    event.changes.firstOrNull { it.id == down.id }?.let {
+                        up = it
+                        if ((it.position - down.position).getDistance() > viewConfiguration.touchSlop) tap = false
+                    }
+                } while (event.changes.any { it.pressed })
+                if (tap && up.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) {
+                    pendingTap?.cancel()
+                    val doubleTap = up.uptimeMillis - lastTapTime <= viewConfiguration.doubleTapTimeoutMillis
+                    lastTapTime = up.uptimeMillis
+                    if (!doubleTap) {
+                        val x = (up.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        val y = (up.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        pendingTap = scope.launch {
+                            delay(viewConfiguration.doubleTapTimeoutMillis)
+                            if (viewer.currentSelection == null) events.emit(ReaderInteraction.Tap(x, y))
+                        }
+                    }
+                }
+            }
+        }, ocrProvider = null,
+            appendContextMenuComponents = {
+                item("eread-annotation", "高亮 / 批注", "为当前选区添加高亮或批注") {
+                    (viewer.currentSelection as? TextSelection)?.let(::selectionFor)?.let {
+                        events.tryEmit(ReaderInteraction.Selection(it))
+                    }
+                }
+            },
+            onUrlLinkClicked = { uri ->
+                if (uri.scheme?.lowercase() in setOf("http", "https", "mailto"))
+                    events.tryEmit(ReaderInteraction.ExternalLink(uri.toString()))
+                else events.tryEmit(ReaderInteraction.Error("暂不支持打开此 PDF 外部链接：${uri.scheme}"))
+                true
+            },
             onFirstContentLoad = {
                 scope.launch {
-                    if (!restored) {
-                        initial?.let { navigate(it) }
-                        restored = true
-                    }
-                    decorate(decorations)
+                    try {
+                        if (!restored) {
+                            initial?.let { navigate(it) }
+                            restored = true
+                        }
+                        decorate(decorations)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                      catch (error: Exception) { events.emit(ReaderInteraction.Error(error.message ?: "PDF 位置无法恢复，原记录已保留")) }
                 }
             })
         LaunchedEffect(viewer) {
@@ -91,11 +152,15 @@ private class PdfSession(private val document: PdfDocument, private val initial:
         if (target.x == 0f && target.y == 0f) viewer.scrollToPage(target.page)
         else viewer.scrollToPosition(PdfPoint(target.page, target.x, target.y))
     }
+    override suspend fun seek(progression: Double) {
+        require(progression.isFinite())
+        navigate(ReaderAnchor.Pdf((progression.coerceIn(0.0, 1.0) * (document.pageCount - 1)).toInt(), zoom = viewer.zoom))
+    }
     override suspend fun next() { viewer.scrollToPage((viewer.firstVisiblePage + 1).coerceAtMost(document.pageCount - 1)) }
     override suspend fun previous() { viewer.scrollToPage((viewer.firstVisiblePage - 1).coerceAtLeast(0)) }
     override fun applyStyle(style: ReaderStyle) { /* PDF page appearance belongs to the document. */ }
-    override suspend fun selection(): ReaderSelection? {
-        val selected = viewer.currentSelection as? TextSelection ?: return null
+    override suspend fun selection(): ReaderSelection? = (viewer.currentSelection as? TextSelection)?.let(::selectionFor)
+    private fun selectionFor(selected: TextSelection): ReaderSelection? {
         val rect = selected.bounds.firstOrNull() ?: return null
         return ReaderSelection(selected.text.toString(), ReaderAnchor.Pdf(rect.pageNum, rect.left, rect.top, viewer.zoom,
             selected.bounds.map { PageRectangle(it.pageNum, it.left, it.top, it.right, it.bottom) }))

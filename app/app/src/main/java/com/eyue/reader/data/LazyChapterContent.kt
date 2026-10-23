@@ -24,16 +24,20 @@ suspend fun loadChapterContent(context: Context, book: Book, chapterIndex: Int):
         val lock = chapterContentLocks[(path.hashCode() and Int.MAX_VALUE) % chapterContentLocks.size]
         return@withContext lock.withLock {
             val target = File(path)
-            // Imported originals and their rendition are immutable; the book content generation owns this speech cache.
-            val text = if (target.isFile) target.readText() else {
-                val source = book.renditionPath ?: book.sourcePath
-                    ?: throw java.io.IOException("缺少原始出版物，旧阅读数据已保留")
-                val extracted = com.eyue.reader.engine.ReadiumEngine.extractText(context, File(source), chapterIndex)
+            val source = prepareReaderRendition(context, book)
+            val identity = readerSpeechSourceIdentity(book) + ":" + chapter.publicationHref + ":" +
+                source.absolutePath + ":" + source.length() + ":" + source.lastModified()
+            val metadata = AtomicFile(File("$path.identity"))
+            // Restores and edited generations may reuse paths. A text file alone cannot authorize reuse.
+            val reusable = target.isFile && runCatching { metadata.readFully().toString(Charsets.UTF_8) == identity }.getOrDefault(false)
+            val text = if (reusable) AtomicFile(target).openRead().bufferedReader().use { it.readText() } else {
+                val extracted = com.eyue.reader.engine.ReadiumEngine.extractText(context, source, chapterIndex)
                 currentCoroutineContext().ensureActive()
                 writeChapterAtomic(AtomicFile(target), extracted)
+                writeChapterAtomic(metadata, identity)
                 extracted
             }
-            PreparedChapter(chapter.copy(characterCount = text.length), text)
+            PreparedChapter(chapter.copy(textPath = path, characterCount = text.length), text)
         }
     }
     val sourcePath = chapter.lazySourcePath

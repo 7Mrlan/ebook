@@ -3,10 +3,16 @@ package com.eyue.reader.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.font.FontWeight
+import com.eyue.reader.data.AppSkin
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,11 +47,18 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
     val latestCommit by rememberUpdatedState(onCommit)
     val color = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.outlineVariant
-    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(34.dp), fontSize = 12.sp)
+    val skin = LocalAppSkin.current
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(display(draft), style = MaterialTheme.typography.labelLarge, color = color, fontWeight = FontWeight.SemiBold)
+            trailing?.invoke()
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { onCommit(readerSliderValue(value - step, range, step)) },
-            modifier = Modifier.size(40.dp).semantics { contentDescription = "$description 减小" }) { Text("−", fontSize = 20.sp) }
-        Canvas(Modifier.weight(1f).height(44.dp)
+            modifier = Modifier.size(48.dp).semantics { contentDescription = "$description 减小" }) { Text("−", fontSize = 20.sp) }
+        Canvas(Modifier.weight(1f).height(48.dp)
             .progressSemantics(draft, range)
             .semantics {
                 contentDescription = description
@@ -68,13 +81,16 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
             val inset = 10.dp.toPx()
             val fraction = ((draft - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
             val thumb = inset + (size.width - inset * 2).coerceAtLeast(0f) * fraction
-            drawLine(track, Offset(inset, center.y), Offset(size.width - inset, center.y), 3.dp.toPx())
-            drawLine(color, Offset(inset, center.y), Offset(thumb, center.y), 3.dp.toPx())
-            drawCircle(color, 6.dp.toPx(), Offset(thumb, center.y))
+            val thickness = if (skin == AppSkin.PIXEL) 4.dp.toPx() else 3.dp.toPx()
+            drawLine(track, Offset(inset, center.y), Offset(size.width - inset, center.y), thickness)
+            drawLine(color, Offset(inset, center.y), Offset(thumb, center.y), thickness)
+            if (skin == AppSkin.PIXEL) {
+                val half = 6.dp.toPx()
+                drawRect(color, Offset(thumb - half, center.y - half), Size(half * 2, half * 2))
+            } else drawCircle(color, (if (skin == AppSkin.TOON) 8.dp else 6.dp).toPx(), Offset(thumb, center.y))
         }
         IconButton(onClick = { onCommit(readerSliderValue(value + step, range, step)) },
-            modifier = Modifier.size(40.dp).semantics { contentDescription = "$description 增大" }) { Text("+", fontSize = 19.sp) }
-        Text(display(draft), Modifier.width(if (trailing == null) 38.dp else 32.dp), fontSize = 11.sp, color = color)
-        trailing?.invoke()
+            modifier = Modifier.size(48.dp).semantics { contentDescription = "$description 增大" }) { Text("+", fontSize = 19.sp) }
+        }
     }
 }
