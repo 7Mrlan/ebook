@@ -21,8 +21,8 @@ android {
         applicationId = "com.eyue.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "1.9.11"
+        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 40
+        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "1.9.11"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

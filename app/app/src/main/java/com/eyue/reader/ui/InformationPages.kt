@@ -5,10 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -17,11 +15,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
@@ -30,16 +25,13 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.eyue.reader.BuildConfig
-import com.eyue.reader.R
 import com.eyue.reader.data.AppUpdateClient
+import com.eyue.reader.data.APP_RELEASES_URL
 import com.eyue.reader.data.AppUpdateResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal const val AUTHOR_REPOSITORY = "https://github.com/byonesheart/ERead"
-internal const val AUTHOR_BILIBILI = "https://space.bilibili.com/481766725"
-internal const val AUTHOR_ISSUES = "https://github.com/byonesheart/ERead/issues"
-internal const val AUTHOR_QQ_GROUP = "https://qun.qq.com/universal-share/share?ac=1&authKey=uDvL1dKO4N9Ml3frBbU53mJkECbDfdfOzcEXej2d1tWiP%2BXUQBnNFRCVLGmvmDd8&busi_data=eyJncm91cENvZGUiOiI1MzgyNjIwODgiLCJ0b2tlbiI6IjNZTDVoWmg5c3h4a1lhQXNoNDBrNC9wemRqanhCSk1YWHFYQjUwVzZrQ2hOZk81VHY1Uk9YVmhmZlRmWGdzd0IiLCJ1aW4iOiIzNjE1NDMwODM2In0%3D&data=XZA8m6dBfhaiQ7ZIeOmEyzUudX0Mt1VFSoJmaaCRZ1Pi2LJXFNcyb_Bnl5WHVtRVG5tfe5M7jWEht6EDL8BY8g&svctype=4&tempid=h5_group_info"
+internal const val PROJECT_ISSUES = "https://github.com/7Mrlan/ebook/issues"
 
 internal fun openAuthorLink(context: Context, url: String) {
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).apply {
@@ -61,22 +53,10 @@ internal fun openAuthorLink(context: Context, url: String) {
     }
 }
 
-@Composable internal fun AuthorContent() {
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Image(painterResource(R.drawable.author_avatar), "作者头像", Modifier.size(112.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-        Text("byonesheart", style = MaterialTheme.typography.titleLarge)
-        BrowserLink("GitHub · ERead", AUTHOR_REPOSITORY, "author_repository")
-        BrowserLink("B站 · ByOnesHeart", AUTHOR_BILIBILI, "author_bilibili")
-    }
-}
-
 @Composable internal fun FeedbackContent() {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("反馈时请附上软件版本、手机型号与复现步骤。日志或截图中的密钥、密码和私人内容请先遮盖。")
-        BrowserLink("加入QQ群 · E阅交流（538262088）", AUTHOR_QQ_GROUP, "feedback_qq")
-        BrowserLink("B站 · ByOnesHeart", AUTHOR_BILIBILI, "feedback_bilibili")
-        BrowserLink("GitHub · 问题反馈", AUTHOR_ISSUES, "feedback_github")
+        BrowserLink("GitHub · 问题反馈", PROJECT_ISSUES, "feedback_github")
     }
 }
 
@@ -117,10 +97,6 @@ internal fun openAuthorLink(context: Context, url: String) {
                     if (update.available) {
                         if (update.changelog.isNotBlank()) Text(update.changelog, style = MaterialTheme.typography.bodySmall)
                         BrowserLink("GitHub Releases · 下载", update.downloadUrl ?: update.releaseUrl, "update_github_download")
-                        update.mirrors.forEachIndexed { index, mirror ->
-                            BrowserLink(mirror.name + if (mirror.extractionCode.isBlank()) "" else " · 提取码 ${mirror.extractionCode}",
-                                mirror.url, "update_mirror_$index")
-                        }
                     }
                 }
             }
@@ -133,8 +109,8 @@ internal fun openAuthorLink(context: Context, url: String) {
 @Composable internal fun CurrentChangelogContent() {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("settings_current_changelog")) {
         Text("E阅 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge)
-        Text("• 页码按当前章节显示，取消全书页数统计，复用章节分页缓存。\n• 滑动达到阈值立即翻页，缩短翻页动画等待。\n• 新增上、下、左、右边距设置，可随阅读主题保存。", style = MaterialTheme.typography.bodyMedium)
-        Text("更多功能请自行体验。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("版本变化与安装包在 GitHub Releases 持续更新。", style = MaterialTheme.typography.bodyMedium)
+        BrowserLink("GitHub · 更新日志", APP_RELEASES_URL, "changelog_github")
     }
 }
 
@@ -160,7 +136,7 @@ internal fun openAuthorLink(context: Context, url: String) {
         }
     }
     Spacer(Modifier.height(12.dp))
-    BrowserLink("联系作者 · GitHub 问题反馈", AUTHOR_ISSUES, "legal_contact")
+    BrowserLink("GitHub · 问题反馈", PROJECT_ISSUES, "legal_contact")
 }
 
 @Composable internal fun OpenSourceContent() {

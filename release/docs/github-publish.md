@@ -1,53 +1,42 @@
-# GitHub 源码与版本发布
+# GitHub 自动发布与更新
 
-仓库：https://github.com/byonesheart/ERead
+开发与下载仓库：[7Mrlan/ebook](https://github.com/7Mrlan/ebook)。上游来源保留在 LICENSE 和开源声明。
 
-除脚本执行时注明的工作目录外，下文项目文件路径均相对仓库根目录。
+## 日常发布
 
-## 上传源码
+将 Android 代码推送到 `main`，或在 Actions 中手动运行 **Android Release**。工作流见 `.github/workflows/android-release.yml`。`app/**`、`scripts/**`、工作流本身和 `release/CHANGELOG.md` 的推送会触发发布；单纯修改其他说明文件不会重新打包。
 
-项目使用仓库中已有的 GPL v3 许可证。Android 工程位于 `app/`，Windows 开发目录为 `windows/`，安装包与共用说明位于 `release/`。源码、测试、构建脚本、说明、作者头像及作者提供的赞赏码可一起提交；`app/.tools/`、构建目录、安装包、个人书籍、密钥和本机路径配置由根目录 `.gitignore` 排除。
+工作流执行发布脚本定向测试和更新/设置导航相关 Android 单测，构建非 debuggable 的正式签名 APK，核验包名、版本与正式签名证书，生成 APK SHA256。附件先上传至草稿 Release，全部完成后公开并标记 Latest，再同步根目录及 `release/` 的 `update.json`。同步提交使用 GITHUB_TOKEN，不会递归启动新工作流；两份清单也不在推送触发路径中。
 
-在项目根目录打开 PowerShell：
+版本号由 `scripts/prepare-release.py` 统一生成：取源码默认 versionCode、最近已发布清单 versionCode 与失败草稿预留编号的最大值加一，versionName 为源码默认版本名加 `+build.<versionCode>`。例如源码 1.9.11/code40，首次自动版为 `1.9.11+build.41`，下一版为 `1.9.11+build.42`。Gradle 通过 `-PreleaseVersionCode`、`-PreleaseVersionName` 使用同一版本；APK 与清单不一致时停止发布。最近发布清单直接取 Release 附件，即使先前主分支清单同步失败，也不会重复使用已发布的版本编号。不要删除最新发布的 update.json 附件。构建开始与公开 Release 前都会核验 main：若应用或发布逻辑已前进，旧构建停止；仅文档或自动清单同步前进则允许继续。失败草稿预留版本号，不能被另一份源码复用。
 
-```powershell
-git status
-git push -u origin main
+## 一次性签名配置
+
+仓库 Actions Secrets：
+
+- `EREAD_KEYSTORE_BASE64`：原正式签名文件的 Base64。
+- `EREAD_SIGNING_PROPERTIES_BASE64`：现有 Java Properties 签名配置的 Base64，含 storeFile、storePassword、keyAlias、keyPassword。CI 仅替换 storeFile 为 runner 临时路径，保留原密码转义。
+
+沿用正式证书 SHA256：`d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2`。工作流会校验证书，缺少 Secrets 或证书不一致时失败，不生成临时密钥。签名临时文件在结束时删除；密钥与 Properties 不提交到 Git、不打印到日志。备份本机 `~/.config/eread/signing/`，它是以后覆盖升级的签名身份。
+
+GitHub Actions 使用 `contents: write` 权限创建 Release、标签并同步清单。若 main 的分支规则不允许 Actions 直接写入，需要为清单同步配置相应规则；Release 步骤成功而清单步骤失败时，Actions 会明确报错，不误报完整成功。
+
+## 软件内更新
+
+「关于 → 检查更新」只在点击后匿名请求：
+
+`https://raw.githubusercontent.com/7Mrlan/ebook/main/update.json`
+
+只接受 `7Mrlan/ebook` 的 HTTPS Release 页面和 APK 地址。保留请求取消、超时、响应大小限制，不传书籍、设备标识、服务账号或密钥。发现更高 versionCode 时展示更新说明并提供 GitHub 下载；下载后由 Android 安装器安装。「更新日志」进入 [GitHub Releases](https://github.com/7Mrlan/ebook/releases)。百度和夸克更新渠道已移除，个人 WebDAV 备份功能不受影响。
+
+相同正式签名可覆盖升级；早期 debug 签名与正式签名不同。软件不申请安装未知应用权限，不在后台静默下载或安装。
+
+## 本地验证
+
+设置 JDK 17+、Android SDK 与 `EREAD_SIGNING_PROPERTIES` 后，从 `app/` 执行：
+
+```bash
+./gradlew :app:testDebugUnitTest --tests '*AppUpdateClientRobolectricTest' --tests '*SettingsNavigationRobolectricTest' :app:assembleRelease --console=plain
 ```
 
-首次推送若没有 GitHub 登录记录，Git Credential Manager 会打开浏览器。需要你本人登录 **byonesheart** 并完成 GitHub 授权或双重验证；不要把密码、验证码或访问令牌粘贴到聊天、源码或远程地址中。之后可复用系统凭据管理器中的登录记录。
-
-后续修改的正常提交方式：
-
-```powershell
-git add .
-git commit -m "Describe the change"
-git push
-```
-
-推送前检查 `git status` 和暂存差异，确认未包含自己的文件及凭据。安装包使用 Releases 发布，无需提交到 Git 历史。
-
-## 发布可检查的 Android 新版本
-
-现有 Android 软件“关于”中的“检查更新”只在点击后请求以下地址；目录整理后仍须保留此兼容入口：
-
-https://raw.githubusercontent.com/byonesheart/ERead/main/update.json
-
-版本依据 Android 的 `versionCode` 比较，不自动下载或安装。先准备并测试对应安装包，再发布更新信息：
-
-1. 在仓库根目录下的 `app/app/build.gradle.kts` 增加 `versionCode`，设置 `versionName`。
-2. 从 `app/` 工程目录执行 `scripts/build.ps1`（仓库根路径为 `app/scripts/build.ps1`），验证仓库 `release/android/ERead-版本-debug.apk`；发布源码包也存放于 `release/android/`，设备测试包保留在 Android 模块的构建目录。
-3. 打开 [创建 Release](https://github.com/byonesheart/ERead/releases/new)，填写标签（例如 `v1.9.5`）、名称及核心更新日志，上传对应 APK 后发布，同时更新网盘内的安装包。
-4. 更新共用目录中的 `release/update.json`，同步根目录 `update.json` 兼容副本和 `release/docs/releases/update-版本.json` 版本记录；同时更新 `release/README.md`、`release/CHANGELOG.md` 及 Release 说明，再提交并推送。清单中的版本、Release 页面、APK 下载链接和 `mirrors` 网盘链接及提取码必须与实际发布内容一致。
-
-当前 `1.9.8` 对应标签为 `v1.9.8`，附件名为 `ERead-1.9.8-debug.apk`。发布前可先保存 Release 草稿；不要让更新文件指向尚未上传的安装包。
-
-本版清单见 [update-1.9.8.json](releases/update-1.9.8.json)，[共用更新清单](../update.json) 与 [根目录兼容清单](../../update.json) 均与其保持一致。发布时先上传安装包、源码包并发布 Release，确认附件完整后，再推送主分支的新清单，避免提前宣告尚未发布的安装包。GitHub 登录授权有效时，可自动完成这套流程。网盘使用已授权的上传分享工具，将 APK 存入百度和夸克的 `/项目/E阅`，百度提取码为 `READ`，校验实际分享结果后同步 `release/README.md`、Release 和更新清单。
-
-文档与许可证副本位于 `release/docs/`，共用图片位于 `release/assets/`，宣传原始素材位于 `release/marketing/`。Windows 安装包使用 `release/windows/`，并需另行设计平台与架构明确的更新清单；不要将 Android 清单中的 APK 链接替换为 Windows 产物。
-
-`changelog` 只写核心功能变化，并以“更多功能请自行体验。”结尾；软件内通过「更新日志」按钮进入本次更新页。检查更新接受本仓库的 HTTPS Release 页面和 APK 链接，以及百度网盘、夸克网盘的 HTTPS 分享链接，不自动下载或安装。
-
-## 安装签名
-
-目前提供调试签名 APK。现有设备覆盖安装需要使用相同签名；换电脑或使用 CI 新生成的调试密钥，可能无法覆盖以前安装的版本。请私下保留原签名密钥；任何签名私钥、密码或凭据都不要上传至公开仓库。未来改用发布签名时，需另行安排安装迁移。
+发布元数据回归：`python3 -m unittest discover -s scripts -p 'test_*.py'`。设备端浏览器下载与覆盖安装需单独验收。
