@@ -11,7 +11,9 @@ import kotlinx.coroutines.awaitCancellation
 /** The content identity alone owns opening/closing. Recomposition can only update its controller. */
 @Composable
 internal fun ReaderSessionHost(identity: String, style: ReaderStyle,
-    open: suspend (ReaderStyle) -> ReaderSession, onFailure: (Exception) -> Unit = {}, content: @Composable (ReaderSession) -> Unit) {
+    open: suspend (ReaderStyle) -> ReaderSession, onFailure: (Exception) -> Unit = {},
+    placeholder: @Composable () -> Unit = { CircularProgressIndicator() },
+    content: @Composable (ReaderSession) -> Unit) {
     val latestOpen by rememberUpdatedState(open)
     val latestFailure by rememberUpdatedState(onFailure)
     var session by remember(identity) { mutableStateOf<ReaderSession?>(null) }
@@ -31,5 +33,5 @@ internal fun ReaderSessionHost(identity: String, style: ReaderStyle,
     }
     LaunchedEffect(session, style) { session?.applyStyle(style) }
     val current = session
-    if (current != null) content(current) else if (error != null) Text(error!!) else CircularProgressIndicator()
+    if (current != null) content(current) else if (error != null) Text(error!!) else placeholder()
 }

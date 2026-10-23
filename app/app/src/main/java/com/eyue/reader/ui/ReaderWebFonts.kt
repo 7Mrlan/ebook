@@ -33,6 +33,14 @@ internal suspend fun readerWebFonts(context: Context, settings: ReaderSettings):
             }
             ReaderFontResource(font.name, target.absolutePath)
         }
+        // A font update ships new bytes under a new revision file name; without this
+        // sweep the previous build's projections would stay in filesDir forever. Only
+        // bundled projections ever live here, so a name outside the current revision
+        // set cannot belong to a live session (an APK update restarts the process).
+        val liveRevisions = ReaderFonts.bundled.map { it.revision }.toSet()
+        File(context.filesDir, "reader-web-fonts").listFiles()?.forEach { stale ->
+            if (stale.isFile && stale.nameWithoutExtension !in liveRevisions) runCatching { stale.delete() }
+        }
         val imported = settings.fonts.map { ReaderFontResource(it.name, it.path) } +
             settings.appearanceProfiles.mapNotNull { it.appearance.fontPath?.let { path -> ReaderFontResource(it.appearance.fontName, path) } }
         bundled + imported.filter { File(it.path).isFile }.distinctBy { it.name }

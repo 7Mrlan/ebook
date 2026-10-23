@@ -56,8 +56,8 @@ class BundledReaderFontsRobolectricTest {
 
     @Test fun packagedNamesResolveToRealResourceFamiliesAndVersionThePageCache() {
         val context = RuntimeEnvironment.getApplication()
-        val versions = mapOf("霞鹜臻楷" to "bf4ea8c39b517844", "霞鹜文楷屏幕版" to "0df4009ac9dce6eb",
-            "小赖" to "e2f68daf0e72777a", "悠哉" to "05f50f252b45197d", "朱雀仿宋" to "558c62730844fe54")
+        val versions = mapOf("霞鹜臻楷" to "76efad289fe4dbd8", "霞鹜文楷屏幕版" to "2b65beeb43c44c2e",
+            "小赖" to "9ef679e5d6d80c81", "悠哉" to "e8e47d111d2ec691", "朱雀仿宋" to "aecf2c21d1391959")
         val families = versions.map { (name, revision) ->
             val settings = ReaderSettings(fontName = name)
             val spec = readerLayoutSpec(settings, Density(1f), LayoutDirection.Ltr, IntSize(400, 800))

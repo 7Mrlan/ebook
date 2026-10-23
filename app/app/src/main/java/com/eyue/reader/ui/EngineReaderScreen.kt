@@ -75,6 +75,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     var password by remember(book.id) { mutableStateOf<String?>(null) }
     var passwordDraft by remember(book.id) { mutableStateOf("") }
     var passwordNeeded by remember(book.id) { mutableStateOf(false) }
+    var openFailed by remember(book.id) { mutableStateOf(false) }
     var openRevision by remember(book.id) { mutableIntStateOf(0) }
     val source = book.renditionPath ?: book.sourcePath ?: book.sourceUri.orEmpty()
     val fontCatalogueKey = readerWebFontCatalogue(settings)
@@ -116,18 +117,26 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             val session = sessionRef ?: return@operation
             if (chrome) { chrome = false; withFrameNanos { } }
             if (speechActive) narrator.pause()
-            turn.turn(session, forward, settings.pageTurnStyle, settings.readingMode == ReadingMode.VERTICAL_PAGED,
+            turn.press(session, forward, settings.pageTurnStyle, settings.readingMode == ReadingMode.VERTICAL_PAGED,
                 motion && settings.readingMode != ReadingMode.SCROLL && book.format != BookFormat.PDF)
         }
     }
     val latestTurnPage by rememberUpdatedState(::turnPage)
-    fun closeReader() { stopSpeech(); sessionRef?.location?.value?.let { onAnchor(it.encode()) }; onClose() }
+    fun closeReader() {
+        stopSpeech(); sessionRef?.location?.value?.let { onAnchor(it.encode()) }
+        // Leave the reader with the page the user just saw: the next open starts from these pixels.
+        // The copy completes before the reader leaves composition, or it photographs the wrong screen.
+        ReaderOpenSnapshot.captureAndStore(context.readerActivity(), turn.bounds, context, book, settings) { onClose() }
+    }
     fun openPanel(value: String) { panel = value; chrome = false }
     BackHandler { when { panel != null -> panel = null; chrome -> chrome = false; else -> closeReader() } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, identity) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) sessionRef?.location?.value?.let { latestOnAnchor(it.encode()) }
+            if (event == Lifecycle.Event.ON_STOP) {
+                sessionRef?.location?.value?.let { latestOnAnchor(it.encode()) }
+                ReaderOpenSnapshot.captureAndStore(context.readerActivity(), turn.bounds, context, book, settings)
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
@@ -193,11 +202,33 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             Box(Modifier.fillMaxSize().onGloballyPositioned { turn.bounds = it.boundsInWindow() }
                 .testTag("reader_engine_body")
                 .then(if (settings.readingMode != ReadingMode.SCROLL && book.format != BookFormat.PDF)
-                    Modifier.pointerInput(book.id, settings.readingMode, settings.pageTurnStyle) {
-                        readerEnginePageGestures(settings.readingMode == ReadingMode.VERTICAL_PAGED,
-                            onTurn = ::turnPage)
+                    Modifier.pointerInput(book.id, settings.readingMode, settings.pageTurnStyle, motion) {
+                        val vertical = settings.readingMode == ReadingMode.VERTICAL_PAGED
+                        val animated = motion
+                        readerEnginePageGestures(vertical,
+                            onStart = {
+                                if (chrome) chrome = false
+                                if (speechActive) narrator.pause()
+                                scope.launch { turn.beginDrag(settings.pageTurnStyle, vertical) }
+                            },
+                            onDrag = { fraction -> turn.drag(fraction) },
+                            onRelease = { fraction, velocity ->
+                                val extent = if (vertical) size.height else size.width
+                                // A short but fast flick is a page turn; a long slow drag must also count.
+                                val flick = kotlin.math.abs(velocity) > extent * 1.6f && kotlin.math.abs(fraction) > .03f
+                                val commit = (kotlin.math.abs(fraction) > .18f || flick) && fraction != 0f
+                                scope.launch { turn.endDrag(commit, sessionRef, forward = fraction < 0f, animateExit = animated) }
+                            },
+                            onCancel = { scope.launch { turn.endDrag(false, null, forward = true) } })
                     } else Modifier),
                 contentAlignment = Alignment.Center) {
+                DisposableEffect(book.id, settings.readingMode, settings.pageTurnStyle, motion) {
+                    onDispose { scope.launch { turn.endDrag(false, null, forward = true) } }
+                }
+                // The page's own anatomy, in the user's paper color: there is never a bare white
+                // frame, with or without a remembered snapshot.
+                ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                    settings.marginTop, settings.marginBottom, motion)
                 ReaderSessionHost(identity, style, { initialStyle ->
                     val saved = book.readerAnchor?.let(ReaderAnchor::decode)
                     if (saved is ReaderAnchor.Unknown ||
@@ -212,7 +243,11 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         PdfEngine.open(context, local, initial, password)
                     } else ReadiumEngine.open(context.applicationContext as Application, local, saved as? ReaderAnchor.Publication,
                         initialStyle, book.sourceSha256, readerWebFonts(context, settings))
-                }, onFailure = { if (it is ReaderEngineException && it.kind == ReaderEngineException.Kind.PASSWORD) passwordNeeded = true }) { current ->
+                }, onFailure = {
+                    if (it is ReaderEngineException && it.kind == ReaderEngineException.Kind.PASSWORD) passwordNeeded = true
+                    else openFailed = true
+                },
+                   placeholder = { }) { current ->
                     DisposableEffect(current) {
                         sessionRef = current
                         onDispose { if (sessionRef === current) { narrator.stop(); sessionRef = null } }
@@ -269,9 +304,14 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             }
                         }
                     } }
-                    current.Content(Modifier.fillMaxSize().then(turn.liveModifier()))
+                    current.Content(Modifier.fillMaxSize())
                 }
                 EnginePageTurnOverlay(turn, background)
+                // The remembered page stays on top until the rendition reports a position; a fresh
+                // WebView paints an opaque page before its first content and would hide it underneath.
+                if (anchor == null && !passwordNeeded && !openFailed) {
+                    ReaderOpenSnapshot.Placeholder(context, book, settings, visible = true) { }
+                }
             }
             if (!chrome && panel == null) {
                 ReaderStatus(settings, chapter, foreground.copy(alpha = .5f), currentBookmarks.isNotEmpty())

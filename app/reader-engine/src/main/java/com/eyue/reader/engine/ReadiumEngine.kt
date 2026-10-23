@@ -159,13 +159,19 @@ object ReadiumEngine {
             val locator = initial?.let { Locator.fromJSON(JSONObject(it.locator)) }
             val fixed = publication.metadata.layout == Layout.FIXED
             return withContext(Dispatchers.Main.immediate) {
+                // A bundled CJK family is tens of megabytes: the WebView downloads and parses it before
+                // it lays out text, which is the dominant cost of opening a book. Lay the first page out
+                // with the fallback family and swap the requested one in once a position exists, so the
+                // page is readable immediately and only the typeface changes afterwards.
+                val deferredFont = !fixed && style.fontFamily != null && fonts.any { it.name == style.fontFamily }
+                val firstStyle = if (deferredFont) style.copy(fontFamily = null) else style
                 val reflowable = if (!fixed) requireNotNull(ReflowableWebRenditionFactory(application, publication,
                     ReflowableWebConfiguration(fontFamilyDeclarations = FontFamilyDeclarations {
                         fonts.forEach { font -> addFontFamilyDeclaration(FontFamily(font.name)) {
                             addFontFace { addSource((publication.baseUrl ?: AbsoluteUrl("https://readium_package/")!!).resolve(fontUrl(font))) }
                         } }
                     })))
-                    .createRenditionState(initialPreferences = style.preferences(),
+                    .createRenditionState(initialPreferences = firstStyle.preferences(),
                         initialLocation = locator?.let(::ReflowableWebGoLocation)).getOrElse {
                         throw ReaderEngineException(ReaderEngineException.Kind.DECODE, it.message)
                     } else null
@@ -173,7 +179,8 @@ object ReadiumEngine {
                     .createRenditionState(FixedWebPreferences(), locator?.let(::FixedWebGoLocation)).getOrElse {
                         throw ReaderEngineException(ReaderEngineException.Kind.DECODE, it.message)
                     } else null
-                ReadiumSession(publication, reflowable, fixedState, originalSha256, display, style)
+                ReadiumSession(publication, reflowable, fixedState, originalSha256, display, firstStyle,
+                    deferredStyle = style.takeIf { deferredFont })
             }
         } catch (error: Throwable) { publication.close(); throw error }
     }
@@ -216,6 +223,8 @@ object ReadiumEngine {
         private val originalSha256: String?,
         private val display: PublicationDisplayBridge,
         initialStyle: ReaderStyle,
+        /** Set while the first layout runs with a fallback family; applied once a position exists. */
+        private var deferredStyle: ReaderStyle? = null,
     ) : ReaderSession {
         override val metadata = metadata(publication, originalSha256)
         private val position = MutableStateFlow<ReaderAnchor?>(null)
@@ -327,6 +336,9 @@ object ReadiumEngine {
                     queuedNavigation?.let { queuedNavigation = null; navigate(it) }
                     snapshotFlow { controller.location.toLocator() }.collect {
                         position.value = ReaderAnchor.Publication(it.toJSON().toString(), originalSha256)
+                        // A laid-out position means the page is already on screen, so the deferred
+                        // multi-megabyte family can be fetched without holding an empty viewport.
+                        deferredStyle?.let { pending -> deferredStyle = null; applyStyle(pending) }
                     }
                 }
                 ReflowableWebRendition(reflowable, contentModifier, inputListener = input, hyperlinkListener = hyperlink,
@@ -379,6 +391,9 @@ object ReadiumEngine {
         override suspend fun next() { cancelRestoration(); reflowable?.controller?.moveForward(); fixed?.controller?.moveForward() }
         override suspend fun previous() { cancelRestoration(); reflowable?.controller?.moveBackward(); fixed?.controller?.moveBackward() }
         override fun applyStyle(style: ReaderStyle) {
+            // Nothing may rush the deferred family: a settings update that arrives before the first
+            // layout only records the newest style, which the first position then applies in one go.
+            if (deferredStyle != null) { deferredStyle = style; styleState.value = style; return }
             // Settings update the existing controller; resource identity and WebView lifetime stay session-owned.
             if (pendingStyle == style) return
             val restore = position.value as? ReaderAnchor.Publication
