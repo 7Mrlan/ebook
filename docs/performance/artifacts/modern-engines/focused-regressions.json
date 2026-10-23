@@ -1,0 +1,165 @@
+{
+  "scope": "selected engine/import/position/cloud/LAN/speech regressions, including 1.9.11 owner compatibility; not a full-suite pass",
+  "suites": [
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.FormatPositionPersistenceRobolectricTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:10.009Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.EngineReaderLifecycleRobolectricTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:46.589Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.EbookSourceWritebackRobolectricTest",
+      "tests": 18,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 1,
+      "timestamp": "2026-10-23T10:40:28.490Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.AiSpeechClientRobolectricTest",
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:11.410Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.ReadingPositionPersistenceRobolectricTest",
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:33.924Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.PendingImportQueueRobolectricTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:47.327Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.AppUpdateClientRobolectricTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:28.261Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.LocalNetworkAccessTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:33.804Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.DocumentImportTransactionRobolectricTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:28.410Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.LocalNetworkPermissionTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:47.296Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.AiReaderSpeechRobolectricTest",
+      "tests": 15,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:44.204Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.ImportQueueRobolectricTest",
+      "tests": 17,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:29.602Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.cloud.CloudBackupServiceRobolectricTest",
+      "tests": 33,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:38.663Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.StreamingTextImporterTest",
+      "tests": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:38.435Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.ReadiumEngineRobolectricTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:40:38.266Z"
+    },
+    {
+      "module": "reader-engine",
+      "suite": "com.eyue.reader.engine.ReaderAnchorTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:33:20.745Z"
+    },
+    {
+      "module": "reader-engine",
+      "suite": "com.eyue.reader.engine.OwnedResourceTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:33:20.695Z"
+    }
+  ],
+  "totals": {
+    "tests": 149,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 1
+  },
+  "device_tests": "not executed; designer-owned per user instruction"
+}

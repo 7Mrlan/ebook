@@ -46,7 +46,10 @@ class CloudBackupService private constructor(
 ) {
     constructor(context: Context,
         credentialStore: CloudCredentialStore = EncryptedCloudCredentialStore(context),
-        transportFactory: (CloudCredentials, () -> Unit) -> CloudTransport = { credentials, check -> WebDavCloudTransport(credentials, check) },
+        transportFactory: (CloudCredentials, () -> Unit) -> CloudTransport = { credentials, check ->
+            val network = com.eyue.reader.data.LocalNetworkAccess(context).guard(credentials.serverUrl)
+            WebDavCloudTransport(credentials, { check(); network() })
+        },
         onProgress: (CloudOperationProgress) -> Unit = {}
     ) : this(context, credentialStore, transportFactory, onProgress, AndroidCloudResourceAccess(context))
 
@@ -566,7 +569,8 @@ class CloudBackupService private constructor(
             pages = chapter.pages.map { it.copy(path = requireNotNull(path(it.path)), textPath = path(it.textPath)) },
             inlineImages = chapter.inlineImages.map { it.copy(path = requireNotNull(path(it.path))) },
             sourceFootnotes = chapter.sourceFootnotes.map { it.copy(imagePath = path(it.imagePath)) }) }
-        return book.copy(coverPath = cover, chapters = chapters, positionImagePath = path(book.positionImagePath))
+        return book.copy(coverPath = cover, chapters = chapters, positionImagePath = path(book.positionImagePath),
+            renditionPath = path(book.renditionPath))
     }
 
     private fun remapSettings(settings: ReaderSettings, path: (String?) -> String?): ReaderSettings {
@@ -578,7 +582,7 @@ class CloudBackupService private constructor(
     private fun contentBook(book: Book): Book = book.copy(title = "", author = "", chapterIndex = 0, pageIndex = 0,
         characterOffset = 0, progress = 0f, lastReadAt = 0, addedAt = 0, isDemo = false, positionImagePath = null,
         groupId = null, cloudEnabled = false, cloudOnly = false, cloudBackupAt = 0, voiceRoles = emptyList(),
-        sourceFileName = null, sourceFileBytes = null)
+        sourceFileName = null, sourceFileBytes = null, readerAnchor = null)
 
     private fun writeManifest(info: CloudBookInfo, records: List<CloudAssetRecord>, cover: String?): ByteArray =
         writeMetadata(info.book, info.annotations, info.settings, info.group, info.backupAt, records, info.readingSeconds)

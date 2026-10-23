@@ -106,8 +106,8 @@ internal fun cloudBackupFingerprint(repository: LibraryRepository, state: Librar
     val settings = if (book.mode == LibraryMode.COMIC) state.comicSettings else state.settings
     add(repository.writeSettings(settings).toString())
     state.groups.find { it.id == book.groupId }?.let { add("${it.id}\n${it.name}\n${it.mode}") }
-    val files = listOfNotNull(book.sourcePath, book.coverPath) + book.chapters.flatMap { chapter ->
-        listOfNotNull(chapter.textPath) + chapter.inlineImages.map { it.path } +
+    val files = listOfNotNull(book.sourcePath, book.renditionPath, book.coverPath) + book.chapters.flatMap { chapter ->
+        (if (chapter.publicationHref == null) listOfNotNull(chapter.textPath) else emptyList()) + chapter.inlineImages.map { it.path } +
             chapter.pages.flatMap { listOfNotNull(it.path, it.textPath) }
     } + settings.fonts.map { it.path } + listOfNotNull(settings.fontPath, settings.backgroundImagePath) +
         settings.appearanceProfiles.flatMap { listOfNotNull(it.appearance.fontPath, it.appearance.backgroundImagePath) }

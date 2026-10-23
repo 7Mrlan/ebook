@@ -1,9 +1,12 @@
 package com.eyue.reader.data
 
+import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -28,6 +31,7 @@ internal suspend fun <T> retryAiSpeechSynthesis(operation: suspend () -> T): T {
         currentCoroutineContext().ensureActive()
         try { return operation() }
         catch (cancelled: CancellationException) { throw cancelled }
+        catch (denied: LocalNetworkPermissionException) { throw denied }
         catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             if (++failures == 4) throw IOException("AI 语音生成失败（已重试 3 次，共 4 次）：${failure.message ?: "服务未返回有效音频"}", failure)
@@ -37,12 +41,13 @@ internal suspend fun <T> retryAiSpeechSynthesis(operation: suspend () -> T): T {
 }
 
 /** Both connection tests and reading use this exact request, authentication and audio decoder. */
-internal class AiSpeechClient(private val client: OkHttpClient = defaultClient()) {
+internal class AiSpeechClient(private val client: OkHttpClient = defaultClient(), private val context: Context? = null) {
     suspend fun test(config: AiSpeechConfig, target: File): AiSpeechTestResult =
         synthesize(config, "你好，这是 E 阅的语音连接测试。", target)
 
     suspend fun synthesize(config: AiSpeechConfig, text: String, target: File, roleInstructions: String = ""): AiSpeechTestResult {
         require(!config.requiresApiKey || config.key.isNotBlank()) { "此 MiMo 配置未保存 API 密钥，请重新填写后测试或保存" }
+        val network = withContext(Dispatchers.IO) { context?.let { LocalNetworkAccess(it).guard(config.endpoint) } ?: {} }
         val request = Request.Builder().url(config.endpoint)
             .post(config.request(text, roleInstructions).toRequestBody("application/json".toMediaType()))
         if (config.key.isNotBlank()) {
@@ -51,7 +56,7 @@ internal class AiSpeechClient(private val client: OkHttpClient = defaultClient()
         }
         val started = System.nanoTime()
         val builtRequest = request.build()
-        return retryAiSpeechSynthesis { execute(config, builtRequest, target, started) }
+        return retryAiSpeechSynthesis { network(); execute(config, builtRequest, target, started) }
     }
 
     private suspend fun execute(config: AiSpeechConfig, request: Request, target: File, started: Long): AiSpeechTestResult {

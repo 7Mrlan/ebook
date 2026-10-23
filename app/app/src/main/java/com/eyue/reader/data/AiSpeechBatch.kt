@@ -95,7 +95,7 @@ internal class AiSpeechBatch(
     private val commonRoles: List<BookVoiceRole>? = null,
     private val synthesize: (suspend (AiSpeechConfig, String, File) -> Unit)? = null
 ) {
-    private val speechClient = AiSpeechClient()
+    private val speechClient = AiSpeechClient(context = context)
     suspend fun generate(book: Book, config: AiSpeechConfig, chapters: Set<Int>? = null,
                          onProgress: suspend (AiSpeechBatchProgress) -> Unit): AiSpeechBatchProgress = withContext(Dispatchers.IO) {
         require(book.mode == LibraryMode.NOVEL) { "漫画无需转化 AI 语音" }

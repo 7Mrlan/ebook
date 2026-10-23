@@ -1,0 +1,136 @@
+@file:OptIn(androidx.pdf.ExperimentalPdfApi::class)
+
+package com.eyue.reader.engine
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.pdf.*
+import androidx.pdf.compose.PdfViewer
+import androidx.pdf.compose.PdfViewerState
+import androidx.pdf.selection.model.TextSelection
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+object PdfEngine {
+    suspend fun open(context: Context, source: File, initial: ReaderAnchor.Pdf? = null, password: String? = null): ReaderSession =
+        PdfSessionFactory(SandboxedPdfLoader(context, Dispatchers.IO)).open(source, initial, password)
+}
+
+/** Loader injection also exercises ownership and password errors without pretending a fake PDF was rendered. */
+internal class PdfSessionFactory(private val loader: PdfLoader) {
+    suspend fun open(source: File, initial: ReaderAnchor.Pdf?, password: String?): ReaderSession {
+        val document = try {
+            acquireOwnedResource(Dispatchers.IO) { loader.openDocument(Uri.fromFile(source), password) }
+        } catch (error: PdfPasswordException) {
+            throw ReaderEngineException(ReaderEngineException.Kind.PASSWORD, "PDF 需要密码或密码不正确", error)
+        } catch (error: SecurityException) {
+            throw ReaderEngineException(ReaderEngineException.Kind.PERMISSION, "PDF 读取权限已失效，请重新选择原文件", error)
+        }
+        try { return PdfSession(document, initial) }
+        catch (error: Throwable) { document.close(); throw error }
+    }
+}
+
+private class PdfSession(private val document: PdfDocument, private val initial: ReaderAnchor.Pdf?) : ReaderSession {
+    private val viewer = PdfViewerState()
+    private var viewport by mutableStateOf(IntSize.Zero)
+    private var restored by mutableStateOf(false)
+    private var closed = false
+    private var decorations: List<ReaderDecoration> = emptyList()
+    private val position = MutableStateFlow<ReaderAnchor?>(initial)
+    override val location = position.asStateFlow()
+    private val pages = object : AbstractList<ReaderEntry>() {
+        override val size = document.pageCount
+        override fun get(index: Int): ReaderEntry {
+            require(index in indices)
+            return ReaderEntry("第 ${index + 1} 页", ReaderAnchor.Pdf(index))
+        }
+    }
+    override val metadata = ReaderMetadata("", "", pages, fixedLayout = true)
+    init { require(document.pageCount > 0) { "PDF 没有页面" } }
+
+    @Composable override fun Content(modifier: Modifier) {
+        val scope = rememberCoroutineScope()
+        PdfViewer(document, viewer, modifier.onSizeChanged { viewport = it }, ocrProvider = null,
+            onFirstContentLoad = {
+                scope.launch {
+                    if (!restored) {
+                        initial?.let { navigate(it) }
+                        restored = true
+                    }
+                    decorate(decorations)
+                }
+            })
+        LaunchedEffect(viewer) {
+            snapshotFlow {
+                if (!restored || viewer.visiblePagesCount == 0 || viewer.gestureState != PdfViewerState.GESTURE_STATE_IDLE) null
+                else {
+                    val center = viewer.visibleOffsetToPdfPoint(Offset(viewport.width / 2f, viewport.height / 2f))
+                    if (center != null) ReaderAnchor.Pdf(center.pageNum, center.x, center.y, viewer.zoom)
+                    else ReaderAnchor.Pdf(viewer.firstVisiblePage.coerceAtLeast(0), 0f, 0f, viewer.zoom)
+                }
+            }.collect { if (it != null) position.value = it }
+        }
+    }
+    override suspend fun navigate(anchor: ReaderAnchor) {
+        val target = anchor as? ReaderAnchor.Pdf
+            ?: throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "此位置不能用于 PDF")
+        if (target.page !in 0 until document.pageCount) throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "原 PDF 页码超出当前文档，旧记录已保留")
+        viewer.zoomScroll { zoomTo(target.zoom) }
+        if (target.x == 0f && target.y == 0f) viewer.scrollToPage(target.page)
+        else viewer.scrollToPosition(PdfPoint(target.page, target.x, target.y))
+    }
+    override suspend fun next() { viewer.scrollToPage((viewer.firstVisiblePage + 1).coerceAtMost(document.pageCount - 1)) }
+    override suspend fun previous() { viewer.scrollToPage((viewer.firstVisiblePage - 1).coerceAtLeast(0)) }
+    override fun applyStyle(style: ReaderStyle) { /* PDF page appearance belongs to the document. */ }
+    override suspend fun selection(): ReaderSelection? {
+        val selected = viewer.currentSelection as? TextSelection ?: return null
+        val rect = selected.bounds.firstOrNull() ?: return null
+        return ReaderSelection(selected.text.toString(), ReaderAnchor.Pdf(rect.pageNum, rect.left, rect.top, viewer.zoom,
+            selected.bounds.map { PageRectangle(it.pageNum, it.left, it.top, it.right, it.bottom) }))
+    }
+    override fun decorate(decorations: List<ReaderDecoration>) {
+        this.decorations = decorations
+        viewer.setHighlights(decorations.filterNot { it.underline }.flatMap { decoration ->
+            (decoration.anchor as? ReaderAnchor.Pdf)?.rectangles.orEmpty().map {
+                Highlight(PdfRect(it.page, it.left, it.top, it.right, it.bottom), decoration.color)
+            }
+        })
+    }
+    override suspend fun search(query: String, limit: Int): List<ReaderSearchMatch> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        buildList {
+            var firstPage = 0
+            while (firstPage < document.pageCount && size < limit.coerceIn(1, 2000)) {
+                currentCoroutineContext().ensureActive()
+                val matches = document.searchDocument(query, firstPage..minOf(firstPage + 15, document.pageCount - 1))
+                for (i in 0 until matches.size()) {
+                    val page = matches.keyAt(i)
+                    for (match in matches.valueAt(i)) {
+                        if (size >= limit) break
+                        val rect = match.bounds.firstOrNull() ?: continue
+                        add(ReaderSearchMatch("第 ${page + 1} 页 · $query", ReaderAnchor.Pdf(page, rect.centerX(), rect.centerY(), viewer.zoom,
+                            match.bounds.map { PageRectangle(page, it.left, it.top, it.right, it.bottom) })))
+                    }
+                }
+                firstPage += 16
+            }
+        }
+    }
+    override suspend fun text(entry: Int): String = withContext(Dispatchers.IO) {
+        require(entry in 0 until document.pageCount)
+        document.getPageContent(entry)?.textContents?.joinToString("\n") { it.text }.orEmpty()
+    }
+    override fun close() { if (!closed) { closed = true; document.close() } }
+}

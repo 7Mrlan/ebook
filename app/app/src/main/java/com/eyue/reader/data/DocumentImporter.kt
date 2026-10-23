@@ -49,6 +49,7 @@ class DocumentImporter(private val context: Context) {
                             onBookImported: suspend (Book) -> Unit = {}): List<Book> = withContext(Dispatchers.IO) {
         val work = currentCoroutineContext()
         importTask {
+            StagedDocumentImport.recover(context)
             if (mode == LibraryMode.NOVEL) TextParser.validateRule(rule)
             report("检查所选文件", total = uris.size)
             lastImportErrors = emptyList()
@@ -78,34 +79,56 @@ class DocumentImporter(private val context: Context) {
             sources.filterNot { it in imageSources }.forEach { item ->
                 work.ensureActive()
                 val imported = runCatching {
-                    if (item.isDirectory) return@runCatching importComicFolder(item)
-                    val format = kind(item) ?: throw IllegalArgumentException("不支持的文件格式")
-                    val id = UUID.randomUUID().toString()
-                    val directory = File(context.filesDir, "books/$id").apply { mkdirs() }
-                    try {
-                        report("读取源文件", item.name)
-                        val reference = reference(item, directory, "source.${format.name.lowercase()}", retainFallback = format == BookFormat.PDF)
-                        val imported = withLocalDocument(context, reference.path) { source ->
-                            val parsed = when (format) {
-                                BookFormat.TXT -> importText(source, directory, id, item.name.substringBeforeLast('.'), LibraryMode.NOVEL, rule)
-                                BookFormat.EPUB -> importEpub(source, directory, id, item.name.substringBeforeLast('.'), mode)
-                                BookFormat.MOBI -> importMobi(source, directory, id, item.name.substringBeforeLast('.'), rule, { work.ensureActive() })
-                                BookFormat.PDF -> importPdf(source, reference.path, directory, id, item.name.substringBeforeLast('.'), mode)
-                                BookFormat.IMAGES -> error("图片应合并导入")
-                            }
-                            parsed.copy(sourceFileName = item.name, sourceFileBytes = source.length())
+                    if (item.isDirectory) {
+                        val folderBook = importComicFolder(item)
+                        try { onBookImported(folderBook) }
+                        catch (error: Throwable) {
+                            if (LibraryRepository(context).load().books.none { it.id == folderBook.id })
+                                File(context.filesDir, "books/${folderBook.id}").deleteRecursively()
+                            throw error
                         }
-                        imported.copy(sourcePath = documentFile(reference.path)?.absolutePath,
-                            sourceUri = item.permissionUri.toString(), sourceLinked = reference.linked)
-                    } catch (error: Throwable) {
-                        directory.deleteRecursively()
-                        throw error
+                        return@runCatching folderBook
+                    }
+                    val hint = kind(item)
+                    StagedDocumentImport.begin(context).use { transaction ->
+                        val format = transaction.copy(context, item.uri, hint) { work.ensureActive() }
+                        val existing = (LibraryRepository(context).load().books + books).firstOrNull {
+                            it.sourceSha256 == transaction.sha256 && !it.cloudOnly
+                        }
+                        if (existing != null) {
+                            report("已复用书架中的相同原文件", existing.title)
+                            return@runCatching null
+                        }
+                        val source = transaction.original
+                        val directory = File(transaction.directory, "parsed").apply { mkdirs() }
+                        val parsed = when (format) {
+                            BookFormat.TXT -> importText(source, directory, transaction.id, item.name.substringBeforeLast('.'), LibraryMode.NOVEL, rule, { work.ensureActive() })
+                            BookFormat.EPUB -> importEpub(source, directory, transaction.id, item.name.substringBeforeLast('.'), mode)
+                            BookFormat.MOBI -> importMobiPublication(source, directory, transaction.id, item.name.substringBeforeLast('.'), mode, { work.ensureActive() })
+                            BookFormat.PDF -> importPdf(source, source.absolutePath, directory, transaction.id, item.name.substringBeforeLast('.'), mode)
+                            BookFormat.IMAGES -> error("图片应合并导入")
+                        }
+                        val book = parsed.copy(sourceFileName = item.name, sourceFileBytes = source.length(),
+                            sourcePath = source.absolutePath, sourceUri = item.permissionUri.toString(), sourceLinked = false,
+                            sourceSha256 = transaction.sha256)
+                        work.ensureActive()
+                        try { onBookImported(book) }
+                        catch (error: Throwable) {
+                            // A callback may fail after AtomicFile commit (including cancellation). The catalogue owns it then.
+                            try {
+                                if (LibraryRepository(context).load().books.any { it.id == book.id }) transaction.commit()
+                            } catch (ownershipFailure: Exception) {
+                                // A failed ownership read cannot authorize deleting a possibly committed original.
+                                transaction.deferRecovery()
+                                error.addSuppressed(ownershipFailure)
+                            }
+                            throw error
+                        }
+                        transaction.commit()
+                        book
                     }
                 }.onFailure { rethrowCancellation(it); failures += "${item.name}：${it.message ?: "导入失败"}" }.getOrNull()
-                if (imported != null) {
-                    onBookImported(imported)
-                    books += imported
-                }
+                if (imported != null) books += imported
             }
             lastImportErrors = failures
             if (books.isEmpty() && failures.isNotEmpty()) throw IllegalArgumentException(failures.joinToString("\n"))
@@ -433,48 +456,61 @@ class DocumentImporter(private val context: Context) {
     }
 
     private fun importText(source: File, directory: File, id: String, fallbackTitle: String,
-                           mode: LibraryMode, rule: String): Book {
+                           mode: LibraryMode, rule: String, checkActive: () -> Unit = {}): Book {
         report("解析 TXT 正文", fallbackTitle)
-        val text = TextParser.decode(source.readBytes())
-        require(text.isNotBlank()) { "TXT 文件为空" }
-        val metadata = TextParser.metadata(text)
-        return Book(id = id, title = metadata.title ?: fallbackTitle, author = metadata.author,
-            format = BookFormat.TXT, mode = mode, chapters = writeTextChapters(TextParser.split(text, rule), directory))
+        val parsed = StreamingTextImporter.import(source, directory, rule, checkActive)
+        require(parsed.chapters.any { it.characterCount > 0 }) { "TXT 文件为空" }
+        return Book(id = id, title = parsed.metadata.title ?: fallbackTitle, author = parsed.metadata.author,
+            format = BookFormat.TXT, mode = mode, chapters = parsed.chapters)
     }
 
-    private fun importEpub(source: File, directory: File, id: String, fallbackTitle: String, mode: LibraryMode): Book {
-        val parsed = EpubArchive.read(source, fallbackTitle) { report("读取 EPUB 章节", fallbackTitle, fraction = it) }
-        var coverPath: String? = null
-        val cover = parsed.coverPath ?: parsed.imagePaths.firstOrNull()
-        if (cover != null) {
-            val coverFile = File(directory, "cover.${imageExtension(cover)}")
-            EpubArchive.copyEntry(source, cover, coverFile)
-            if (isValidImage(coverFile)) coverPath = BitmapLoader.createThumbnail(coverFile, directory)
+    private suspend fun importEpub(source: File, directory: File, id: String, fallbackTitle: String, mode: LibraryMode): Book {
+        report("打开 EPUB 出版物", fallbackTitle)
+        val metadata = com.eyue.reader.engine.ReadiumEngine.inspect(context, source)
+        val chapters = metadata.readingOrder.mapIndexed { index, entry ->
+            val locator = org.json.JSONObject((entry.anchor as com.eyue.reader.engine.ReaderAnchor.Publication).locator)
+            Chapter(title = entry.title.ifBlank { "第 ${index + 1} 节" },
+                textPath = File(directory, "speech-$index.txt").absolutePath, publicationHref = locator.getString("href"))
         }
-        val content = epubLazyChapters(source, parsed, directory)
-        val novel = content.any { it.characterCount > 0 }
-        val chapters = if (novel) content else content.filter { it.inlineImages.isNotEmpty() }.map {
-            it.copy(textPath = null, pages = it.inlineImages.map { image -> PageSource(image.path) },
-                inlineImages = emptyList(), characterCount = 0, lazySourcePath = null)
+        val cover = com.eyue.reader.engine.ReadiumEngine.cover(context, source)?.let { bitmap ->
+            try {
+                val file = File(directory, "cover.png")
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                BitmapLoader.createThumbnail(file, directory)
+            } finally { bitmap.recycle() }
         }
-        require(chapters.isNotEmpty()) { "EPUB 没有可阅读的正文或图片" }
-        return Book(id = id, title = parsed.title, author = parsed.author, format = BookFormat.EPUB,
-            mode = if (novel) LibraryMode.NOVEL else LibraryMode.COMIC,
-            coverPath = if (novel) coverPath else cover(chapters.first().pages.first(), directory), chapters = chapters, contentVersion = 6)
+        return Book(id = id, title = metadata.title.ifBlank { fallbackTitle }, author = metadata.author,
+            format = BookFormat.EPUB, mode = mode, chapters = chapters, coverPath = cover, contentVersion = 8)
+    }
+
+    private suspend fun importMobiPublication(source: File, directory: File, id: String, title: String,
+        mode: LibraryMode, checkActive: () -> Unit): Book {
+        report("解码 MOBI / KF8", title)
+        val rendition = File(directory, "publication-libmobi-0.12.epub")
+        com.eyue.reader.mobi.MobiConverter.convert(source, rendition, checkActive)
+        checkActive()
+        return importEpub(rendition, directory, id, title, mode).copy(format = BookFormat.MOBI,
+            renditionPath = rendition.absolutePath, contentVersion = 8)
     }
 
     private fun importPdf(source: File, sourceReference: String, directory: File, id: String, title: String, mode: LibraryMode): Book {
-        val document = pdfPages(source, sourceReference, directory, "page")
-        if (document.pages.none { it.textPath?.let { path -> File(path).readText().isNotBlank() } == true }) {
-            document.pages.mapNotNull { it.textPath }.forEach { File(it).delete() }
-            report("漫画整理完成", title, document.pages.size, document.pages.size)
-            return Book(id = id, title = title, format = BookFormat.PDF, mode = LibraryMode.COMIC,
-                coverPath = pdfCover(source.absolutePath, directory), chapters = listOf(Chapter(title = title,
-                    pages = document.pages.map { it.copy(textPath = null) })))
+        report("读取 PDF 元数据", title)
+        PDFBoxResourceLoader.init(context.applicationContext)
+        var name = title
+        var author = ""
+        val count = try {
+            PDDocument.load(source, MemoryUsageSetting.setupTempFileOnly()).use { document ->
+                name = document.documentInformation.title?.takeIf { it.isNotBlank() } ?: title
+                author = document.documentInformation.author.orEmpty()
+                document.numberOfPages.also { require(it > 0) { "PDF 没有页面" } }
+            }
+        } catch (_: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+            // Encrypted syntax is valid. Keep the original; the official viewer requests its password at open.
+            warn("${title}：PDF 需要密码，将在阅读时输入")
+            1
         }
-        return Book(id = id, title = document.title.ifBlank { title }, author = document.author,
-            format = BookFormat.PDF, mode = LibraryMode.NOVEL, coverPath = pdfCover(source.absolutePath, directory),
-            chapters = listOf(Chapter(title = "正文", pages = document.pages)))
+        return Book(id = id, title = name, author = author, format = BookFormat.PDF, mode = mode,
+            chapters = listOf(Chapter(title = "正文", pages = List(count) { PageSource(sourceReference, it) })), contentVersion = 8)
     }
 
     private fun importComicPdf(source: String, directory: File, id: String, name: String): Book {
@@ -762,7 +798,7 @@ class DocumentImporter(private val context: Context) {
         val mime = item.mime
         return when {
             name.endsWith(".epub", true) || mime == "application/epub+zip" -> BookFormat.EPUB
-            name.endsWith(".mobi", true) || mime in setOf("application/x-mobipocket-ebook", "application/vnd.amazon.ebook") -> BookFormat.MOBI
+            (name.endsWith(".mobi", true) || name.endsWith(".azw3", true) || name.endsWith(".azw", true)) || mime in setOf("application/x-mobipocket-ebook", "application/vnd.amazon.ebook") -> BookFormat.MOBI
             name.endsWith(".txt", true) || mime == "text/plain" -> BookFormat.TXT
             isPdf(name, mime) -> BookFormat.PDF
             isImage(name, mime) -> BookFormat.IMAGES

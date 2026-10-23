@@ -2,7 +2,9 @@
 
 <img src="assets/E阅图标.png" width="88" alt="E阅图标" />
 
-一款面向 Android 8.0 及以上设备的本地小说与漫画阅读器，支持看书、听书、阅读标注和个人网盘备份。
+当前设计验收版为 **2.0.0-rc.1 / Android 9.0+**，未完成稳定验收；[已知限制与设计者验收](../docs/performance/2026-10-23-modern-engines.md)。完整功能介绍包含旧版能力，新引擎范围以验收说明为准。
+
+一款面向 Android 9.0 及以上设备的本地小说与漫画阅读器，支持看书、听书、阅读标注和个人网盘备份。
 
 开发目录与入口见 [仓库导航](../README.md)，版本变化见 [更新记录](CHANGELOG.md)。Android 安装包存放于 [android/](android/)，Windows 安装包目录为 [windows/](windows/)。
 
@@ -12,7 +14,7 @@
 | --- | --- | --- |
 | 百度网盘 | [点击下载](https://pan.baidu.com/s/1Ra3NehKhPxP38xkFAlxkdA?pwd=READ) | `READ` |
 | 夸克网盘 | [点击下载](https://pan.quark.cn/s/ec7ea60343d1) | `sQdT` |
-| GitHub Releases | [查看版本与安装包](https://github.com/byonesheart/ERead/releases) | 无 |
+| GitHub Releases | [查看版本与安装包](https://github.com/7Mrlan/ebook/releases) | 无 |
 
 下载 APK 后安装即可使用。
 

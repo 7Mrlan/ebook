@@ -65,13 +65,13 @@ class LinkedDocumentsProvider : DocumentsProvider() {
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val columns = projection ?: arrayOf(DocumentsContract.Root.COLUMN_ROOT_ID, DocumentsContract.Root.COLUMN_DOCUMENT_ID,
             DocumentsContract.Root.COLUMN_TITLE, DocumentsContract.Root.COLUMN_FLAGS)
-        return MatrixCursor(columns).apply { addRow(columns.map { when (it) {
+        return MatrixCursor(columns).apply { addRow(columns.map<String, Any?> { when (it) {
             DocumentsContract.Root.COLUMN_ROOT_ID -> "linked-fixture"
             DocumentsContract.Root.COLUMN_DOCUMENT_ID -> "root"
             DocumentsContract.Root.COLUMN_TITLE -> "引用测试"
             DocumentsContract.Root.COLUMN_FLAGS -> DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD
             else -> null
-        } }.toTypedArray()) }
+        } }.toTypedArray<Any?>()) }
     }
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor =
@@ -121,7 +121,7 @@ class LinkedDocumentsProvider : DocumentsProvider() {
             DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_FLAGS, DocumentsContract.Document.COLUMN_SIZE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-        return MatrixCursor(columns).apply { selected.forEach { node -> addRow(columns.map { when (it) {
+        return MatrixCursor(columns).apply { selected.forEach { node -> addRow(columns.map<String, Any?> { when (it) {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID -> node.id
             DocumentsContract.Document.COLUMN_DISPLAY_NAME -> node.name
             DocumentsContract.Document.COLUMN_MIME_TYPE -> node.mime
@@ -129,7 +129,7 @@ class LinkedDocumentsProvider : DocumentsProvider() {
             DocumentsContract.Document.COLUMN_SIZE -> node.file?.length() ?: 0L
             DocumentsContract.Document.COLUMN_LAST_MODIFIED -> node.file?.lastModified() ?: 0L
             else -> null
-        } }.toTypedArray()) } }
+        } }.toTypedArray<Any?>()) } }
     }
 
     companion object { const val AUTHORITY = "com.eyue.reader.test.linkedfixture" }

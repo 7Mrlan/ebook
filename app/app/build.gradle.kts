@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -16,13 +15,13 @@ val productionSigning = Properties().apply {
 
 android {
     namespace = "com.eyue.reader"
-    compileSdk = 35
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.eyue.reader"
-        minSdk = 26
-        targetSdk = 35
-        versionCode = 40
-        versionName = "1.9.11"
+        minSdk = 28
+        targetSdk = 37
+        versionCode = 41
+        versionName = "2.0.0-rc.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -41,13 +40,13 @@ android {
         }
     }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
-    sourceSets.getByName("test").java.srcDir("src/testShared/java")
-    sourceSets.getByName("androidTest").java.srcDir("src/testShared/java")
+    sourceSets.getByName("test").kotlin.directories.add("src/testShared/java")
+    sourceSets.getByName("androidTest").kotlin.directories.add("src/testShared/java")
     testOptions.unitTests {
         isIncludeAndroidResources = true
         all {
@@ -64,29 +63,36 @@ android {
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2025.05.01"))
-    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation(project(":reader-engine"))
+    implementation(project(":reader-mobi"))
+    coreLibraryDesugaring(libs.desugar)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.androidx.activity.activity.compose)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
-    implementation("androidx.exifinterface:exifinterface:1.4.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("androidx.work:work-runtime-ktx:2.10.1")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation(libs.androidx.lifecycle.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.exifinterface.exifinterface)
+    implementation(libs.org.jetbrains.kotlinx.kotlinx.coroutines.android)
+    implementation(libs.androidx.work.work.runtime.ktx)
+    implementation(libs.com.squareup.okhttp3.okhttp)
+    implementation(libs.com.tom.roush.pdfbox.android)
     debugImplementation("androidx.compose.ui:ui-tooling")
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.15.1")
-    testImplementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    testImplementation(libs.junit.junit)
+    testImplementation(libs.org.robolectric.robolectric)
+    testImplementation(platform(libs.compose.bom))
     testImplementation("androidx.compose.ui:ui-test-junit4")
-    testImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2025.05.01"))
+    testImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.espresso.espresso.core)
+    androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }

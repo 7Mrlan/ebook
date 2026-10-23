@@ -79,7 +79,7 @@ class ImportQueueRobolectricTest {
             }
             override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
                 MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
-                    addRow(arrayOf(uri.lastPathSegment, File(root, uri.pathSegments.joinToString("/")).length()))
+                    addRow(arrayOf<Any?>(uri.lastPathSegment, File(root, uri.pathSegments.joinToString("/")).length()))
                 }
             override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
                 val name = requireNotNull(uri.lastPathSegment)
@@ -105,6 +105,20 @@ class ImportQueueRobolectricTest {
         }
         check(root.canonicalFile.parentFile == RuntimeEnvironment.getApplication().cacheDir.canonicalFile)
         root.deleteRecursively()
+    }
+
+    @Test @Config(shadows = [FailNextCatalogueWrite::class])
+    fun failedCatalogueWriteDoesNotPublishIncomingOrResurrectItOnNextSave() {
+        openLibrary()
+        FailNextCatalogueWrite.armed = true
+        vm.importFiles(listOf(source("rejected.txt")), LibraryMode.NOVEL)
+        await { !vm.importing && vm.pendingImports.isEmpty() }
+        assertTrue("Failed imports cannot become visible state", vm.state.books.isEmpty())
+        assertFalse("The intended write failure must have fired", FailNextCatalogueWrite.armed)
+        vm.importFiles(listOf(source("accepted.txt")), LibraryMode.NOVEL)
+        await { !vm.importing && vm.state.books.size == 1 }
+        assertEquals("accepted", vm.state.books.single().title)
+        assertEquals(listOf("accepted"), LibraryRepository(app).load().books.map { it.title })
     }
 
     @Test fun anotherBatchQueuesWhileParsingAndCompletedBooksAreReadableBeforeTheBatchEnds() {
@@ -442,7 +456,7 @@ class ImportQueueRobolectricTest {
     private fun sourceUri(file: File): Uri = Uri.parse("content://$authority/${file.relativeTo(root).invariantSeparatorsPath}")
 
     private fun source(name: String, held: Boolean = false): Uri {
-        File(root, name).writeText("第一章 开始\n这是一段用于真实导入回归的正文。\n\n第二章 后续\n正文内容继续。")
+        File(root, name).writeText("第一章 开始\n这是一段用于真实导入回归的正文。\n\n第二章 后续\n正文内容继续。\n来源：$name")
         if (held) gates[name] = CountDownLatch(1)
         return Uri.parse("content://$authority/$name")
     }
@@ -463,4 +477,19 @@ class ImportQueueRobolectricTest {
         }
         fail("Timed out waiting for import queue")
     }
+}
+
+
+@org.robolectric.annotation.Implements(android.util.AtomicFile::class)
+class FailNextCatalogueWrite {
+    @org.robolectric.annotation.RealObject private lateinit var file: android.util.AtomicFile
+    @org.robolectric.annotation.Implementation
+    fun startWrite(): java.io.FileOutputStream {
+        if (armed && file.baseFile.name == "library.json") {
+            armed = false
+            throw java.io.IOException("simulated catalogue write failure")
+        }
+        return org.robolectric.shadow.api.Shadow.directlyOn(file, android.util.AtomicFile::class.java, "startWrite")
+    }
+    companion object { @Volatile var armed = false }
 }

@@ -15,7 +15,8 @@ internal class ReadingPositionStore(context: Context) {
         if (json.optString("bookId") != bookId || json.optString("owner") != owner) return null
         return ReadingPosition(json.optInt("chapter"), json.optInt("page"), json.optInt("offset"),
             json.optDouble("progress").toFloat(), json.optLong("lastReadAt"),
-            if (json.isNull("image")) null else json.optString("image"))
+            if (json.isNull("image")) null else json.optString("image"),
+            if (json.isNull("readerAnchor")) null else json.optString("readerAnchor"))
     }
 
     fun write(bookId: String, owner: String, position: ReadingPosition) {
@@ -23,6 +24,7 @@ internal class ReadingPositionStore(context: Context) {
             .put("chapter", position.chapter).put("page", position.page).put("offset", position.offset)
             .put("progress", position.progress.toDouble()).put("lastReadAt", position.lastReadAt)
             .put("image", position.imagePath ?: JSONObject.NULL)
+            .put("readerAnchor", position.readerAnchor ?: JSONObject.NULL)
         writeJson(positionFile(bookId), json)
     }
 
@@ -64,12 +66,12 @@ internal class ReadingPositionStore(context: Context) {
 }
 
 internal data class ReadingPosition(val chapter: Int, val page: Int, val offset: Int, val progress: Float,
-                                    val lastReadAt: Long, val imagePath: String?) {
+                                    val lastReadAt: Long, val imagePath: String?, val readerAnchor: String? = null) {
     fun applyTo(book: Book) = book.copy(chapterIndex = chapter, pageIndex = page, characterOffset = offset,
-        progress = progress, lastReadAt = lastReadAt, positionImagePath = imagePath)
+        progress = progress, lastReadAt = lastReadAt, positionImagePath = imagePath, readerAnchor = readerAnchor)
 
     companion object {
         fun from(book: Book) = ReadingPosition(book.chapterIndex, book.pageIndex, book.characterOffset,
-            book.progress, book.lastReadAt, book.positionImagePath)
+            book.progress, book.lastReadAt, book.positionImagePath, book.readerAnchor)
     }
 }

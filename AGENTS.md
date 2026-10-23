@@ -16,6 +16,11 @@
 
 ## 验证
 
-从 `app/` 执行 `./gradlew :app:testDebugUnitTest --console=plain`。需要 JDK 17+ 与 Android SDK 35；本机可使用 Android Studio 内的 JBR 21。历史基线为 122 个套件、910 个用例，907 通过、3 个可选真实 MOBI 语料测试跳过；后续结果以 `docs/performance/` 对应批次记录及 `app/app/build/test-results/testDebugUnitTest/` 为准，不能沿用历史数字声称新改动通过。
+从 `app/` 执行 `./gradlew :app:testDebugUnitTest --console=plain`。需要 JDK 17、Android SDK 37（platform 37.0）、NDK 27.1.12297006 和 CMake 3.22.1。依赖集中在 `app/gradle/libs.versions.toml`，AGP 9 使用内置 Kotlin。历史基线为 122 个套件、910 个用例，907 通过、3 个可选真实 MOBI 语料测试跳过；后续结果以 `docs/performance/` 对应批次记录及 `app/app/build/test-results/testDebugUnitTest/` 为准，不能沿用历史数字声称新改动通过。
 
 设备端交互与帧率验收单独记录；Robolectric 测试不能代替真机帧时间或堆驻留测量。
+
+
+## 设备验收分工
+
+设备端视觉、交互与性能验收由设计者按 `docs/performance/2026-10-23-modern-engines.md` 执行。Agent 默认不启动模拟器/实机、不截图录屏或采集帧率；仅在用户主动要求时执行。构建、签名、静态检查和必要代码回归仍需如实验证，未完成的设备验收不得标为通过。

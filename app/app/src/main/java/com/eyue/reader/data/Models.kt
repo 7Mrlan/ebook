@@ -32,7 +32,8 @@ data class Chapter(
     val lazySourcePath: String? = null,
     val tocParentTitle: String? = null,
     val sourceFootnotes: List<SourceFootnote> = emptyList(),
-    val sourceCssStyles: List<SourceTextStyle> = emptyList()
+    val sourceCssStyles: List<SourceTextStyle> = emptyList(),
+    val publicationHref: String? = null
 )
 
 data class Book(
@@ -62,7 +63,10 @@ data class Book(
     val hasTextEdits: Boolean = false,
     val voiceRoles: List<BookVoiceRole> = emptyList(),
     val sourceFileName: String? = null,
-    val sourceFileBytes: Long? = null
+    val sourceFileBytes: Long? = null,
+    val sourceSha256: String? = null,
+    val renditionPath: String? = null,
+    val readerAnchor: String? = null
 )
 
 data class Annotation(
@@ -78,7 +82,8 @@ data class Annotation(
     val endOffset: Int = 0,
     val color: Long? = null,
     val imagePath: String? = null,
-    val underlineStyle: UnderlineStyle = UnderlineStyle.STRAIGHT
+    val underlineStyle: UnderlineStyle = UnderlineStyle.STRAIGHT,
+    val readerAnchor: String? = null
 )
 
 data class ImportedFont(val name: String, val path: String)

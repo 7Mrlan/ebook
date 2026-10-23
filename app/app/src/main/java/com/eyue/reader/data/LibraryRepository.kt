@@ -169,14 +169,21 @@ class LibraryRepository(private val context: Context) {
         val cached = contentKeys[book.id]
         if (cached != null && cached.book.chapters === book.chapters && cached.book.contentVersion == book.contentVersion &&
             cached.book.sourcePath == book.sourcePath && cached.book.sourceUri == book.sourceUri &&
+            cached.book.renditionPath == book.renditionPath && cached.book.sourceSha256 == book.sourceSha256 &&
             cached.book.addedAt == book.addedAt && cached.book.format == book.format && cached.book.mode == book.mode) return cached.key
         val digest = MessageDigest.getInstance("SHA-256")
         fun add(value: Any?) {
             val bytes = value.toString().toByteArray(Charsets.UTF_8)
             digest.update(bytes.size.toString().toByteArray(Charsets.UTF_8)); digest.update(0.toByte()); digest.update(bytes)
         }
+        // New renditions own a new locator space. Null engine fields must retain the 1.9.11 digest
+        // byte-for-byte, or its newer AtomicFile position sidecars would lose ownership on upgrade.
+        if (book.renditionPath != null || book.sourceSha256 != null) {
+            add("engine-resources-v1"); add(book.renditionPath); add(book.sourceSha256)
+        }
         add(book.contentVersion); add(book.sourcePath); add(book.sourceUri); add(book.addedAt); add(book.format); add(book.mode)
         book.chapters.forEach { chapter ->
+            if (chapter.publicationHref != null) { add("publication-href-v1"); add(chapter.publicationHref) }
             add(chapter.id); add(chapter.textPath); add(chapter.lazySourcePath); add(chapter.characterCount)
             chapter.pages.forEach { add(it.path); add(it.pdfPage); add(it.textPath) }
             chapter.inlineImages.forEach { add(it.offset); add(it.path) }
@@ -217,7 +224,10 @@ class LibraryRepository(private val context: Context) {
         cloudBackupAt = json.optLong("cloudBackupAt", 0), hasTextEdits = json.optBoolean("hasTextEdits", false),
         voiceRoles = json.array("voiceRoles").objects().map(BookVoiceRole::fromJson),
         sourceFileName = json.nullableString("sourceFileName")?.takeIf { it.isNotBlank() },
-        sourceFileBytes = if (json.isNull("sourceFileBytes")) null else json.optLong("sourceFileBytes", -1).takeIf { it >= 0 }
+        sourceFileBytes = if (json.isNull("sourceFileBytes")) null else json.optLong("sourceFileBytes", -1).takeIf { it >= 0 },
+        sourceSha256 = json.nullableString("sourceSha256"),
+        renditionPath = json.nullableString("renditionPath"),
+        readerAnchor = json.nullableString("readerAnchor")
     )
 
     internal fun readChapter(chapter: JSONObject): Chapter =
@@ -231,6 +241,7 @@ class LibraryRepository(private val context: Context) {
                 subsections = chapter.array("subsections").objects().map(::readComicSection),
                 characterCount = chapter.optInt("characterCount", -1), lazySourcePath = chapter.nullableString("lazySourcePath"),
                 tocParentTitle = chapter.nullableString("tocParentTitle")?.takeIf { it.isNotBlank() },
+                publicationHref = chapter.nullableString("publicationHref"),
                 sourceFootnotes = chapter.array("sourceFootnotes").objects().map { footnote ->
                     SourceFootnote(footnote.getInt("start"), footnote.getInt("end"), footnote.getString("label"),
                         footnote.getString("content"), footnote.nullableString("imagePath"))
@@ -249,6 +260,7 @@ class LibraryRepository(private val context: Context) {
         .put("cloudEnabled", book.cloudEnabled).put("cloudOnly", book.cloudOnly).put("cloudBackupAt", book.cloudBackupAt)
         .put("hasTextEdits", book.hasTextEdits)
         .put("sourceFileName", book.sourceFileName).put("sourceFileBytes", book.sourceFileBytes)
+        .put("sourceSha256", book.sourceSha256).put("renditionPath", book.renditionPath).put("readerAnchor", book.readerAnchor)
         .apply { if (book.voiceRoles.isNotEmpty()) put("voiceRoles", JSONArray(book.voiceRoles.map { it.toJson() })) }
 
     internal fun writeChapter(chapter: Chapter): JSONObject =
@@ -261,7 +273,7 @@ class LibraryRepository(private val context: Context) {
                 .put("sourceCssStyles", JSONArray(chapter.sourceCssStyles.map(::writeSourceStyle)))
                 .put("subsections", JSONArray(chapter.subsections.map(::writeComicSection)))
                 .put("characterCount", chapter.characterCount).put("lazySourcePath", chapter.lazySourcePath)
-                .put("tocParentTitle", chapter.tocParentTitle)
+                .put("tocParentTitle", chapter.tocParentTitle).put("publicationHref", chapter.publicationHref)
                 .put("sourceFootnotes", JSONArray(chapter.sourceFootnotes.map { footnote ->
                     JSONObject().put("start", footnote.start).put("end", footnote.end).put("label", footnote.label)
                         .put("content", footnote.content).put("imagePath", footnote.imagePath)
@@ -305,7 +317,8 @@ class LibraryRepository(private val context: Context) {
         kind = enumValue(json.optString("kind"), if (json.optString("note", "").isBlank()) AnnotationKind.BOOKMARK else AnnotationKind.NOTE),
         endOffset = json.optInt("endOffset", 0), color = if (json.has("color") && !json.isNull("color")) json.getLong("color") else null,
         imagePath = json.nullableString("imagePath"),
-        underlineStyle = enumValue(json.optString("underlineStyle"), UnderlineStyle.STRAIGHT)
+        underlineStyle = enumValue(json.optString("underlineStyle"), UnderlineStyle.STRAIGHT),
+        readerAnchor = json.nullableString("readerAnchor")
     )
 
     internal fun writeAnnotation(annotation: Annotation): JSONObject = JSONObject()
@@ -314,6 +327,7 @@ class LibraryRepository(private val context: Context) {
         .put("quote", annotation.quote).put("note", annotation.note).put("createdAt", annotation.createdAt)
         .put("kind", annotation.kind.name).put("endOffset", annotation.endOffset).put("color", annotation.color)
         .put("imagePath", annotation.imagePath).put("underlineStyle", annotation.underlineStyle.name)
+        .put("readerAnchor", annotation.readerAnchor)
 
     internal fun readSettings(json: JSONObject, defaults: ReaderSettings = legacyReaderTypography()): ReaderSettings {
         fun margin(key: String, fallback: Float): Float = json.optDouble(key, fallback.toDouble()).toFloat()

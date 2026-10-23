@@ -53,6 +53,27 @@ abstract class CloudServiceContract {
 
     @After fun cleanup() { root.deleteRecursively() }
 
+    @Test fun modernPublicationRestoresRenditionAndOpaquePositionsWithoutMaterializingSpeech() = runBlocking {
+        val original = File(root, "modern.mobi").apply { writeBytes(byteArrayOf(4, 3, 2, 1)) }
+        val rendition = File(root, "modern.epub").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val missingSpeech = File(root, "not-yet-extracted.txt")
+        val anchor = """{"version":1,"kind":"publication","locator":{"href":"chapter.xhtml"}}"""
+        val book = Book(title = "现代出版物", format = BookFormat.MOBI, mode = LibraryMode.NOVEL,
+            sourcePath = sourcePath(original), renditionPath = sourcePath(rendition), readerAnchor = anchor,
+            chapters = listOf(Chapter(title = "一", textPath = sourcePath(missingSpeech), publicationHref = "chapter.xhtml")))
+        val annotation = Annotation(bookId = book.id, chapterIndex = 0, pageIndex = 0, quote = "保留批注", readerAnchor = anchor)
+        val state = LibraryState(books = listOf(book), annotations = listOf(annotation))
+        service.upload(state, book)
+        val listed = service.list().single()
+        assertFalse(requireNotNull(listed.book.renditionPath).contains(root.absolutePath))
+        val restored = service.download(listed)
+        assertEquals(anchor, restored.book.readerAnchor)
+        assertEquals(anchor, restored.annotations.single().readerAnchor)
+        assertArrayEquals(original.readBytes(), File(restored.book.sourcePath!!).readBytes())
+        assertArrayEquals(rendition.readBytes(), File(restored.book.renditionPath!!).readBytes())
+        assertFalse(missingSpeech.exists())
+    }
+
     @Test fun backgroundAssetAndContentIdentitySurviveInformationRestoreAndDownload() = runBlocking {
         val (book, state) = novel()
         val image = File(root, "background.jpg").apply { writeBytes(byteArrayOf(9, 8, 7, 6)) }

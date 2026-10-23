@@ -7,6 +7,7 @@ import com.eyue.reader.data.AiSpeechConfigStore
 import com.eyue.reader.data.AiSpeechConfig
 import com.eyue.reader.data.AiSpeechCache
 import com.eyue.reader.data.AiSpeechClient
+import com.eyue.reader.data.LocalNetworkPermissionException
 import com.eyue.reader.data.SpeechApiProtocol
 import com.eyue.reader.data.retryAiSpeechSynthesis
 import com.eyue.reader.data.BookVoiceRole
@@ -53,6 +54,7 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
     private val commonRolesProvider: (() -> List<BookVoiceRole>)? = null,
     private val bookProvider: (() -> Book?)? = null,
     private val onCacheChanged: () -> Unit = {},
+    private val beforeNetwork: (suspend (String) -> Unit)? = null,
     private val synthesize: (suspend (String, File) -> Unit)? = null) : ReaderSpeechController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val playingState = MutableStateFlow(false)
@@ -61,7 +63,7 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
     override val error = errorState.asStateFlow()
     override val usesChapterSegments = true
     private var job: Job? = null
-    private val speechClient = AiSpeechClient(client)
+    private val speechClient = AiSpeechClient(client, context)
     private var player: MediaPlayer? = null
     private var audio: File? = null
     private var speed = 1f
@@ -145,7 +147,11 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                         downloads += download
                         try {
                             if (synthesize != null) retryAiSpeechSynthesis { synthesize.invoke(chunk.text, download) }
-                            else speechClient.synthesize(requireNotNull(config), chunk.text, download, roleHint)
+                            else {
+                                val current = requireNotNull(config)
+                                beforeNetwork?.invoke(current.endpoint)
+                                speechClient.synthesize(current, chunk.text, download, roleHint)
+                            }
                             currentCoroutineContext().ensureActive()
                             if (bookId != null && cacheKey != null && cacheGeneration != null) {
                                 val saved = withContext(Dispatchers.IO) { cache.commit(bookId, cacheKey, extension, download, cacheGeneration) }
@@ -180,7 +186,7 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                         val playbackFile = try { pending.await() }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (error: Exception) {
-                                if (!fallbackEnabled) throw error
+                                if (!fallbackEnabled || error is LocalNetworkPermissionException) throw error
                                 failure = error
                                 null
                             }
