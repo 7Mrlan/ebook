@@ -1,7 +1,7 @@
 {
-  "versionCode": 41,
-  "versionName": "1.9.11+build.41",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v1.9.11+build.41",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v1.9.11+build.41/ERead-1.9.11+build.41-release.apk",
-  "changelog": "本次代码更新：\n\n- fix: install supported Android SDK packages in release workflow\n- feat: use owned GitHub releases for updates and automate signed publishing\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
+  "versionCode": 42,
+  "versionName": "1.9.11+build.42",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v1.9.11+build.42",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v1.9.11+build.42/ERead-1.9.11+build.42-release.apk",
+  "changelog": "本次代码更新：\n\n- fix: open private GitHub updates in the signed-in browser\n- fix: name local APK artifacts from packaged version metadata\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
