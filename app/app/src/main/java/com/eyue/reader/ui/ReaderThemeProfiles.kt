@@ -65,8 +65,11 @@ import java.io.File
 internal fun ReaderThemeProfiles(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit,
     editingProfileId: String?, onEditProfile: (String?) -> Unit, onNewProfile: () -> Unit) {
     var deleting by remember { mutableStateOf<ReaderThemeProfile?>(null) }
-    ReaderSettingSection("阅读配置", "轻触切换，长按管理；调整会自动保存") {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // The panel heading already says edits are saved; the section only needs the hidden gesture.
+    ReaderSettingSection("阅读配置", trailing = {
+        Text("长按管理", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             items(settings.appearanceProfiles, key = { it.id }) { profile ->
                 ReaderThemeThumbnail(profile, settings.activeAppearanceProfileId == profile.id, editingProfileId != null,
                     onClick = {
@@ -79,11 +82,11 @@ internal fun ReaderThemeProfiles(settings: ReaderSettings, onSettings: (ReaderSe
             }
             item {
                 OutlinedButton(onClick = onNewProfile,
-                    modifier = Modifier.width(76.dp).height(110.dp).testTag("reader_new_theme"),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp), shape = appShape(10.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.Add, null, Modifier.size(22.dp))
-                        Text("新建", style = MaterialTheme.typography.labelLarge)
+                    modifier = Modifier.width(56.dp).height(78.dp).testTag("reader_new_theme"),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp), shape = appShape(10.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                        Text("新建", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -118,32 +121,32 @@ private fun ReaderThemeThumbnail(profile: ReaderThemeProfile, selected: Boolean,
         else -> Color(0xFFF6F6EF)
     }
     val shape = appShape(10.dp)
-    Box(Modifier.width(108.dp).heightIn(min = 110.dp)) {
+    Box(Modifier.width(84.dp).heightIn(min = 78.dp)) {
         Column(Modifier.fillMaxWidth().clip(shape)
             .border(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "编辑${profile.name}")
             .semantics { this.selected = selected }
             .testTag("reader_theme_${profile.id}")) {
-            Box(Modifier.fillMaxWidth().height(72.dp).background(color)) {
+            Box(Modifier.fillMaxWidth().height(52.dp).background(color)) {
                 bitmap?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("阅", fontSize = 21.sp, fontWeight = if (profile.appearance.bold) FontWeight.Bold else FontWeight.Normal,
+                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("阅", fontSize = 16.sp, fontWeight = if (profile.appearance.bold) FontWeight.Bold else FontWeight.Normal,
                         color = if (bitmap != null || background == ReaderBackground.DARK) Color.White else Color(0xFF25332B),
                         style = TextStyle(shadow = if (bitmap != null) Shadow(Color.Black, Offset(0f, 1f), 3f) else null))
-                    Box(Modifier.width(66.dp).height(2.dp).background((if (background == ReaderBackground.DARK) Color.White else Color.Black).copy(alpha = .16f)))
-                    Box(Modifier.width(48.dp).height(2.dp).background((if (background == ReaderBackground.DARK) Color.White else Color.Black).copy(alpha = .12f)))
+                    Box(Modifier.width(48.dp).height(2.dp).background((if (background == ReaderBackground.DARK) Color.White else Color.Black).copy(alpha = .16f)))
+                    Box(Modifier.width(34.dp).height(2.dp).background((if (background == ReaderBackground.DARK) Color.White else Color.Black).copy(alpha = .12f)))
                 }
             }
             Row(Modifier.fillMaxWidth().background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
-                .heightIn(min = 38.dp).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                .heightIn(min = 26.dp).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(profile.name, Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                if (selected) Icon(Icons.Outlined.Check, "当前配置", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                if (selected) Icon(Icons.Outlined.Check, "当前配置", Modifier.size(12.dp), tint = MaterialTheme.colorScheme.primary)
             }
         }
         if (editing) IconButton(onClick = onDelete,
-            modifier = Modifier.align(Alignment.TopEnd).size(48.dp).testTag("reader_delete_theme_${profile.id}")) {
-            Icon(Icons.Outlined.Close, "删除${profile.name}", Modifier.size(22.dp)
+            modifier = Modifier.align(Alignment.TopEnd).size(36.dp).testTag("reader_delete_theme_${profile.id}")) {
+            Icon(Icons.Outlined.Close, "删除${profile.name}", Modifier.size(16.dp)
                 .background(MaterialTheme.colorScheme.surface, appShape(6.dp)), tint = MaterialTheme.colorScheme.onSurface)
         }
     }

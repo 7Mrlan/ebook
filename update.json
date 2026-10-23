@@ -1,8 +1,8 @@
 {
-  "versionCode": 37,
-  "versionName": "1.9.8",
-  "releaseUrl": "https://github.com/byonesheart/ERead/releases/tag/v1.9.8",
-  "downloadUrl": "https://github.com/byonesheart/ERead/releases/download/v1.9.8/ERead-1.9.8-debug.apk",
+  "versionCode": 43,
+  "versionName": "2.0.0",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.0",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.0/ERead-2.0.0-release.apk",
   "mirrors": [
     {
       "name": "百度网盘",
@@ -16,9 +16,9 @@
     }
   ],
   "changelog": [
-    "页码按当前章节显示，取消全书页数统计，复用章节分页缓存。",
-    "滑动达到阈值立即翻页，缩短翻页动画等待。",
-    "新增上、下、左、右边距设置，可随阅读主题保存。",
+    "阅读外观面板改为紧凑排版：滑块单行、字体与加粗合并、夜间开关移入标题行，半屏可见项翻倍。",
+    "修复大书导入与打开卡死：位置索引改按压缩包条目长度计算，1430 章首次索引 27 毫秒。",
+    "三套主题的阅读菜单、设置分组与翻页控件统一排版。",
     "更多功能请自行体验。"
   ]
 }

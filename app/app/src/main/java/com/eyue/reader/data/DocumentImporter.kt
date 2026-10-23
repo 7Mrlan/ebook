@@ -108,14 +108,12 @@ class DocumentImporter(private val context: Context) {
                             BookFormat.PDF -> importPdf(source, source.absolutePath, directory, transaction.id, item.name.substringBeforeLast('.'), mode)
                             BookFormat.IMAGES -> error("图片应合并导入")
                         }
-                        if (format == BookFormat.EPUB || format == BookFormat.MOBI) {
-                            report("准备阅读位置索引", parsed.title)
-                            com.eyue.reader.engine.ReadiumEngine.prepare(context,
-                                parsed.renditionPath?.let(::File) ?: source, transaction.sha256)
-                        }
+                        // No whole-book position index here: the reader derives it from the archive
+                        // directory when the book opens, so import stays proportional to the file copy.
                         val book = parsed.copy(sourceFileName = item.name, sourceFileBytes = source.length(),
                             sourcePath = source.absolutePath, sourceUri = item.permissionUri.toString(), sourceLinked = false,
                             sourceSha256 = transaction.sha256)
+                        report("写入书架", book.title)
                         work.ensureActive()
                         try { onBookImported(book) }
                         catch (error: Throwable) {

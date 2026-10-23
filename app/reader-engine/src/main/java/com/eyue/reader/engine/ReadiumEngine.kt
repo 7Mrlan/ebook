@@ -73,7 +73,7 @@ import java.io.File
 /** All Toolkit types are confined to this adapter, including the experimental Compose navigator. */
 object ReadiumEngine {
     private suspend fun publication(context: Context, source: File, fonts: List<ReaderFontResource> = emptyList(),
-                                    display: PublicationDisplayBridge? = null, sourceSha256: String? = null): Publication {
+                                    display: PublicationDisplayBridge? = null): Publication {
         var acquired: Publication? = null
         return try { withContext(Dispatchers.IO) {
         val http = DefaultHttpClient()
@@ -84,14 +84,13 @@ object ReadiumEngine {
         try {
             val parser = DefaultPublicationParser(context, http, retriever, pdfFactory = null)
             PublicationOpener(parser).open(asset, allowUserInteraction = false, onCreatePublication = {
-                val originalContainer = container
                 servicesBuilder.decorate(PositionsService::class) { factory -> { serviceContext ->
-                    val delegate = factory?.invoke(Publication.Service.Context(serviceContext.manifest, originalContainer, serviceContext.services)) as? PositionsService
-                    delegate?.let {
-                        val identity = "readium-3.4-positions-v1|${sourceSha256 ?: source.canonicalPath}|${source.length()}|${source.lastModified()}"
-                        val key = java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
-                        CachedPublicationPositions(it, serviceContext.manifest.readingOrder,
-                            File(context.cacheDir, "reader-positions/$key.json"))
+                    // The toolkit's own EPUB index walks every spine item through the session
+                    // container, which stalls a long novel. Keep the factory only as the signal that
+                    // this publication has positions at all, and measure the archive instead.
+                    factory?.let {
+                        ArchivePositionIndex(source, serviceContext.manifest.readingOrder,
+                            serviceContext.manifest.metadata.layout)
                     }
                 } }
                 if (display != null) {
@@ -135,13 +134,6 @@ object ReadiumEngine {
         return try { metadata(publication) } finally { publication.close() }
     }
 
-    /** Called during transactional import, so the first reading open reuses its source-keyed index. */
-    suspend fun prepare(context: Context, source: File, sourceSha256: String? = null) {
-        val publication = publication(context, source, sourceSha256 = sourceSha256)
-        try { withContext(Dispatchers.IO) { publication.positionsByReadingOrder() } }
-        finally { publication.close() }
-    }
-
     suspend fun cover(context: Context, source: File): android.graphics.Bitmap? {
         val publication = publication(context, source)
         return try { publication.cover() } finally { publication.close() }
@@ -159,10 +151,10 @@ object ReadiumEngine {
             throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "原文件身份已改变，原定位与批注已保留")
         val display = PublicationDisplayBridge(application, style)
         withContext(Dispatchers.IO) { display.preload(style.chineseConversion) }
-        val publication = publication(application, source, fonts, display, originalSha256)
+        val publication = publication(application, source, fonts, display)
         try {
-            // The Toolkit asks for the whole positions index before it creates its Compose state.
-            // Do first-run ZIP work on IO; subsequent opens load the source-keyed AtomicFile cache.
+            // The rendition state awaits the whole index on Main, so measure the archive on IO once
+            // here; the index itself is a directory scan, not a content walk.
             withContext(Dispatchers.IO) { publication.positionsByReadingOrder() }
             val locator = initial?.let { Locator.fromJSON(JSONObject(it.locator)) }
             val fixed = publication.metadata.layout == Layout.FIXED

@@ -1,20 +1,16 @@
 package com.eyue.reader.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.text.font.FontWeight
-import com.eyue.reader.data.AppSkin
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.progressSemantics
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,18 +22,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.eyue.reader.data.AppSkin
 import kotlin.math.roundToInt
 
 internal fun readerSliderValue(value: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float =
     (range.start + ((value.coerceIn(range) - range.start) / step).roundToInt() * step).coerceIn(range)
 
-/** A track tap does nothing. A deliberate horizontal drag previews locally and submits once on release. */
+/**
+ * One row per setting: label, −, track, +, value. The reading panel holds nine sliders, so a
+ * separate label/value line above every track cost ~48dp each and pushed the rest off-screen.
+ * A track tap does nothing. A deliberate horizontal drag previews locally and submits once on release.
+ */
 @Composable
 internal fun ReaderAdjustableSlider(label: String, description: String, value: Float,
     range: ClosedFloatingPointRange<Float>, step: Float, onCommit: (Float) -> Unit,
@@ -46,19 +50,15 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
     val latestValue by rememberUpdatedState(value.coerceIn(range))
     val latestCommit by rememberUpdatedState(onCommit)
     val color = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.outlineVariant
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
     val skin = LocalAppSkin.current
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text(display(draft), style = MaterialTheme.typography.labelLarge, color = color, fontWeight = FontWeight.SemiBold)
-            trailing?.invoke()
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(40.dp), fontSize = 12.sp, maxLines = 1,
+            color = MaterialTheme.colorScheme.onSurface)
+        ReaderSliderStep("−", "$description 减小", draft > range.start) {
+            onCommit(readerSliderValue(value - step, range, step))
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onCommit(readerSliderValue(value - step, range, step)) },
-            modifier = Modifier.size(48.dp).semantics { contentDescription = "$description 减小" }) { Text("−", fontSize = 20.sp) }
-        Canvas(Modifier.weight(1f).height(48.dp)
+        Canvas(Modifier.weight(1f).height(40.dp)
             .progressSemantics(draft, range)
             .semantics {
                 contentDescription = description
@@ -82,15 +82,30 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
             val fraction = ((draft - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
             val thumb = inset + (size.width - inset * 2).coerceAtLeast(0f) * fraction
             val thickness = if (skin == AppSkin.PIXEL) 4.dp.toPx() else 3.dp.toPx()
-            drawLine(track, Offset(inset, center.y), Offset(size.width - inset, center.y), thickness)
+            drawLine(trackColor, Offset(inset, center.y), Offset(size.width - inset, center.y), thickness)
             drawLine(color, Offset(inset, center.y), Offset(thumb, center.y), thickness)
             if (skin == AppSkin.PIXEL) {
                 val half = 6.dp.toPx()
                 drawRect(color, Offset(thumb - half, center.y - half), Size(half * 2, half * 2))
-            } else drawCircle(color, (if (skin == AppSkin.TOON) 8.dp else 6.dp).toPx(), Offset(thumb, center.y))
+            } else drawCircle(color, (if (skin == AppSkin.TOON) 8.dp else 7.dp).toPx(), Offset(thumb, center.y))
         }
-        IconButton(onClick = { onCommit(readerSliderValue(value + step, range, step)) },
-            modifier = Modifier.size(48.dp).semantics { contentDescription = "$description 增大" }) { Text("+", fontSize = 19.sp) }
+        ReaderSliderStep("+", "$description 增大", draft < range.endInclusive) {
+            onCommit(readerSliderValue(value + step, range, step))
         }
+        Text(display(draft), Modifier.width(if (trailing == null) 38.dp else 32.dp), fontSize = 11.sp,
+            textAlign = TextAlign.End, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        trailing?.invoke()
+    }
+}
+
+@Composable
+private fun ReaderSliderStep(glyph: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    // Merged semantics keep the label and the click action on one node for both touch and TalkBack.
+    Box(Modifier.size(width = 30.dp, height = 40.dp)
+        .semantics(mergeDescendants = true) { contentDescription = description }
+        .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Text(glyph, fontSize = 17.sp,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant)
     }
 }

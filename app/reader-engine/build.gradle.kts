@@ -29,4 +29,5 @@ dependencies {
     implementation(libs.pdf.service)
     testImplementation(libs.junit.junit)
     testImplementation(libs.org.json.json)
+    testImplementation(libs.org.robolectric.robolectric)
 }
