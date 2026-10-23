@@ -1,0 +1,29 @@
+
+> Configure project :app
+WARNING: The option setting 'android.overridePathCheck=true' is experimental.
+The current default is 'false'.
+Add android.sync.suppressAgpWarnings=UNSUPPORTED_PROJECT_OPTION_USE to the gradle.properties file to suppress this warning.
+
+> Task :app:dependencyInsight
+org.jetbrains.kotlin:kotlin-compiler-embeddable:2.4.21
+  Variant runtime:
+    | Attribute Name             | Provided     | Requested |
+    |----------------------------|--------------|-----------|
+    | org.gradle.category        | library      |           |
+    | org.gradle.libraryelements | jar          |           |
+    | org.gradle.status          | release      |           |
+    | org.gradle.usage           | java-runtime |           |
+
+org.jetbrains.kotlin:kotlin-compiler-embeddable:2.4.21
++--- org.jetbrains.kotlin:kotlin-build-tools-impl:2.4.21
+|    \--- kotlinCompilerClasspath
+\--- org.jetbrains.kotlin:kotlin-compiler-runner:2.4.21
+     \--- org.jetbrains.kotlin:kotlin-build-tools-impl:2.4.21 (*)
+
+(*) - Indicates repeated occurrences of a transitive dependency subtree. Gradle expands transitive dependency subtrees only once per project; repeat occurrences only display the root of the subtree, followed by this annotation.
+
+A web-based, searchable dependency report is available by adding the --scan option.
+
+BUILD SUCCESSFUL in 598ms
+1 actionable task: 1 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html

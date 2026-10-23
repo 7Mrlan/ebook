@@ -57,7 +57,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     var passwordDraft by remember(book.id) { mutableStateOf("") }
     var passwordNeeded by remember(book.id) { mutableStateOf(false) }
     var openRevision by remember(book.id) { mutableIntStateOf(0) }
-    val fontCatalogueKey = settings.fonts.map { it.name to it.path } + settings.appearanceProfiles.map { it.appearance.fontName to it.appearance.fontPath }
+    val fontCatalogueKey = readerWebFontCatalogue(settings)
     val identity = "${book.id}:${book.contentVersion}:$source:${fontCatalogueKey.hashCode()}:$openRevision"
     var sessionRef by remember(identity) { mutableStateOf<ReaderSession?>(null) }
     fun closeReader() { sessionRef?.location?.value?.let { onAnchor(it.encode()) }; onClose() }

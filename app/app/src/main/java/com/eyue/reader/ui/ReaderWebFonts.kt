@@ -38,3 +38,8 @@ internal suspend fun readerWebFonts(context: Context, settings: ReaderSettings):
         bundled + imported.filter { File(it.path).isFile }.distinctBy { it.name }
     }
 }
+
+internal fun readerWebFontCatalogue(settings: ReaderSettings): List<Pair<String, String?>> =
+    (settings.fonts.map { it.name to it.path } +
+        settings.appearanceProfiles.mapNotNull { profile -> profile.appearance.fontPath?.let { profile.appearance.fontName to it } })
+        .distinct().sortedBy { "${it.first}|${it.second}" }

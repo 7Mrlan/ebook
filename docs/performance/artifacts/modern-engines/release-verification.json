@@ -1,0 +1,49 @@
+{
+  "applicationId": "com.eyue.reader",
+  "versionCode": 41,
+  "versionName": "2.0.0-rc.1",
+  "minSdk": 28,
+  "targetSdk": 37,
+  "debuggable": false,
+  "certificateSha256": "d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2",
+  "apkSha256": "8168ac69c8b834004bbf0f162a38289c7c81e2677d67a284648ef49906edf627",
+  "apkBytes": 147732945,
+  "nativeAbis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64",
+    "x86"
+  ],
+  "zipAlignment16KiB": true,
+  "suppliedIconResources": 19,
+  "oldLauncherAbsent": true,
+  "packagedLauncherConfigurations": 19,
+  "sourceIconHashes": {
+    "mipmap-mdpi/ic_launcher_foreground.png": "e8b1ff16a9ebf23ace7dfe344473430e8d31ed7bb1b19103679596109563d85b",
+    "mipmap-mdpi/ic_launcher.png": "0dec3c8b00bc5d25146e4ac6ec0e43a8bf7e8c8c870c24b1faa8890e7626d089",
+    "mipmap-mdpi/ic_launcher_round.png": "0dec3c8b00bc5d25146e4ac6ec0e43a8bf7e8c8c870c24b1faa8890e7626d089",
+    "mipmap-hdpi/ic_launcher_foreground.png": "18ae83c19e05f2377624ca7f234825442579a292b9f1a8b53decf70b77c7955e",
+    "mipmap-hdpi/ic_launcher.png": "f5146b638c22038986e50ae56576bbc408febb303bc284f74f8cbfd37bb5e51d",
+    "mipmap-hdpi/ic_launcher_round.png": "f5146b638c22038986e50ae56576bbc408febb303bc284f74f8cbfd37bb5e51d",
+    "drawable/ic_launcher_monochrome.xml": "f3570f9ad42c23f5b574c021bb6d9e32665321e1ea605aca2e14d0891cecd7c4",
+    "drawable/ic_launcher_background.xml": "ece98cf8335d92688c447ef00720ecf89325a47801fdd9bee8dd5bebc5376a2a",
+    "mipmap-xxxhdpi/ic_launcher_foreground.png": "ac48532d193e22734b077d9f4fa87d54f50c76885e9b9efaf4d48fcddb74a4eb",
+    "mipmap-xxxhdpi/ic_launcher.png": "406e9201f188e6baf9b166bd404b12230991754bf489c142478a1c727a49ba18",
+    "mipmap-xxxhdpi/ic_launcher_round.png": "406e9201f188e6baf9b166bd404b12230991754bf489c142478a1c727a49ba18",
+    "mipmap-xxhdpi/ic_launcher_foreground.png": "337502bbc5f3b6a7b09bb76d189cd1ecbc8c7a39707e11ecf52e7ba0439dd242",
+    "mipmap-xxhdpi/ic_launcher.png": "1e864b410038508e489ad0c0cb122a15fa6900b5cccea8ba1e44b71a5c5d9933",
+    "mipmap-xxhdpi/ic_launcher_round.png": "1e864b410038508e489ad0c0cb122a15fa6900b5cccea8ba1e44b71a5c5d9933",
+    "mipmap-xhdpi/ic_launcher_foreground.png": "6989da2c80d9786eea5c9b0f28f5378b29eaa880c59fbbfb368e0997f1f31415",
+    "mipmap-xhdpi/ic_launcher.png": "b81a444a54d98d4ed7a2a1e0957f186aae43737e3a209e9e515101f7cff348ea",
+    "mipmap-xhdpi/ic_launcher_round.png": "b81a444a54d98d4ed7a2a1e0957f186aae43737e3a209e9e515101f7cff348ea",
+    "mipmap-anydpi-v26/ic_launcher.xml": "2f1f3d8bf179cfe321b5ffcd26f852be5e414701561e87575ee47150100085c3",
+    "mipmap-anydpi-v26/ic_launcher_round.xml": "2f1f3d8bf179cfe321b5ffcd26f852be5e414701561e87575ee47150100085c3"
+  },
+  "tests": {
+    "tests": 150,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 1
+  },
+  "deviceVerification": "Not executed; designer will verify"
+}
