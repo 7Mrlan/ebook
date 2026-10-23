@@ -48,6 +48,59 @@ class AiReaderSpeechRobolectricTest {
     @Before fun setUp() { HeldPlayerShadow.instances.clear() }
     @After fun tearDown() { if (::speech.isInitialized) speech.release(); idle() }
 
+    @Test fun chapterSourceContinuesThroughEveryChapterWithoutReloadingCompletedChapters() {
+        val requested = mutableListOf<String>()
+        val loaded = mutableListOf<Int>()
+        val source = ReaderSpeechSource(0, 0, 0,
+            ReaderSpeechChapter(0, listOf(ReaderSpeechSegment(0, 0, 0, "First")))) { chapter ->
+            loaded += chapter
+            listOf("First", "Second", "Third").getOrNull(chapter)?.let { text ->
+                ReaderSpeechChapter(chapter, listOf(ReaderSpeechSegment(chapter, 0, 0, text)))
+            }
+        }
+        speech = AiReaderSpeech(RuntimeEnvironment.getApplication()) { text, target ->
+            requested += text
+            target.writeBytes(byteArrayOf(1))
+        }
+        speech.start(source, 1f) { _, _ -> }
+        repeat(3) { chapter ->
+            await { HeldPlayerShadow.instances.size > chapter }
+            HeldPlayerShadow.instances[chapter].let {
+                it.onPrepared.onPrepared(it.real)
+                it.onComplete.onCompletion(it.real)
+            }
+        }
+        await { !speech.playing.value }
+        assertEquals(listOf("First", "Second", "Third"), requested)
+        assertEquals(listOf(1, 2, 3), loaded)
+        assertNull(speech.error.value)
+    }
+
+    @Test fun waitingForTheNextChapterCannotDelayThePreparedFirstAudio() {
+        val nextChapter = CompletableDeferred<ReaderSpeechChapter?>()
+        val loading = CompletableDeferred<Unit>()
+        val source = ReaderSpeechSource(0, 0, 0,
+            ReaderSpeechChapter(0, listOf(ReaderSpeechSegment(0, 0, 0, "First")))) {
+            loading.complete(Unit)
+            nextChapter.await()
+        }
+        speech = AiReaderSpeech(RuntimeEnvironment.getApplication()) { _, target ->
+            target.writeBytes(byteArrayOf(1))
+        }
+        speech.start(source, 1f) { _, _ -> }
+        await { HeldPlayerShadow.instances.size == 1 }
+        assertFalse(nextChapter.isCompleted)
+        HeldPlayerShadow.instances.single().let {
+            it.onPrepared.onPrepared(it.real)
+            assertTrue(it.started)
+            it.onComplete.onCompletion(it.real)
+        }
+        await { loading.isCompleted }
+        nextChapter.complete(null)
+        await { !speech.playing.value }
+        assertNull(speech.error.value)
+    }
+
     @Test fun locationStartsAfterAudioStartsAndTracksActualPlaybackPosition() {
         val downloaded = CompletableDeferred<Unit>()
         speech = AiReaderSpeech(RuntimeEnvironment.getApplication()) { _, target ->
@@ -59,7 +112,7 @@ class AiReaderSpeechRobolectricTest {
         assertTrue(positions.isEmpty())
         assertTrue(HeldPlayerShadow.instances.isEmpty())
         downloaded.complete(Unit)
-        idle()
+        await { HeldPlayerShadow.instances.size == 1 }
         val player = HeldPlayerShadow.instances.single()
         assertTrue(positions.isEmpty())
         player.onPrepared.onPrepared(player.real)
@@ -204,7 +257,7 @@ class AiReaderSpeechRobolectricTest {
             requests++; error("服务错误")
         }
         speech.start(source, 1f) { _, offset -> positions += offset }
-        idle()
+        await { requests > 0 }
         assertTrue(speech.pause())
         repeat(5) { Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(220)) }
         assertEquals(4, requests)
@@ -276,7 +329,7 @@ class AiReaderSpeechRobolectricTest {
     @Test fun pausingWhilePreparingDoesNotStartOrAdvanceUntilResumed() {
         createSpeech()
         speech.start(source, 1f) { _, offset -> positions += offset }
-        idle()
+        await { HeldPlayerShadow.instances.size == 1 }
         val player = HeldPlayerShadow.instances.single()
         assertTrue(speech.pause())
         player.onPrepared.onPrepared(player.real)
@@ -304,7 +357,7 @@ class AiReaderSpeechRobolectricTest {
     @Test fun stoppingAndStartingAnotherBookRejectsOldPlayerCallbacks() {
         createSpeech()
         speech.start(source, 1f) { _, offset -> positions += offset }
-        idle()
+        await { HeldPlayerShadow.instances.size == 1 }
         val old = HeldPlayerShadow.instances.single()
         speech.stop()
         old.onPrepared.onPrepared(old.real)
@@ -313,7 +366,7 @@ class AiReaderSpeechRobolectricTest {
         assertTrue(positions.isEmpty())
         assertFalse(speech.resume())
         speech.start(listOf(ReaderSpeechSegment(3, 0, 500, "New audio")), 1f) { _, offset -> positions += offset }
-        idle()
+        await { HeldPlayerShadow.instances.size == 2 }
         val current = HeldPlayerShadow.instances.last()
         current.onPrepared.onPrepared(current.real)
         assertEquals(listOf(500), positions)
@@ -475,6 +528,85 @@ class AiReaderSpeechRobolectricTest {
             val other = AiSpeechConfig.fromJson(config.toJson().put("voice", "another"))
             assertEquals(setOf(0), kotlinx.coroutines.runBlocking { cache.chapterCacheStatus(book, other, emptyList()) }.otherChapters)
         } finally { speech.stop(); cache.clear(book.id); file.delete() }
+    }
+
+    @Test fun clearingAndRepopulatingAudioCannotPublishTheOldLiveChapterPlan() {
+        val context = RuntimeEnvironment.getApplication()
+        val text = "First\nSecond"
+        val file = java.io.File.createTempFile("live-generation", ".txt", context.cacheDir).apply { writeText(text) }
+        val book = com.eyue.reader.data.Book(title = "Generation", format = com.eyue.reader.data.BookFormat.TXT,
+            mode = com.eyue.reader.data.LibraryMode.NOVEL,
+            chapters = listOf(com.eyue.reader.data.Chapter(title = "One", textPath = file.absolutePath)))
+        val config = AiSpeechConfig("https://voice.example.org/v1", "test-secret", "tts", "voice")
+        val changes = AtomicInteger()
+        val requests = AtomicInteger()
+        val cache = AiSpeechCache(context)
+        speech = AiReaderSpeech(context, book.id, configProvider = { config }, bookProvider = { book },
+            onCacheChanged = { changes.incrementAndGet() }) { _, target ->
+            requests.incrementAndGet(); target.writeBytes(byteArrayOf(1))
+        }
+        try {
+            speech.start(listOf(ReaderSpeechSegment(0, 0, 0, text)), 1f) { _, _ -> }
+            await { HeldPlayerShadow.instances.size == 1 && requests.get() == 2 }
+            cache.clear(book.id)
+            for (part in listOf("First", "Second")) {
+                val replacement = java.io.File.createTempFile("new-generation", ".mp3", context.cacheDir)
+                    .apply { writeBytes(byteArrayOf(2)) }
+                cache.commit(book.id, AiSpeechCache.key(config, part), "mp3", replacement, cache.generation(book.id))
+            }
+            repeat(2) { index ->
+                await { HeldPlayerShadow.instances.size > index }
+                HeldPlayerShadow.instances[index].let {
+                    it.onPrepared.onPrepared(it.real); it.onComplete.onCompletion(it.real)
+                }
+            }
+            await { !speech.playing.value }
+            assertNull(speech.error.value)
+            assertEquals("Old chapter planning cannot adopt the generation created by clear", 0, changes.get())
+        } finally { speech.stop(); cache.clear(book.id); file.delete() }
+    }
+
+    @Test fun clearingBetweenChaptersCannotLetTheOldSessionAdoptANewCacheGeneration() {
+        val context = RuntimeEnvironment.getApplication()
+        val files = listOf("First chapter", "Second chapter").map { text ->
+            java.io.File.createTempFile("live-cross-clear", ".txt", context.cacheDir).apply { writeText(text) }
+        }
+        val book = com.eyue.reader.data.Book(title = "Cross-chapter clear",
+            format = com.eyue.reader.data.BookFormat.TXT, mode = com.eyue.reader.data.LibraryMode.NOVEL,
+            chapters = files.map { com.eyue.reader.data.Chapter(title = it.name, textPath = it.path) })
+        val config = AiSpeechConfig("https://voice.example.org/v1", "test-secret", "tts", "voice")
+        val changes = AtomicInteger()
+        val cache = AiSpeechCache(context)
+        val loading = CompletableDeferred<Unit>()
+        val allowNext = CompletableDeferred<Unit>()
+        val first = kotlinx.coroutines.runBlocking { com.eyue.reader.data.loadAiSpeechChapterSnapshot(context, book, 0) }
+        speech = AiReaderSpeech(context, book.id, configProvider = { config }, bookProvider = { book },
+            onCacheChanged = { changes.incrementAndGet() }) { _, target -> target.writeBytes(byteArrayOf(1)) }
+        try {
+            speech.start(ReaderSpeechSource(0, 0, 0, ReaderSpeechChapter(0, first.segments, first.evidence)) { index ->
+                if (index != 1) null else {
+                    loading.complete(Unit)
+                    allowNext.await()
+                    com.eyue.reader.data.loadAiSpeechChapterSnapshot(context, book, index).let {
+                        ReaderSpeechChapter(index, it.segments, it.evidence)
+                    }
+                }
+            }, 1f) { _, _ -> }
+            await { HeldPlayerShadow.instances.size == 1 && loading.isCompleted }
+            cache.clear(book.id)
+            // Another task can populate identical audio after clear; it does not renew this session.
+            val replacement = java.io.File.createTempFile("new-session-audio", ".mp3", context.cacheDir)
+                .apply { writeBytes(byteArrayOf(2)) }
+            cache.commit(book.id, AiSpeechCache.key(config, "Second chapter"), "mp3", replacement, cache.generation(book.id))
+            allowNext.complete(Unit)
+            repeat(2) { index ->
+                await { HeldPlayerShadow.instances.size > index }
+                HeldPlayerShadow.instances[index].let { it.onPrepared.onPrepared(it.real); it.onComplete.onCompletion(it.real) }
+            }
+            await { !speech.playing.value }
+            assertNull(speech.error.value)
+            assertEquals("Only an explicit new session may adopt the post-clear generation", 0, changes.get())
+        } finally { speech.stop(); cache.clear(book.id); files.forEach { it.delete() } }
     }
     private fun idle() { Shadows.shadowOf(Looper.getMainLooper()).idle() }
     private fun advance() { Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(220)) }

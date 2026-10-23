@@ -131,13 +131,19 @@ internal class AiSpeechBatch(
             currentCoroutineContext().ensureActive()
             checkGeneration(cache, book.id, generation)
             val chapterContext = currentCoroutineContext()
-            val chunks = aiSpeechPlannedChapter(book, config, index, commonRoles, seeds[index]) { chapterContext.ensureActive() }.toList()
+            val snapshot = loadAiSpeechChapterSnapshot(context, book, index)
+            val chunks = if (config.rolePromptEnabled) AiSpeechRolePlanner(book.id, book.voiceRoles,
+                commonRoles) { chapterContext.ensureActive() }.plan(snapshot.segments, seeds[index]).toList()
+                else aiSpeechChunks(snapshot.segments).map {
+                    chapterContext.ensureActive(); PlannedAiSpeechChunk(it, "", null)
+                }.toList()
             val keys = chunks.map { AiSpeechCache.key(config, it.chunk.text, it.roleInstructions) }
+            val prepared = AiSpeechPreparedChapterCompletion(snapshot.evidence, seeds[index], keys, true)
             val complete = keys.all { cache.find(book.id, it, extension) != null }
             checkGeneration(cache, book.id, generation)
             reportChapter(index, 0, count)
             if (complete) {
-                check(cache.recordPlannedChapterCompletion(book, config, index, commonRoles, seeds[index], keys, generation)) {
+                check(cache.recordPreparedChapterCompletion(book, config, index, commonRoles, prepared, generation)) {
                     "AI 语音缓存已清理，转化已停止"
                 }
                 reportChapter(index, count, count, complete = true)
@@ -168,8 +174,8 @@ internal class AiSpeechBatch(
                 currentCoroutineContext().ensureActive()
                 checkGeneration(cache, book.id, generation)
                 completed++
-                if (completed == count) check(cache.recordPlannedChapterCompletion(book, config, index,
-                    commonRoles, seeds[index], keys, generation)) { "AI 语音缓存已清理，转化已停止" }
+                if (completed == count) check(cache.recordPreparedChapterCompletion(book, config, index,
+                    commonRoles, prepared, generation)) { "AI 语音缓存已清理，转化已停止" }
                 reportChapter(index, completed, count, complete = completed == count)
             }
         }

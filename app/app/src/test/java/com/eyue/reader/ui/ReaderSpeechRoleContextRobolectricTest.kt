@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.eyue.reader.data.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -62,6 +63,40 @@ class ReaderSpeechRoleContextRobolectricTest {
         verifyContext(ReadingMode.SCROLL)
     }
 
+    @Test fun pagedSpeechUsesFreshChapterLengthAfterTheFileShrinksFollowingPagination() {
+        verifyContext(ReadingMode.PAGED, shrinkAfterLayout = true)
+    }
+
+    @Test fun paragraphBackAtChapterStartLoadsPreviousChapterAndForwardReturnsToTheCurrentChapter() {
+        val texts = listOf("前文第一段。\n前文末段。", "后文第一段。\n后文末段。")
+        val book = Book(title = "跨章段落跳转", format = BookFormat.TXT, mode = LibraryMode.NOVEL,
+            chapterIndex = 1, chapters = texts.mapIndexed { index, text ->
+                Chapter(title = "第 $index 章", characterCount = text.length,
+                    textPath = File(root, "step-$index.txt").apply { writeText(text) }.absolutePath)
+            })
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 1f), LocalReaderSpeechFactory provides { voice }) {
+                MaterialTheme { Box(Modifier.width(360.dp).height(640.dp)) {
+                    ReaderScreen(book, ReaderSettings(readingMode = ReadingMode.PAGED, showTime = false, showBattery = false),
+                        emptyList(), {}, { _, _, _, _, _ -> }, {}, {}, {}, {}, emptyFlow())
+                } }
+            }
+        }
+        await { compose.onAllNodesWithTag("reader_loading").fetchSemanticsNodes().isEmpty() &&
+            compose.onAllNodesWithContentDescription("阅读正文").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("reader_body").performTouchInput { click(Offset(width / 2f, height * .18f)) }
+        compose.onNodeWithContentDescription("朗读").performClick()
+        await { voice.source.firstOrNull()?.chapter == 1 }
+        compose.onNodeWithContentDescription("回退一段").performClick()
+        await { voice.source.firstOrNull()?.chapter == 0 }
+        assertEquals(texts[0].indexOf("前文末段"), voice.source.single().offset)
+        assertEquals("前文末段。", voice.source.single().text)
+        compose.onNodeWithContentDescription("快进一段").performClick()
+        await { voice.source.firstOrNull()?.chapter == 1 }
+        assertEquals(0, voice.source.single().offset)
+        assertEquals(texts[1], voice.source.single().text)
+    }
+
     @Test fun oldSystemSegmentsRemainCompatibleWithoutRoleContext() {
         val segment = ReaderSpeechSegment(2, 3, 40, "正文")
         assertNull(segment.roleContext)
@@ -69,7 +104,8 @@ class ReaderSpeechRoleContextRobolectricTest {
         assertEquals(40, segment.offset)
     }
 
-    private fun verifyContext(mode: ReadingMode) {
+    private fun verifyContext(mode: ReadingMode, shrinkAfterLayout: Boolean = false) {
+        voice.chapterSegments = !shrinkAfterLayout
         val first = "张三走来。" + "甲".repeat(500) + "开始位置。" + "乙".repeat(600)
         val second = "李四轻声说：明日再见。"
         val book = Book(title = "段中角色上下文", format = BookFormat.TXT, mode = LibraryMode.NOVEL,
@@ -88,6 +124,8 @@ class ReaderSpeechRoleContextRobolectricTest {
         }
         await { offset > 100 && compose.onAllNodesWithTag("reader_loading").fetchSemanticsNodes().isEmpty() &&
             compose.onAllNodesWithContentDescription("阅读正文").fetchSemanticsNodes().isNotEmpty() }
+        val actualFirst = if (shrinkAfterLayout) first.take(book.characterOffset + 20) else first
+        if (shrinkAfterLayout) File(requireNotNull(book.chapters.first().textPath)).writeText(actualFirst)
         compose.onNodeWithTag("reader_body").performTouchInput { click(Offset(width / 2f, height * .18f)) }
         compose.onNodeWithContentDescription("朗读").performClick()
         await { voice.source.isNotEmpty() }
@@ -95,10 +133,11 @@ class ReaderSpeechRoleContextRobolectricTest {
         assertEquals(0, segment.chapter)
         assertTrue("The test must start after the role mention", segment.offset > 100)
         assertFalse(segment.text.contains("张三"))
-        assertEquals(first.substring(segment.offset), segment.text)
-        assertEquals(first, segment.roleContext)
-        assertEquals(second, voice.source.last().roleContext)
-        assertEquals(second, voice.source.last().text)
+        assertEquals(actualFirst.substring(segment.offset), segment.text)
+        assertEquals(actualFirst, segment.roleContext)
+        assertEquals("Only the prepared current chapter reaches a legacy controller", 1, voice.source.size)
+        val nextChapter = runBlocking { requireNotNull(voice.chapterSource).loadChapter(1) }
+        assertEquals(second, requireNotNull(nextChapter).segments.single().text)
         val hint = RoleVoicePromptResolver(listOf(BookVoiceRole("张三", "张三", "沉稳青年男声")))
             .prompt(requireNotNull(segment.roleContext), segment.offset, segment.offset + minOf(240, segment.text.length))
         assertTrue("The full paragraph must still match its earlier role mention", hint.contains("沉稳青年男声"))
@@ -125,11 +164,18 @@ class ReaderSpeechRoleContextRobolectricTest {
     private class CapturingSpeech : ReaderSpeechController {
         override val playing = MutableStateFlow(false)
         override val error = MutableStateFlow<String?>(null)
-        override val usesChapterSegments = true
+        var chapterSegments = true
+        override val usesChapterSegments get() = chapterSegments
         var source = emptyList<ReaderSpeechSegment>()
+        var chapterSource: ReaderSpeechSource? = null
+        override fun start(source: ReaderSpeechSource, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit) {
+            chapterSource = source
+            super.start(source, speed, onLocation)
+        }
         override fun start(source: List<ReaderSpeechSegment>, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit) {
             this.source = source
             playing.value = true
+            source.firstOrNull()?.let { onLocation(it, it.offset) }
         }
         override fun setSpeed(speed: Float) = Unit
         override fun clearError() = Unit

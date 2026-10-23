@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -26,6 +27,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowTextToSpeech
 import java.util.Locale
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE, shadows = [ReaderSpeechRobolectricTest.HeldSpeechShadow::class])
@@ -44,6 +46,86 @@ class ReaderSpeechRobolectricTest {
     }
 
     @After fun tearDown() { speech.release(); idle() }
+
+    @Test fun chapterSourceStartsBeforeReadingNextAndPullsOnlyAfterCurrentUtteranceCompletes() {
+        val reads = mutableListOf<Int>()
+        val source = ReaderSpeechSource(25, 0, 2,
+            ReaderSpeechChapter(25, listOf(ReaderSpeechSegment(25, 0, 0, "先播当前章。")))) { index ->
+            reads += index
+            if (index == 26) ReaderSpeechChapter(26, listOf(ReaderSpeechSegment(26, 0, 0, "再播下一章。"))) else null
+        }
+        speech.start(source, 1f) { segment, offset -> positions += segment.chapter to offset }
+        idle()
+        assertEquals(listOf("当前章。"), engine.spoken)
+        assertTrue(reads.isEmpty())
+        assertEquals(25 to 2, positions.first())
+        assertEquals(null, source.takeInitialChapter())
+        engine.utteranceProgressListener.onDone(engine.currentId)
+        idle()
+        assertEquals(listOf(26), reads)
+        assertEquals(listOf("当前章。", "再播下一章。"), engine.spoken)
+    }
+
+    @Test fun aChapterReadFailureIsVisibleAndDoesNotSkipToAnotherChapter() {
+        val reads = mutableListOf<Int>()
+        val source = ReaderSpeechSource(0, 0, 0,
+            ReaderSpeechChapter(0, listOf(ReaderSpeechSegment(0, 0, 0, "正文。")))) { index ->
+            reads += index
+            throw IOException("章节读取失败")
+        }
+        speech.start(source, 1f) { _, _ -> }
+        idle()
+        engine.utteranceProgressListener.onDone(engine.currentId)
+        idle()
+        assertEquals(listOf(1), reads)
+        assertTrue(speech.error.value.orEmpty().contains("章节读取失败"))
+        assertFalse(speech.playing.value)
+        assertEquals(listOf("正文。"), engine.spoken)
+    }
+
+    @Test fun stoppingWhileNextChapterLoadsRejectsItsLateResult() {
+        val pending = CompletableDeferred<ReaderSpeechChapter?>()
+        var reads = 0
+        val source = ReaderSpeechSource(0, 0, 0,
+            ReaderSpeechChapter(0, listOf(ReaderSpeechSegment(0, 0, 0, "当前。")))) {
+            reads++
+            pending.await()
+        }
+        speech.start(source, 1f) { _, _ -> }
+        idle()
+        engine.utteranceProgressListener.onDone(engine.currentId)
+        idle()
+        assertEquals(1, reads)
+        assertTrue(speech.playing.value)
+        speech.stop()
+        pending.complete(ReaderSpeechChapter(1, listOf(ReaderSpeechSegment(1, 0, 0, "过期。"))))
+        idle()
+        assertEquals(listOf("当前。"), engine.spoken)
+        assertFalse(speech.playing.value)
+    }
+
+    @Test fun pausingWhileNextChapterLoadsWaitsForExplicitResume() {
+        val pending = CompletableDeferred<ReaderSpeechChapter?>()
+        var reads = 0
+        speech.start(ReaderSpeechSource(0, 0, 0,
+            ReaderSpeechChapter(0, listOf(ReaderSpeechSegment(0, 0, 0, "当前。")))) {
+            reads++
+            pending.await()
+        }, 1f) { _, _ -> }
+        idle()
+        engine.utteranceProgressListener.onDone(engine.currentId)
+        idle()
+        assertEquals(1, reads)
+        assertTrue(speech.pause())
+        pending.complete(ReaderSpeechChapter(1, listOf(ReaderSpeechSegment(1, 0, 0, "后续。"))))
+        idle()
+        assertEquals(listOf("当前。"), engine.spoken)
+        assertFalse(speech.playing.value)
+        assertTrue(speech.resume())
+        idle()
+        assertEquals(listOf("当前。", "后续。"), engine.spoken)
+        assertEquals(1, reads)
+    }
 
     @Test fun aNewSystemEngineWaitsForInitializationAndUsesTheLatestPendingSpeed() {
         val waiting = ReaderSpeech(RuntimeEnvironment.getApplication())

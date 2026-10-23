@@ -61,6 +61,7 @@ import com.eyue.reader.data.ReaderSettings
 import com.eyue.reader.data.SourceFootnote
 import com.eyue.reader.data.ReadingMode
 import com.eyue.reader.data.AiSpeechConfig
+import com.eyue.reader.data.loadAiSpeechChapterSnapshot
 import com.eyue.reader.data.UnderlineStyle
 import com.eyue.reader.data.ChineseConversion
 import com.eyue.reader.data.ChineseTextConverter
@@ -235,7 +236,8 @@ internal fun ReaderScreen(
     var lastPagePending by remember(book.id) { mutableStateOf(false) }
     var layoutImageHint by remember(book.id) { mutableStateOf<Int?>(null) }
     var speechPreparation by remember(book.id) { mutableStateOf<Job?>(null) }
-    var speechTexts by remember(book.id) { mutableStateOf<List<String>>(emptyList()) }
+    var speechEpoch by remember(book.id) { mutableIntStateOf(0) }
+    var speechPlaybackEpoch by remember(book.id) { mutableIntStateOf(0) }
     var speechSpeedDraft by remember(settings.ttsSpeed) { mutableFloatStateOf(settings.ttsSpeed) }
     var reflowing by remember(book.id) { mutableStateOf(false) }
     var paginationProgress by remember(book.id) { mutableFloatStateOf(0f) }
@@ -337,8 +339,8 @@ internal fun ReaderScreen(
             visible + pinned + setOf(chapterIndex - 1, chapterIndex, chapterIndex + 1))
     }
 
-    fun pauseSpeech() { speechPreparation?.cancel(); speechPreparation = null; speechResumePending = false; pendingSpeechLocation = null; speechOwnsPosition = false; if (!speech.pause()) speech.stop(); mediaAudio.pause() }
-    fun stopSpeech() { pauseSpeech(); speech.stop(); mediaAudio.stop(); speechTexts = emptyList(); speechSessionActive = false; spokenLocation = null; followPagePrompt = false }
+    fun pauseSpeech() { speechEpoch++; speechPreparation?.cancel(); speechPreparation = null; speechResumePending = false; pendingSpeechLocation = null; speechOwnsPosition = false; if (!speech.pause()) speech.stop(); mediaAudio.pause() }
+    fun stopSpeech() { pauseSpeech(); speechPlaybackEpoch++; speech.stop(); mediaAudio.stop(); speechSessionActive = false; spokenLocation = null; followPagePrompt = false }
     fun dismissAnnotationBubble() {
         if (selectedPassage != null || tappedNoteIds.isNotEmpty() || tappedSourceFootnote != null || activeTextSelections.isNotEmpty()) {
             selectedPassage = null; tappedNoteIds = emptyList(); tappedSourceFootnote = null; activeTextSelections = emptySet(); selectionReset++
@@ -356,6 +358,7 @@ internal fun ReaderScreen(
         if (speechSessionActive && !latestTtsFollowPage) { followPagePrompt = true; return }
         if (speech.playing.value || speechPreparation?.isActive == true || mediaAudio.pending != null) {
             speechResumePending = true
+            speechEpoch++
             speechPreparation?.cancel(); speechPreparation = null
             if (!speech.pause()) speech.stop()
             mediaAudio.pause()
@@ -660,65 +663,62 @@ internal fun ReaderScreen(
         if (!lineVisible) jump(targetChapter, targetPage, targetOffset, fromSpeech = true)
     }
     val latestFollowSpeech by rememberUpdatedState<(ReaderSpeechSegment, Int) -> Unit>({ segment, offset -> followSpeech(segment, offset) })
+    fun retainedSpeechText(sourceChapter: Int): String? = spokenLocation?.first?.takeIf {
+        it.chapter == sourceChapter
+    }?.let { segment -> segment.roleContext ?: segment.text.takeIf { segment.offset == 0 } }
     fun spokenRange(sourceChapter: Int): IntRange? = if (speaking && spokenLocation?.first?.chapter == sourceChapter)
         readerSpeechParagraph(document?.text?.getOrNull(sourceChapter)?.takeIf { it.isNotEmpty() }
-            ?: speechTexts.getOrNull(sourceChapter).orEmpty(), spokenLocation?.second ?: 0) else null
+            ?: retainedSpeechText(sourceChapter).orEmpty(), spokenLocation?.second ?: 0) else null
     fun pdfSpeechOffset(sourceChapter: Int, sourcePage: Int): Int? = spokenLocation?.takeIf {
         speaking && it.first.chapter == sourceChapter && it.first.page == sourcePage
     }?.second
+    suspend fun readSpeechChapter(index: Int): ReaderSpeechChapter? {
+        if (index !in importedBook.chapters.indices) return null
+        val snapshot = loadAiSpeechChapterSnapshot(context, importedBook, index)
+        return ReaderSpeechChapter(index, snapshot.segments, snapshot.evidence)
+    }
     fun startSpeechAt(startChapter: Int, startPage: Int, startOffset: Int) {
         speechPreparation?.cancel()
+        val token = ++speechEpoch
+        val playbackToken = ++speechPlaybackEpoch
         speechResumePending = false
         speechNavigationVersion = manualNavigationVersion
         speech.stop()
+        mediaAudio.pause()
         pendingSpeechLocation = null
         followPagePrompt = false
         speechSessionActive = true
-        val pageSnapshot = textPages
-        val modeSnapshot = settings.readingMode
+        val owner = speech
         speechPreparation = scope.launch {
-        val texts = if (raster) emptyList() else withContext(Dispatchers.IO) {
-            importedBook.chapters.map { chapter ->
+            try {
+                val initial = requireNotNull(readSpeechChapter(startChapter)) { "当前位置没有可朗读的章节" }
                 currentCoroutineContext().ensureActive()
-                chapter.textPath?.let { path -> runCatching { File(path).readText() }.getOrDefault("") }.orEmpty()
-            }
-        }
-        speechTexts = texts
-        val source = mutableListOf<ReaderSpeechSegment>()
-        document?.let { loaded ->
-            for (chapterNumber in startChapter until book.chapters.size) {
-                if (raster) loaded.pageText.getOrNull(chapterNumber).orEmpty().forEachIndexed { pageNumber, text ->
-                    if (chapterNumber > startChapter || pageNumber >= startPage) {
-                        val offset = if (chapterNumber == startChapter && pageNumber == startPage) startOffset.coerceIn(0, text.length) else 0
-                        source += ReaderSpeechSegment(chapterNumber, pageNumber, offset, text.substring(offset),
-                            roleContext = text.takeIf { speech.usesChapterSegments })
-                    }
-                } else if (!speech.usesChapterSegments && modeSnapshot != ReadingMode.SCROLL && pageSnapshot.getOrNull(chapterNumber)?.isNotEmpty() == true) {
-                    val text = texts.getOrNull(chapterNumber).orEmpty()
-                    pageSnapshot.getOrNull(chapterNumber).orEmpty().forEachIndexed { pageNumber, page ->
-                        if (page.imageIndex < 0 && (chapterNumber > startChapter || pageNumber >= startPage)) {
-                            val offset = if (chapterNumber == startChapter && pageNumber == startPage)
-                                startOffset.coerceIn(page.start, page.end) else page.start
-                            if (offset < page.end) source += ReaderSpeechSegment(chapterNumber, pageNumber, offset,
-                                text.substring(offset, page.end))
+                if (token != speechEpoch) return@launch
+                // The source transfers its only prepared chapter to the controller; subsequent text stays on disk.
+                val source = ReaderSpeechSource(startChapter, if (raster) startPage else 0, startOffset, initial,
+                    loader = { readSpeechChapter(it) })
+                mediaAudio.play {
+                    if (token == speechEpoch) {
+                        try {
+                            owner.start(source, latestTtsSpeed) { segment, offset ->
+                                if (playbackToken == speechPlaybackEpoch && owner.playing.value) latestFollowSpeech(segment, offset)
+                            }
+                            speechOwnsPosition = owner.playing.value && latestTtsFollowPage
+                            mediaAudio.update(owner.playing.value, true, latestTtsSpeed)
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            source.close(); owner.stop(); mediaAudio.stop(); speechSessionActive = false
+                            scope.launch { snackbar.showSnackbar(error.message ?: "章节正文读取失败，请重试") }
                         }
-                    }
-                } else {
-                    val text = texts.getOrNull(chapterNumber).orEmpty()
-                    val offset = if (chapterNumber == startChapter) startOffset.coerceIn(0, text.length) else 0
-                    source += ReaderSpeechSegment(chapterNumber, 0, offset, text.substring(offset),
-                        roleContext = text.takeIf { speech.usesChapterSegments })
+                    } else source.close()
                 }
-            }
-        }
-        mediaAudio.play {
-            speech.start(source, latestTtsSpeed) { segment, offset ->
-                if (speech.playing.value) latestFollowSpeech(segment, offset)
-            }
-            speechOwnsPosition = speech.playing.value && latestTtsFollowPage
-            mediaAudio.update(speech.playing.value, true, latestTtsSpeed)
-        }
-        speechPreparation = null
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (error: Exception) {
+                if (token == speechEpoch) {
+                    owner.stop(); mediaAudio.stop(); speechSessionActive = false
+                    snackbar.showSnackbar(error.message ?: "章节正文读取失败，请重试")
+                }
+            } finally { if (token == speechEpoch) speechPreparation = null }
         }
     }
     fun startSpeech() {
@@ -750,7 +750,7 @@ internal fun ReaderScreen(
             val (segment, offset) = requireNotNull(spokenLocation)
             val text = if (raster) document?.pageText?.getOrNull(segment.chapter)?.getOrNull(segment.page).orEmpty()
                 else document?.text?.getOrNull(segment.chapter)?.takeIf { it.isNotEmpty() }
-                    ?: speechTexts.getOrNull(segment.chapter).orEmpty()
+                    ?: retainedSpeechText(segment.chapter).orEmpty()
             val sentenceStart = readerSpeechSentenceStart(text, offset)
             startSpeechAt(segment.chapter, if (raster) segment.page else locatePage(segment.chapter, sentenceStart), sentenceStart)
             return
@@ -768,22 +768,39 @@ internal fun ReaderScreen(
         val location = spokenLocation
         var targetChapter = location?.first?.chapter ?: chapterIndex
         var targetPage = location?.first?.page ?: pageIndex
-        val text = if (raster) document?.pageText?.getOrNull(targetChapter)?.getOrNull(targetPage).orEmpty()
-            else speechTexts.getOrNull(targetChapter) ?: document?.text?.getOrNull(targetChapter).orEmpty()
         val point = location?.second ?: characterOffset
-        var targetOffset = readerSpeechStep(text, point, direction)
-        if (direction > 0 && targetOffset >= text.length) {
-            if (raster && targetPage + 1 < book.chapters[targetChapter].pages.size) targetPage++
-            else if (targetChapter < book.chapters.lastIndex) { targetChapter++; targetPage = 0 }
-            else { pauseSpeech(); return }
-            targetOffset = 0
-        } else if (direction < 0 && targetOffset == 0 && point <= 1 && (targetChapter > 0 || raster && targetPage > 0)) {
-            if (raster && targetPage > 0) targetPage-- else { targetChapter--; targetPage = if (raster) book.chapters[targetChapter].pages.lastIndex else 0 }
-            val previous = if (raster) document?.pageText?.getOrNull(targetChapter)?.getOrNull(targetPage).orEmpty()
-                else speechTexts.getOrNull(targetChapter) ?: document?.text?.getOrNull(targetChapter).orEmpty()
-            targetOffset = readerSpeechParagraph(previous, previous.lastIndex)?.first ?: 0
+        pauseSpeech()
+        speech.stop()
+        val token = speechEpoch
+        speechPreparation = scope.launch {
+            try {
+                suspend fun textAt(chapter: Int, page: Int): String {
+                    if (raster) return document?.pageText?.getOrNull(chapter)?.getOrNull(page).orEmpty()
+                    return retainedSpeechText(chapter) ?: requireNotNull(readSpeechChapter(chapter))
+                        .segments.single().text
+                }
+                val text = textAt(targetChapter, targetPage)
+                var targetOffset = readerSpeechStep(text, point, direction)
+                if (direction > 0 && targetOffset >= text.length) {
+                    if (raster && targetPage + 1 < book.chapters[targetChapter].pages.size) targetPage++
+                    else if (targetChapter < book.chapters.lastIndex) { targetChapter++; targetPage = 0 }
+                    else return@launch
+                    targetOffset = 0
+                } else if (direction < 0 && targetOffset == 0 && point <= 1 && (targetChapter > 0 || raster && targetPage > 0)) {
+                    if (raster && targetPage > 0) targetPage-- else {
+                        targetChapter--; targetPage = if (raster) book.chapters[targetChapter].pages.lastIndex else 0
+                    }
+                    val previous = textAt(targetChapter, targetPage)
+                    targetOffset = readerSpeechParagraph(previous, previous.lastIndex)?.first ?: 0
+                }
+                currentCoroutineContext().ensureActive()
+                if (token == speechEpoch) startSpeechAt(targetChapter,
+                    if (raster) targetPage else locatePage(targetChapter, targetOffset), targetOffset)
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (error: Exception) {
+                if (token == speechEpoch) snackbar.showSnackbar(error.message ?: "章节正文读取失败，请重试")
+            } finally { if (token == speechEpoch) speechPreparation = null }
         }
-        startSpeechAt(targetChapter, if (raster) targetPage else locatePage(targetChapter, targetOffset), targetOffset)
     }
     val latestStartSpeech by rememberUpdatedState<() -> Unit>({ resumeSpeech() })
     fun toggleSpeech() {
@@ -800,6 +817,8 @@ internal fun ReaderScreen(
     DisposableEffect(speech, mediaAudio) { onDispose {
         restartSpeechForEngine = speechSessionActive &&
             (restartSpeechForEngine || speech.playing.value || speechPreparation?.isActive == true || mediaAudio.pending != null)
+        speechEpoch++
+        speechPlaybackEpoch++
         speechPreparation?.cancel(); speechPreparation = null; speechOwnsPosition = false
         mediaAudio.pause(); speech.release()
     } }

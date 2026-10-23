@@ -14,7 +14,8 @@ import com.eyue.reader.data.LibraryRepository
 import com.eyue.reader.data.AiSpeechRolePlanner
 import com.eyue.reader.data.PlannedAiSpeechChunk
 import com.eyue.reader.data.Book
-import com.eyue.reader.data.aiSpeechChapterSegments
+import com.eyue.reader.data.loadAiSpeechChapterSnapshot
+import com.eyue.reader.data.AiSpeechPreparedChapterCompletion
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,8 +25,7 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import java.util.ArrayDeque
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.channels.Channel
 
 internal data class AiSpeechChunk(val segment: ReaderSpeechSegment, val start: Int, val end: Int, val text: String)
 
@@ -98,9 +98,28 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
     }
 
     override fun start(source: List<ReaderSpeechSegment>, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit) {
+        val chapters = source.groupBy { it.chapter }
+        val first = source.firstOrNull()
+        val initial = ReaderSpeechChapter(first?.chapter ?: 0, first?.let { chapters[it.chapter] }.orEmpty())
+        startSession(ReaderSpeechSource(initial.chapter, first?.page ?: 0, first?.offset ?: 0, initial) { index ->
+            chapters[index]?.let { ReaderSpeechChapter(index, it) }
+        }, speed, onLocation, legacy = true)
+    }
+
+    override fun start(source: ReaderSpeechSource, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit) =
+        startSession(source, speed, onLocation, legacy = false)
+
+    private data class QueuedChunk(val planned: PlannedAiSpeechChunk, val audio: Deferred<File>,
+        val completion: AiSpeechPreparedChapterCompletion?, val cacheGeneration: Long?)
+
+    private fun startSession(source: ReaderSpeechSource, speed: Float,
+        onLocation: (ReaderSpeechSegment, Int) -> Unit, legacy: Boolean) {
         stop()
         this.speed = speed.coerceIn(.5f, 2f)
         val token = generation
+        // Clear ends this session's right to publish cache data, including chapters not loaded yet.
+        // A later chapter or a different task's identical audio must not renew that right.
+        val cacheGeneration = bookId?.let(cache::generation)
         playingState.value = true
         errorState.value = null
         job = scope.launch {
@@ -110,7 +129,7 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                 val config = if (configProvider != null || synthesize == null) withContext(Dispatchers.IO) {
                     requireNotNull(configProvider?.invoke() ?: AiSpeechConfigStore(context).read()) { "请先在设置中配置 AI 语音接口" }
                 } else null
-                require(source.any { it.text.isNotBlank() }) { "当前位置没有可朗读的文字" }
+                var initialChapter = requireNotNull(source.takeInitialChapter()) { "当前位置没有可朗读的文字" }
                 val liveBook = bookProvider?.invoke() ?: if (bookId != null) withContext(Dispatchers.IO) {
                     LibraryRepository(context).load().books.find { it.id == bookId }
                 } else null
@@ -120,25 +139,26 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                 } else emptyList()
                 val useRoles = config?.rolePromptEnabled == true
                 val planningContext = currentCoroutineContext()
-                val plans = if (useRoles) withContext(Dispatchers.IO) {
-                    val planner = AiSpeechRolePlanner(bookId.orEmpty(), roles, commonRoles) { planningContext.ensureActive() }
-                    var seed: String? = null
-                    liveBook?.let { book ->
-                        for (chapter in 0 until source.first().chapter.coerceAtMost(book.chapters.size)) {
-                            seed = planner.seedRoleId(aiSpeechChapterSegments(book, chapter).toList(), seed)
-                        }
+                val planner = if (useRoles) AiSpeechRolePlanner(bookId.orEmpty(), roles, commonRoles) { planningContext.ensureActive() } else null
+                var seed: String? = null
+                if (useRoles) withContext(Dispatchers.IO) {
+                    // Only a fresh mid-book start needs its preceding dialogue context. Later chapters
+                    // carry the planner's actual terminal state and never reopen completed chapters.
+                    for (chapter in 0 until source.startChapter) {
+                        ensureActive()
+                        val preceding = if (legacy && liveBook != null) {
+                            loadAiSpeechChapterSnapshot(context, liveBook, chapter).segments
+                        } else source.loadChapter(chapter)?.segments
+                            ?: throw IOException("无法读取朗读所需的前文章节")
+                        seed = requireNotNull(planner).seedRoleId(preceding, seed)
                     }
-                    planner.plan(source, seed).iterator()
-                } else aiSpeechChunks(source).map { PlannedAiSpeechChunk(it, "", null) }.iterator()
-                val preparedKeys = ConcurrentHashMap<AiSpeechChunk, String>()
+                }
                 val extension = if (config?.protocol == SpeechApiProtocol.MIMO) "wav" else "mp3"
-                suspend fun prepareChunk(planned: PlannedAiSpeechChunk): File {
+                suspend fun prepareChunk(planned: PlannedAiSpeechChunk, cacheGeneration: Long?): File {
                         currentCoroutineContext().ensureActive()
                         val chunk = planned.chunk
                         val roleHint = planned.roleInstructions
                         val cacheKey = config?.let { AiSpeechCache.key(it, chunk.text, roleHint) }
-                        if (cacheKey != null) preparedKeys[chunk] = cacheKey
-                        val cacheGeneration = bookId?.let(cache::generation)
                         val existing = if (bookId != null && cacheKey != null) withContext(Dispatchers.IO) { cache.find(bookId, cacheKey, extension) } else null
                         if (existing != null) return existing
                         val download = File(context.cacheDir, "speech-${UUID.randomUUID()}.$extension")
@@ -158,23 +178,71 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                         }
                 }
                 supervisorScope {
-                    val upcoming = ArrayDeque<Pair<PlannedAiSpeechChunk, Deferred<File>>>()
+                    val chunks = Channel<QueuedChunk>(2)
                     val pendingByKey = mutableMapOf<String, Deferred<File>>()
-                    suspend fun fill() {
-                        pendingByKey.entries.removeAll { it.value.isCompleted }
-                        while (upcoming.size < 2) {
-                            val planned = if (useRoles) withContext(Dispatchers.IO) { if (plans.hasNext()) plans.next() else null }
-                                else if (plans.hasNext()) plans.next() else null
-                            if (planned == null) break
-                            val key = if (bookId != null) config?.let { AiSpeechCache.key(it, planned.chunk.text, planned.roleInstructions) } else null
-                            val pending = if (key == null) async(start = CoroutineStart.LAZY) { prepareChunk(planned) }
-                                else pendingByKey.getOrPut(key) { async(start = CoroutineStart.LAZY) { prepareChunk(planned) } }
-                            upcoming.addLast(planned to pending)
+                    val downloadsScope = this
+                    val producer = launch {
+                        try {
+                            var chapter: ReaderSpeechChapter? = initialChapter
+                            // The source has released its initial reference; this producer owns just
+                            // the chapter currently being planned and a bounded window of chunks.
+                            initialChapter = ReaderSpeechChapter(-1, emptyList())
+                            while (chapter != null) {
+                                ensureActive()
+                                val input = chapter
+                                val complete = if (input.evidence == null && liveBook != null &&
+                                    input.chapter in liveBook.chapters.indices) withContext(Dispatchers.IO) {
+                                    loadAiSpeechChapterSnapshot(context, liveBook, input.chapter).let {
+                                        ReaderSpeechChapter(input.chapter, it.segments, it.evidence)
+                                    }
+                                } else input
+                                val chapterSeed = seed
+                                val spoken = if (legacy) input.segments else source.startingSegments(input)
+                                val planned = withContext(Dispatchers.IO) {
+                                    val full = if (useRoles) requireNotNull(planner).plan(complete.segments, chapterSeed) { seed = it }.toList()
+                                        else aiSpeechChunks(complete.segments).map { PlannedAiSpeechChunk(it, "", null) }.toList()
+                                    val sameSource = spoken.map { it.copy(roleContext = null) } ==
+                                        complete.segments.map { it.copy(roleContext = null) }
+                                    val playback = if (sameSource) full else if (useRoles) requireNotNull(planner).plan(spoken, chapterSeed).toList()
+                                        else aiSpeechChunks(spoken).map { PlannedAiSpeechChunk(it, "", null) }.toList()
+                                    val completion = if (config != null) complete.evidence?.let {
+                                        AiSpeechPreparedChapterCompletion(it, chapterSeed,
+                                            full.map { row -> AiSpeechCache.key(config, row.chunk.text, row.roleInstructions) }, true)
+                                    } else null
+                                    playback to completion
+                                }
+                                for ((index, plannedChunk) in planned.first.withIndex()) {
+                                    ensureActive()
+                                    pendingByKey.entries.removeAll { it.value.isCompleted }
+                                    val key = if (bookId != null) config?.let {
+                                        AiSpeechCache.key(it, plannedChunk.chunk.text, plannedChunk.roleInstructions)
+                                    } else null
+                                    val pending = if (key == null) downloadsScope.async(start = CoroutineStart.LAZY) {
+                                        prepareChunk(plannedChunk, cacheGeneration)
+                                    } else pendingByKey.getOrPut(key) { downloadsScope.async(start = CoroutineStart.LAZY) {
+                                        prepareChunk(plannedChunk, cacheGeneration)
+                                    } }
+                                    chunks.send(QueuedChunk(plannedChunk, pending,
+                                        planned.second.takeIf { index == planned.first.lastIndex }, cacheGeneration))
+                                    pending.start()
+                                }
+                                chapter = withContext(Dispatchers.IO) { source.loadChapter(input.chapter + 1) }
+                            }
+                            chunks.close()
+                        } catch (error: Throwable) {
+                            chunks.close(error)
                         }
                     }
-                    fill()
-                    while (upcoming.isNotEmpty()) {
-                        val (planned, pending) = upcoming.removeFirst()
+                    suspend fun recordCompletion(queued: QueuedChunk) {
+                        val completion = queued.completion ?: return
+                        if (liveBook != null && config != null && queued.cacheGeneration != null &&
+                            withContext(Dispatchers.IO) { cache.recordPreparedChapterCompletion(liveBook, config,
+                                completion.evidence.chapterIndex, commonRoles, completion, queued.cacheGeneration) }) onCacheChanged()
+                    }
+                    var spoke = false
+                    for (queued in chunks) {
+                        val planned = queued.planned
+                        val pending = queued.audio
                         val chunk = planned.chunk
                         var failure: Exception? = null
                         val playbackFile = try { pending.await() }
@@ -184,9 +252,7 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                                 failure = error
                                 null
                             }
-                        val cacheKey = preparedKeys.remove(chunk) ?: config?.let { AiSpeechCache.key(it, chunk.text, planned.roleInstructions) }
-                        fill()
-                        upcoming.forEach { it.second.start() }
+                        val cacheKey = config?.let { AiSpeechCache.key(it, chunk.text, planned.roleInstructions) }
                         ensureActive()
                         val segment = chunk.segment
                         val text = chunk.text
@@ -195,6 +261,8 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                         if (playbackFile == null) {
                             playFallback(chunk, token, requireNotNull(failure), onLocation)
                             onLocation(segment, segment.offset + end)
+                            spoke = true
+                            recordCompletion(queued)
                             continue
                         }
                         temporary = playbackFile.takeIf { it in downloads }
@@ -256,14 +324,16 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                         temporary?.let { it.delete(); downloads -= it }; audio = null
                         temporary = null
                         onLocation(segment, segment.offset + end)
-                        if (liveBook != null && config != null && upcoming.firstOrNull()?.first?.chunk?.segment?.chapter != segment.chapter) {
-                            if (withContext(Dispatchers.IO) { cache.recordChapterCompletion(liveBook, config, segment.chapter, commonRoles) }) onCacheChanged()
-                        }
+                        spoke = true
+                        recordCompletion(queued)
                     }
+                    producer.join()
+                    require(spoke) { "当前位置没有可朗读的文字" }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
               catch (error: Exception) { if (token == generation) errorState.value = error.message ?: "AI 朗读失败" }
             finally {
+                source.close()
                 temporary?.delete()
                 downloads.forEach { it.delete() }
                 if (token == generation) {

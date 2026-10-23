@@ -66,9 +66,11 @@ internal class AiSpeechRolePlanner(private val bookId: String, bookRoles: List<B
         return narrators[(seed.toLong() and 0xffffffffL).rem(narrators.size).toInt()].role
     }
 
-    fun plan(source: List<ReaderSpeechSegment>, seedRoleId: String? = null): Sequence<PlannedAiSpeechChunk> = sequence {
+    fun plan(source: List<ReaderSpeechSegment>, seedRoleId: String? = null,
+        onComplete: (String?) -> Unit = {}): Sequence<PlannedAiSpeechChunk> = sequence {
         if (roles.isEmpty()) {
             aiSpeechChunks(source).forEach { yield(PlannedAiSpeechChunk(it, "", null)) }
+            onComplete(null)
             return@sequence
         }
         var previousDialogue = roles.firstOrNull { it.role.id == seedRoleId }?.role
@@ -123,13 +125,16 @@ internal class AiSpeechRolePlanner(private val bookId: String, bookRoles: List<B
                 paragraphStart = paragraphEnd + 1
             }
         }
+        onComplete(previousDialogue?.id)
     }
 
     /** Scan preceding chapters in order before parallel chapter work, then pass this immutable seed to plan. */
     fun seedRoleId(source: List<ReaderSpeechSegment>, initialRoleId: String? = null): String? {
         var result = initialRoleId
         // A seed is the last dialogue voice, rather than a narrator chosen for non-dialogue text.
-        for (planned in plan(source, initialRoleId)) if (planned.chunk.text.any { it in "“”「」『』\"" }) result = planned.roleId
+        // The planner owns dialogue state, including context before a partial segment's spoken offset.
+        // Transport chunk boundaries and narrator chunks cannot be used to reconstruct that state.
+        plan(source, initialRoleId) { result = it }.forEach { }
         return result
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.*
 import java.util.Locale
 
 internal data class ReaderSpeechSegment(
@@ -25,6 +26,11 @@ internal interface ReaderSpeechController {
     // AI cache chunks must stay independent of font-dependent page boundaries.
     val usesChapterSegments: Boolean get() = false
     fun start(source: List<ReaderSpeechSegment>, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit)
+    // Legacy test controllers receive only the prepared chapter; production engines pull subsequent chapters.
+    fun start(source: ReaderSpeechSource, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit) {
+        val chapter = source.takeInitialChapter() ?: return
+        start(source.startingSegments(chapter), speed, onLocation)
+    }
     fun setSpeed(speed: Float)
     fun clearError()
     fun pause(): Boolean = false
@@ -56,6 +62,11 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
     private var speed = 1f
     private var location: ((ReaderSpeechSegment, Int) -> Unit)? = null
     private var engine: TextToSpeech? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var chapterSource: ReaderSpeechSource? = null
+    private var nextChapter = 0
+    private var sourceEpoch = 0
+    private var chapterLoad: Job? = null
 
     init {
         engine = TextToSpeech(context.applicationContext) { status ->
@@ -123,18 +134,34 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         source: List<ReaderSpeechSegment>,
         speed: Float,
         onLocation: (ReaderSpeechSegment, Int) -> Unit
-    ) {
+    ) = startPrepared(source, speed, onLocation, null)
+
+    override fun start(source: ReaderSpeechSource, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit) {
+        try {
+            val first = requireNotNull(source.takeInitialChapter()) { "章节正文已释放，请重新开始朗读" }
+            startPrepared(source.startingSegments(first), speed, onLocation, source)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            stop()
+            errorState.value = error.message ?: "章节正文读取失败"
+        }
+    }
+
+    private fun startPrepared(source: List<ReaderSpeechSegment>, speed: Float,
+        onLocation: (ReaderSpeechSegment, Int) -> Unit, provider: ReaderSpeechSource?) {
         stop()
+        chapterSource = provider
+        nextChapter = (provider?.startChapter ?: -1) + 1
         if (!ready) {
             if (initializationError != null) { errorState.value = initializationError; return }
             setSpeed(speed)
             errorState.value = null
-            pendingStart = { start(source, this.speed, onLocation) }
+            pendingStart = { startPrepared(source, this.speed, onLocation, provider) }
             playingState.value = true
             return
         }
         segments = source.filter { it.text.isNotBlank() }
-        if (segments.isEmpty()) {
+        if (segments.isEmpty() && provider == null) {
             errorState.value = "这一页没有可朗读的文字。漫画导入时不提取文字；图片和扫描 PDF 需先识别文字。"
             return
         }
@@ -153,6 +180,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
             segmentOffset = 0
         }
         if (segmentIndex >= segments.size) {
+            if (chapterSource != null) { loadNextChapter(); return }
             playingState.value = false
             return
         }
@@ -181,6 +209,43 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         }
     }
 
+    private fun loadNextChapter() {
+        if (chapterLoad?.isActive == true) return
+        val source = chapterSource ?: return
+        val token = sourceEpoch
+        // The consumed chapter is released before waiting for I/O; pause keeps only the pending load.
+        generation++
+        segments = emptyList()
+        segmentIndex = 0
+        segmentOffset = 0
+        spokenOffset = 0
+        chapterLoad = scope.launch {
+            try {
+                var chapter: ReaderSpeechChapter?
+                do {
+                    chapter = source.loadChapter(nextChapter++)
+                    ensureActive()
+                    if (token != sourceEpoch || chapterSource !== source) return@launch
+                    if (chapter == null) {
+                        chapterSource = null
+                        playingState.value = false
+                        return@launch
+                    }
+                    segments = chapter.segments.filter { it.text.isNotBlank() }
+                } while (segments.isEmpty())
+                generation++
+                if (!paused) speakNext()
+            } catch (cancelled: CancellationException) { throw cancelled }
+              catch (error: Exception) {
+                if (token == sourceEpoch) {
+                    errorState.value = error.message ?: "章节正文读取失败"
+                    chapterSource = null
+                    playingState.value = false
+                }
+            } finally { if (token == sourceEpoch) chapterLoad = null }
+        }
+    }
+
     override fun clearError() { errorState.value = null }
 
     override fun pause(): Boolean {
@@ -195,6 +260,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         paused = true
         playingState.value = false
         engine?.stop()
+        if (chapterLoad?.isActive == true) return true
         segmentOffset = spokenOffset
         val text = segments.getOrNull(segmentIndex)?.text.orEmpty()
         if (segmentOffset in 1 until text.length && Character.isLowSurrogate(text[segmentOffset]) &&
@@ -210,6 +276,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
             if (ready) { pendingStart = null; start() }
             return playingState.value
         }
+        if (chapterLoad?.isActive == true) return true
         speakNext()
         return playingState.value
     }
@@ -219,7 +286,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         val changed = this.speed != rate
         this.speed = rate
         engine?.setSpeechRate(rate)
-        if (changed && playingState.value && pendingStart == null) {
+        if (changed && playingState.value && pendingStart == null && chapterLoad?.isActive != true) {
             generation++
             engine?.stop()
             segmentOffset = spokenOffset
@@ -231,6 +298,9 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
     }
 
     override fun stop() {
+        sourceEpoch++
+        chapterLoad?.cancel(); chapterLoad = null
+        chapterSource?.close(); chapterSource = null
         generation++
         paused = false
         pendingStart = null
@@ -245,5 +315,6 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         stop()
         engine?.shutdown()
         engine = null
+        scope.cancel()
     }
 }

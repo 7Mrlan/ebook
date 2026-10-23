@@ -135,6 +135,19 @@ class AiSpeechRolePlannerRobolectricTest {
         }
     }
 
+    @Test fun terminalDialogueStateSurvivesUnquotedTransportChunksAndUnspokenContext() {
+        val text = "张三说：“" + "很长的台词".repeat(130) + "。”\n普通叙述。"
+        val planner = AiSpeechRolePlanner("book", listOf(zhang, li), defaultCommonVoiceRoles())
+        var terminal: String? = "not-finished"
+        val chunks = planner.plan(listOf(segment(text))) { terminal = it }.toList()
+        assertTrue(chunks.any { it.roleId == zhang.id && it.chunk.text.none { char -> char in "“”" } })
+        assertEquals(zhang.id, terminal)
+        val offset = text.lastIndexOf('\n') + 1
+        val partial = ReaderSpeechSegment(0, 0, offset, text.substring(offset), text)
+        assertEquals(zhang.id, planner.seedRoleId(listOf(partial)))
+        assertEquals(zhang.id, planner.plan(listOf(segment("“换章后继续。”", 1)), terminal).single().roleId)
+    }
+
     @Test fun noEnabledRolesRetainsThePreviousChunkLayoutIncludingSurrogateBoundaries() {
         val source = listOf(segment("甲".repeat(239) + "😀" + "乙".repeat(250) + "\n下一段"))
         val original = aiSpeechChunks(source).toList()
