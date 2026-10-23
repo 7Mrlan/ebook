@@ -20,7 +20,7 @@
 
 ## 自动化证据与边界
 
-核心选定回归共 149 例，148 通过、1 个可选真实语料用例跳过，0 失败；结果见 artifacts/modern-engines/focused-regressions.json，包含实际套件、时间与计数，不代表全量测试通过。覆盖事务提交失败/不明归属、重复导入、旧位置/新定位、云备份往返、取消与会话释放、编码/大行/空白/代理对、LAN 权限和 AI 拒绝/取消。发布前追加旧 owner 兼容回归。
+核心选定回归共 150 例，149 通过、1 个可选真实语料用例跳过，0 失败；结果见 artifacts/modern-engines/focused-regressions.json，包含实际套件、时间与计数，不代表全量测试通过。覆盖事务提交失败/不明归属、重复导入、旧位置/新定位、云备份往返、取消与会话释放、编码/大行/空白/代理对、LAN 权限和 AI 拒绝/取消。发布前追加旧 owner 兼容回归。
 
 libmobi 主机实际验证见 app/reader-mobi/HOST_TEST_RESULTS.md：6 个上游样本与 1 个生成的 CC0 PalmDOC，共 7 个 EPUB 通过 EPUBCheck 5.3.0，每个 0 error / 0 warning。主机验证不能代替 Android JNI 设备验收。
 
@@ -57,3 +57,11 @@ EPUB/MOBI/PDF 的导入时间、各格式首次打开/翻页响应、峰值内�
 用户主动要求之前，Agent 不执行以上设备验收。
 
 本次仅发布引擎与图标的隔离快照。软件内更新、自动发布工作流与设置页由并行任务维护，本快照保留其原有实现；请从本次 Release 手动下载。未夹带 .github/、根 scripts/、调色研究或 design/。
+
+## 最终发布核对
+
+隔离分支 `codex/modern-reader-engines-rc1` 的正式签名 Release 构建与 vital lint 通过，实际 Kotlin 编译器解析为 2.4.21。最终核心回归 150 例：149 通过，1 个可选真实语料用例跳过，0 失败。
+
+APK 为 `ERead-2.0.0-rc.1-release.apk`，versionCode 41，147732945 bytes（约 140.9 MiB）。SHA256：`8168ac69c8b834004bbf0f162a38289c7c81e2677d67a284648ef49906edf627`。正式证书 SHA256：`d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2`，与 1.9.11 相同。
+
+核对了包名、最低/目标 SDK、非 debuggable、16 KiB ZIP 对齐、4 ABI 的双 native 库、19 份原始图标及包内 19 个 launcher 配置；旧 drawable/ic_launcher 资源已不存在。AAPT 重命名资源文件，因此以编译资源表核对。证据见 artifacts/modern-engines/release-verification.json 与 compiler-version.txt。普通字体切换不改变会话身份的两个回归先红后绿。设备、视觉和性能仍由设计者验收。
