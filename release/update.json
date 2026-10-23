@@ -1,9 +1,7 @@
 {
-  "versionCode": 40,
-  "versionName": "1.9.11",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v1.9.11",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v1.9.11/ERead-1.9.11-release.apk",
-  "changelog": [
-    "文楷默认、恢复仿宋与配置编号修复。"
-  ]
+  "versionCode": 41,
+  "versionName": "1.9.11+build.41",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v1.9.11+build.41",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v1.9.11+build.41/ERead-1.9.11+build.41-release.apk",
+  "changelog": "本次代码更新：\n\n- fix: install supported Android SDK packages in release workflow\n- feat: use owned GitHub releases for updates and automate signed publishing\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
