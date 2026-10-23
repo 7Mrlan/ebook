@@ -18,9 +18,9 @@ import org.robolectric.annotation.Config
 class BundledReaderFontsRobolectricTest {
     @Test fun newAndResetAppearanceUseTheReferenceTypographyTogether() {
         val settings = ReaderSettings()
-        assertEquals("霞鹜臻楷", settings.fontName)
+        assertEquals("霞鹜文楷屏幕版", settings.fontName)
         assertEquals(21f, settings.fontSize)
-        assertEquals(0f, settings.letterSpacing)
+        assertEquals(2.2f, settings.letterSpacing)
         assertEquals(2f, settings.lineHeight)
         assertEquals(.85f, settings.paragraphSpacing)
         assertEquals(30f, settings.marginLeft)
@@ -57,7 +57,7 @@ class BundledReaderFontsRobolectricTest {
     @Test fun packagedNamesResolveToRealResourceFamiliesAndVersionThePageCache() {
         val context = RuntimeEnvironment.getApplication()
         val versions = mapOf("霞鹜臻楷" to "bf4ea8c39b517844", "霞鹜文楷屏幕版" to "0df4009ac9dce6eb",
-            "小赖" to "e2f68daf0e72777a", "悠哉" to "05f50f252b45197d")
+            "小赖" to "e2f68daf0e72777a", "悠哉" to "05f50f252b45197d", "朱雀仿宋" to "558c62730844fe54")
         val families = versions.map { (name, revision) ->
             val settings = ReaderSettings(fontName = name)
             val spec = readerLayoutSpec(settings, Density(1f), LayoutDirection.Ltr, IntSize(400, 800))
@@ -65,6 +65,6 @@ class BundledReaderFontsRobolectricTest {
             assertTrue("Font updates must invalidate persistent page measurements", readerLayoutPlatform(context, settings).contains(revision))
             spec.textStyle.fontFamily
         }
-        assertEquals(4, families.distinct().size)
+        assertEquals(5, families.distinct().size)
     }
 }

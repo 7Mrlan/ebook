@@ -173,7 +173,7 @@ internal fun openAuthorLink(context: Context, url: String) {
     }
     Spacer(Modifier.height(12.dp))
     Text("许可证与上游声明", style = MaterialTheme.typography.titleSmall)
-    Text("内置阅读字体：霞鹜臻楷、霞鹜文楷屏幕版、小赖、悠哉。完整许可及版权声明随包保留。",
+    Text("内置阅读字体：霞鹜文楷屏幕版、霞鹜臻楷、朱雀仿宋、小赖、悠哉。完整许可及版权声明随包保留。",
         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
     files.forEach { file -> TextButton(onClick = { selected = file }, modifier = Modifier.fillMaxWidth()) { Text(file.substringAfterLast('/')) } }
     selected?.let { file ->

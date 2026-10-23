@@ -8,7 +8,7 @@ internal fun ReaderSettings.withDefaultComicMargins(): ReaderSettings = copy(
 
 /** Reset reading preferences while retaining imported fonts and saved table-of-contents rules. */
 internal fun LibraryState.resetReaderPreferences(mode: LibraryMode): LibraryState {
-    val current = if (mode == LibraryMode.COMIC) comicSettings else settings
+    val current = (if (mode == LibraryMode.COMIC) comicSettings else settings).withCurrentAppearancePresets()
     val defaults = ReaderSettings(nightMode = settings.nightMode, fonts = current.fonts,
         chapterRule = current.chapterRule, chapterRules = current.chapterRules, activeChapterRuleId = current.activeChapterRuleId,
         appearanceProfiles = current.appearanceProfiles, activeAppearanceProfileId = current.activeAppearanceProfileId,

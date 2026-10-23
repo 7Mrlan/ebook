@@ -114,12 +114,13 @@ class ReaderThemeProfilesRobolectricTest {
         assertEquals(edited.appearanceSnapshot(), edited.appearanceProfiles.last().appearance)
     }
 
-    @Test fun invalidLegacySelectionKeepsTheCurrentAppearanceAndUsesTheFirstProfile() {
+    @Test fun invalidLegacySelectionPreservesSavedProfilesAndStoresTheCurrentAppearanceSeparately() {
         val saved = ReaderSettings().saveAppearanceProfile().copy(fontSize = 27f, activeAppearanceProfileId = "missing")
         val selected = saved.ensureActiveAppearanceProfile()
-        assertEquals(saved.appearanceProfiles.single().id, selected.activeAppearanceProfileId)
+        assertNotEquals(saved.appearanceProfiles.single().id, selected.activeAppearanceProfileId)
         assertEquals(saved.appearanceSnapshot(), selected.appearanceSnapshot())
-        assertEquals(saved.appearanceSnapshot(), selected.appearanceProfiles.single().appearance)
+        assertEquals(saved.appearanceProfiles.single(), selected.appearanceProfiles.first())
+        assertEquals(saved.appearanceSnapshot(), selected.appearanceProfiles.last().appearance)
     }
 
     @Test fun deletingTheLastProfileReplacesItWithTheCurrentAppearanceAndAValidSelection() {

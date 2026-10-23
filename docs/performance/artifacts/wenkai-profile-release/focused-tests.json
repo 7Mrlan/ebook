@@ -1,0 +1,55 @@
+{
+  "scope": "Five font/profile/reset classes only; no complete suite, no full lint, no device performance acceptance.",
+  "suites": [
+    {
+      "name": "com.eyue.reader.ui.ReaderDefaultProfilesRobolectricTest",
+      "tests": "9",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T01:20:30",
+      "hostname": "mac",
+      "time": "1.455"
+    },
+    {
+      "name": "com.eyue.reader.ui.ReaderFontRefreshRobolectricTest",
+      "tests": "6",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T01:20:32",
+      "hostname": "mac",
+      "time": "0.041"
+    },
+    {
+      "name": "com.eyue.reader.ui.BundledReaderFontsRobolectricTest",
+      "tests": "3",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T01:20:32",
+      "hostname": "mac",
+      "time": "0.05"
+    },
+    {
+      "name": "com.eyue.reader.data.ReaderSettingsDefaultsTest",
+      "tests": "2",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T01:20:31",
+      "hostname": "mac",
+      "time": "0.003"
+    },
+    {
+      "name": "com.eyue.reader.data.ReaderThemeProfilesRobolectricTest",
+      "tests": "10",
+      "skipped": "0",
+      "failures": "0",
+      "errors": "0",
+      "timestamp": "2026-10-23T01:20:31",
+      "hostname": "mac",
+      "time": "0.108"
+    }
+  ]
+}

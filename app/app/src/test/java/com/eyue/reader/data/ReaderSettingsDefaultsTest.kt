@@ -35,7 +35,7 @@ class ReaderSettingsDefaultsTest {
             chapters = emptyList(), characterOffset = 100, progress = .4f)
         val state = LibraryState(settings = novel, comicSettings = comic, books = listOf(book), readingSeconds = 300)
         val result = state.resetReaderPreferences(LibraryMode.COMIC)
-        assertEquals(ReaderSettings().withDefaultComicMargins(), result.comicSettings.copy(appearanceProfiles = emptyList(), activeAppearanceProfileId = null))
+        assertEquals(ReaderSettings().withDefaultComicMargins(), result.comicSettings.copy(appearanceProfiles = emptyList(), activeAppearanceProfileId = null, appearancePresetsVersion = 0))
         val selected = result.comicSettings.appearanceProfiles.single { it.id == result.comicSettings.activeAppearanceProfileId }
         assertEquals(ReaderSettings().withDefaultComicMargins().appearanceSnapshot(), selected.appearance)
         assertSame(novel, result.settings)

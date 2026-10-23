@@ -3,9 +3,9 @@ package com.eyue.reader.data
 import com.eyue.reader.R
 
 object ReaderTypographyDefaults {
-    const val FONT_NAME = "霞鹜臻楷"
+    const val FONT_NAME = "霞鹜文楷屏幕版"
     const val FONT_SIZE = 21f
-    const val LETTER_SPACING = 0f
+    const val LETTER_SPACING = 2.2f
     const val LINE_HEIGHT = 2f
     const val PARAGRAPH_SPACING = .85f
     const val HORIZONTAL_MARGIN = 30f
@@ -18,14 +18,15 @@ object ReaderFonts {
     // Revisions identify the actual packaged bytes. Font updates must not reuse a
     // persistent page table measured with an older font, even when its name is unchanged.
     val bundled: List<BundledReaderFont> = listOf(
-        BundledReaderFont("霞鹜臻楷", "臻楷", "饱满楷书 · 自然笔触", R.font.reader_zhenkai, "bf4ea8c39b517844"),
         BundledReaderFont("霞鹜文楷屏幕版", "文楷", "屏幕楷体 · 清晰耐读", R.font.reader_wenkai, "0df4009ac9dce6eb"),
+        BundledReaderFont("霞鹜臻楷", "臻楷", "饱满楷书 · 自然笔触", R.font.reader_zhenkai, "bf4ea8c39b517844"),
+        BundledReaderFont("朱雀仿宋", "仿宋", "正文仿宋 · 清雅舒展", R.font.reader_serif, "558c62730844fe54"),
         BundledReaderFont("小赖", "小赖", "圆润手写 · 轻松亲切", R.font.reader_xiaolai, "e2f68daf0e72777a"),
         BundledReaderFont("悠哉", "悠哉", "自然随笔 · 舒展自在", R.font.reader_yozai, "05f50f252b45197d")
     )
     fun resolveName(name: String): String = when (name) {
         "霞鹜文楷" -> "霞鹜文楷屏幕版"
-        "朱雀仿宋", "Droid 黑体", "系统宋体", "系统黑体" -> ReaderTypographyDefaults.FONT_NAME
+        "Droid 黑体", "系统宋体", "系统黑体" -> ReaderTypographyDefaults.FONT_NAME
         else -> name
     }
     fun find(name: String): BundledReaderFont? = bundled.firstOrNull { it.name == resolveName(name) }
@@ -35,7 +36,7 @@ object ReaderFonts {
  * spacing, profile identity and other appearance fields remain their own choices. */
 internal fun ReaderAppearance.withAvailableReaderFont(): ReaderAppearance {
     if (fontPath != null) return this
-    val previousPreset = fontName in setOf("霞鹜文楷", "朱雀仿宋", "Droid 黑体") &&
+    val previousPreset = fontName in setOf("霞鹜文楷", "Droid 黑体") &&
         fontSize == 22f && letterSpacing == 3f && lineHeight == 2.15f && paragraphSpacing == .9f &&
         marginLeft == 30f && marginRight == 30f
     return if (previousPreset) copy(fontName = ReaderTypographyDefaults.FONT_NAME,

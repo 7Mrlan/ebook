@@ -367,7 +367,7 @@ class LibraryRepository(private val context: Context) {
             useSourceCss = json.optBoolean("useSourceCss", defaults.useSourceCss),
             marginLeft = margin("marginLeft", defaults.marginLeft), marginRight = margin("marginRight", defaults.marginRight),
             marginTop = margin("marginTop", defaults.marginTop), marginBottom = margin("marginBottom", defaults.marginBottom)
-        ).withAvailableReaderFonts()
+        ).withAvailableReaderFonts().withCurrentAppearancePresets()
     }
 
     internal fun writeSettings(settings: ReaderSettings): JSONObject {
