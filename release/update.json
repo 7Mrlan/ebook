@@ -1,8 +1,8 @@
 {
-  "versionCode": 44,
-  "versionName": "2.0.1",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.1",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.1/ERead-2.0.1-release.apk",
+  "versionCode": 45,
+  "versionName": "2.0.2",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.2",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.2/ERead-2.0.2-release.apk",
   "mirrors": [
     {
       "name": "百度网盘",
@@ -16,9 +16,10 @@
     }
   ],
   "changelog": [
-    "阅读配置改成一排芯片：纸张色块 + 配置名 + 选中对勾，高度 78dp 降到 34dp。",
-    "新建固定在配置行右侧；长按进入管理，选中项自动滚动到可见位置。",
-    "阅读外观整块高度再降 44dp，打开面板即可看到文字与排版。",
+    "安装包从 141MB 降到约 63MB：内置字体按 GBK 精简，代码与资源全面压缩。",
+    "开书先显示上次的页面再装载正文，首页以回退字体立即排版，随后换装所选字体。",
+    "滑动翻页跟手：拖住当前页影像移动，松手动画与换页并行，不再等待排版。",
+    "修复升级后旧字体缓存不释放、快速进出阅读偶发无法关闭的问题。",
     "更多功能请自行体验。"
   ]
 }
