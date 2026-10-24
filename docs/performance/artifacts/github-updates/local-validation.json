@@ -1,0 +1,37 @@
+{
+  "sourceBase": "15fcae5",
+  "localAndroidSuites": [
+    {
+      "name": "com.eyue.reader.data.AppUpdateClientRobolectricTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "com.eyue.reader.ui.SettingsNavigationRobolectricTest",
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "pythonReleaseTests": 7,
+  "actionlint": "passed",
+  "releaseBuild": "passed",
+  "versionCode": 42,
+  "versionName": "1.9.11+build.42",
+  "certificateSha256": "d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2",
+  "deviceValidation": "not performed",
+  "fullUnitSuite": "not run",
+  "privateUpdateMode": "signed-in browser opens releases/latest",
+  "firstSuccessfulWorkflow": "https://github.com/7Mrlan/ebook/actions/runs/39941247708",
+  "finalWorkflow": "https://github.com/7Mrlan/ebook/actions/runs/39943027624",
+  "finalWorkflowConclusion": "success",
+  "repositoryVisibility": "PRIVATE",
+  "publishedTag": "v1.9.11+build.42",
+  "publishedApkSha256": "07c9b027fa7949bc05e99fd031a08660dc242a00df6f43f572577bf040908f46",
+  "publishedApkBytes": 79153957,
+  "downloadedApkVerified": true,
+  "browserAuthenticatedReleaseAssetsHttpStatus": 200
+}
