@@ -8,7 +8,6 @@ import com.eyue.reader.data.LibraryState
 import com.eyue.reader.data.ThemeMode
 import com.eyue.reader.BuildConfig
 import com.eyue.reader.data.AppUpdateResult
-import com.eyue.reader.data.AppUpdateMirror
 import com.eyue.reader.data.cloud.DEFAULT_WEBDAV_SERVER
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
@@ -29,6 +28,17 @@ import org.robolectric.annotation.LooperMode
 class SettingsNavigationRobolectricTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun privateRepositoryUpdateUsesTheSignedInBrowserInsteadOfAnAnonymousManifest() {
+        compose.setContent { MaterialTheme { AboutIntro() } }
+        compose.onNodeWithTag("settings_check_update").performClick()
+        compose.runOnIdle {
+            val intent = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication()).nextStartedActivity
+            assertEquals("https://github.com/7Mrlan/ebook/releases/latest", intent?.data?.toString())
+            assertNull(intent?.getStringExtra("Authorization"))
+        }
+        compose.onNodeWithTag("settings_update_result").assertDoesNotExist()
+    }
+
     @Test fun semanticSubpageNavigationSettlesAnAppearanceTransitionOnOpenAndBack() {
         var navigations = 0
         compose.setContent { MaterialTheme {
@@ -41,22 +51,19 @@ class SettingsNavigationRobolectricTest {
         compose.runOnIdle { assertEquals(2, navigations) }
     }
 
-    @Test fun updateNotesOpenASecondaryPageAndNewVersionsOfferCloudDownloads() {
+    @Test fun updateNotesOpenGitHubAndNewVersionsOfferGitHubDownloads() {
         compose.setContent { MaterialTheme { SettingsScreen(LibraryState(), {}, {}, {}, {}, onCheckUpdate = {
-            AppUpdateResult(true, "next", 99, "本次核心更新", null, "https://github.com/byonesheart/ERead/releases",
-                mirrors = listOf(AppUpdateMirror("百度网盘", "https://pan.baidu.com/s/example", "READ"),
-                    AppUpdateMirror("夸克网盘", "https://pan.quark.cn/s/example", "Jhr4")))
+            AppUpdateResult(true, "next", 99, "本次核心更新", null, "https://github.com/7Mrlan/ebook/releases")
         }) } }
         compose.onNodeWithTag("settings_about").performScrollTo().performClick()
         compose.onNodeWithTag("settings_current_changelog").assertDoesNotExist()
         compose.onNodeWithTag("settings_open_changelog").performScrollTo().performClick()
         compose.onNodeWithTag("settings_current_changelog").assertExists()
-        compose.onNodeWithText("更多功能请自行体验。").assertExists()
+        compose.onNodeWithTag("changelog_github").assertExists()
         compose.onNodeWithTag("settings_back").performClick()
         compose.onNodeWithTag("settings_check_update").performScrollTo().performClick()
         compose.onNodeWithTag("update_github_download").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("update_mirror_0").performScrollTo().assertTextContains("提取码 READ", substring = true)
-        compose.onNodeWithTag("update_mirror_1").performScrollTo().assertTextContains("提取码 Jhr4", substring = true)
+
     }
 
     @Test fun mainSettingsUseCompactEntriesWithInlineDisplayChoicesWithoutServiceForms() {
@@ -121,7 +128,7 @@ class SettingsNavigationRobolectricTest {
         compose.runOnIdle { assertEquals(1, speech); assertEquals(1, history) }
     }
 
-    @Test fun aboutPoliciesAndAuthorFeedbackPagesContainTheirActualContent() {
+    @Test fun aboutPoliciesAndFeedbackPagesContainTheirActualContent() {
         compose.setContent { MaterialTheme { SettingsScreen(LibraryState(), {}, {}, {}, {}) } }
         compose.onNodeWithTag("settings_about").performScrollTo().performClick()
         compose.onNodeWithText("版本 ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
@@ -139,16 +146,11 @@ class SettingsNavigationRobolectricTest {
         compose.onNodeWithTag("settings_back").performClick()
         compose.onNodeWithTag("settings_feedback").performScrollTo().performClick()
         compose.onNodeWithTag("settings_subpage_header").assertTextContains("问题反馈", substring = true)
-        compose.onNodeWithTag("feedback_qq").assertIsDisplayed()
-        compose.onNodeWithTag("feedback_bilibili").assertIsDisplayed()
         compose.onNodeWithTag("feedback_github").assertIsDisplayed()
         compose.onNodeWithTag("settings_back").performClick()
         compose.onNodeWithTag("settings_support").assertDoesNotExist()
         compose.onNodeWithTag("settings_about").performScrollTo().performClick()
-        compose.onNodeWithTag("settings_about_author").performScrollTo().performClick()
-        compose.onNodeWithText("byonesheart").assertIsDisplayed()
-        compose.onNodeWithTag("author_repository").assertExists()
-        compose.onNodeWithTag("author_bilibili").assertExists()
+
     }
 
     @Test fun deviceChoicesCommitOnlyExplicitChanges() {
@@ -167,7 +169,7 @@ class SettingsNavigationRobolectricTest {
         compose.setContent { MaterialTheme { SettingsScreen(LibraryState(), {}, {}, {}, {}, onCheckUpdate = {
             checks++
             AppUpdateResult(false, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, "仓库尚未发布更新文件", null,
-                "https://github.com/byonesheart/ERead/releases", published = false)
+                "https://github.com/7Mrlan/ebook/releases", published = false)
         }) } }
         compose.onNodeWithTag("settings_about").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(0, checks) }

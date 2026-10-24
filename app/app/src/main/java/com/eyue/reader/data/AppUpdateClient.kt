@@ -20,11 +20,8 @@ data class AppUpdateResult(
     val changelog: String,
     val downloadUrl: String?,
     val releaseUrl: String,
-    val published: Boolean = true,
-    val mirrors: List<AppUpdateMirror> = emptyList()
+    val published: Boolean = true
 )
-
-data class AppUpdateMirror(val name: String, val url: String, val extractionCode: String = "")
 
 /** A manual, anonymous request; no book, device identifier or configured service credentials are sent. */
 class AppUpdateClient(private val client: OkHttpClient = OkHttpClient.Builder()
@@ -67,8 +64,8 @@ class AppUpdateClient(private val client: OkHttpClient = OkHttpClient.Builder()
     }
 }
 
-internal const val UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/byonesheart/ERead/main/update.json"
-internal const val APP_RELEASES_URL = "https://github.com/byonesheart/ERead/releases"
+internal const val UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/7Mrlan/ebook/main/update.json"
+internal const val APP_RELEASES_URL = "https://github.com/7Mrlan/ebook/releases"
 private const val MAX_UPDATE_BYTES = 512 * 1024
 
 internal fun parseAppUpdate(text: String, currentVersionCode: Int): AppUpdateResult {
@@ -86,34 +83,16 @@ internal fun parseAppUpdate(text: String, currentVersionCode: Int): AppUpdateRes
         if (value is org.json.JSONArray) (0 until value.length()).joinToString("\n") { "• ${value.getString(it)}" }
         else json.optString("changelog")
     }
-    val mirrors = json.optJSONArray("mirrors")?.let { links ->
-        require(links.length() <= 8) { "更新下载链接过多" }
-        List(links.length()) { index ->
-            val link = links.getJSONObject(index)
-            val title = link.getString("name").trim()
-            val url = link.getString("url").trim()
-            val password = link.optString("extractionCode").trim()
-            require(title.isNotBlank() && title.length <= 40 && password.length <= 40 && safeMirrorLink(url)) { "网盘下载地址无效" }
-            AppUpdateMirror(title, url, password)
-        }
-    }.orEmpty()
-    return AppUpdateResult(code > currentVersionCode, name, code, notes, download, release, mirrors = mirrors)
+    return AppUpdateResult(code > currentVersionCode, name, code, notes, download, release)
 }
-
-private fun safeMirrorLink(value: String): Boolean = runCatching {
-    val uri = java.net.URI(value)
-    uri.scheme == "https" && uri.host in setOf("pan.baidu.com", "pan.quark.cn") &&
-        uri.rawUserInfo == null && uri.port == -1 && uri.rawFragment == null &&
-        uri.path.startsWith("/s/") && uri.path.length > 3 && !uri.path.split('/').any { it == "." || it == ".." }
-}.getOrDefault(false)
 
 private fun safeUpdateLink(value: String, download: Boolean): Boolean = runCatching {
     val uri = java.net.URI(value)
     val path = uri.path.orEmpty()
     uri.scheme == "https" && uri.host == "github.com" && uri.rawUserInfo == null && uri.port == -1 &&
-        uri.rawFragment == null && uri.rawQuery == null && !path.split('/').any { it == "." || it == ".." } &&
-        if (download) path.startsWith("/byonesheart/ERead/releases/download/") && path.endsWith(".apk")
-        else path == "/byonesheart/ERead/releases" || path.startsWith("/byonesheart/ERead/releases/tag/")
+        uri.rawFragment == null && uri.rawQuery == null && '%' !in uri.rawPath && !path.split('/').any { it == "." || it == ".." } &&
+        if (download) path.startsWith("/7Mrlan/ebook/releases/download/") && path.endsWith(".apk")
+        else path == "/7Mrlan/ebook/releases" || path.startsWith("/7Mrlan/ebook/releases/tag/")
 }.getOrDefault(false)
 
 private fun java.io.InputStream.readBytesBounded(): ByteArray {

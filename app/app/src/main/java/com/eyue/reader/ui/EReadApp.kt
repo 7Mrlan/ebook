@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.eyue.reader.ReaderViewModel
 import com.eyue.reader.data.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -108,6 +110,25 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 pendingNotificationTask = action; notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else action()
         }
+        val networkPermission = rememberLocalNetworkPermissionGate()
+        val networkActions = rememberCoroutineScope()
+        fun startNetworkTask(endpoint: String, action: () -> Unit) {
+            networkActions.launch {
+                try { networkPermission.ensureAccess(endpoint); action() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (denied: LocalNetworkPermissionException) { vm.message = denied.message }
+            }
+        }
+        fun cloudTask(action: () -> Unit) = startNetworkTask(vm.cloudServerUrl, action)
+        fun aiTask(action: () -> Unit) {
+            val config = vm.aiSpeechConfig
+            if (config == null) action() else startNetworkTask(config.endpoint, action)
+        }
+        fun generateSpeech(action: () -> Unit) = aiTask { startNotifiedTask(action) }
+        val testAiConnection: suspend (AiSpeechConfig) -> String = { config ->
+            networkPermission.ensureAccess(config.endpoint)
+            vm.testAiSpeechConnection(config)
+        }
         var selectedImportMode by rememberSaveable { mutableStateOf(vm.mode) }
         var selectedFontMode by rememberSaveable { mutableStateOf(vm.mode) }
         var selectedBackgroundMode by rememberSaveable { mutableStateOf(vm.mode) }
@@ -115,8 +136,9 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             if (!vm.cloudConfigured) {
                 tab = 2
                 vm.message = "请先在设置中配置 WebDAV 网盘"
-            } else if (target.cloudOnly) vm.downloadCloudBook(target)
-            else vm.uploadCloudBook(target)
+            } else cloudTask {
+                if (target.cloudOnly) vm.downloadCloudBook(target) else vm.uploadCloudBook(target)
+            }
         }
         LaunchedEffect(vm.pendingImports.lastOrNull()?.id) {
             if (vm.activeBookId == null) vm.pendingImports.lastOrNull()?.let { tab = 1; vm.mode = it.mode }
@@ -199,14 +221,16 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             key(book.id, book.contentVersion, book.chapters) {
                 val speechFactory: (android.content.Context) -> ReaderSpeechController = remember(state.speechEngine, vm.aiSpeechConfig, state.aiSpeechFallback,
                     if (state.speechEngine == SpeechEngine.AI && vm.aiSpeechConfig?.rolePromptEnabled == true) book.voiceRoles else null,
-                    if (state.speechEngine == SpeechEngine.AI && vm.aiSpeechConfig?.rolePromptEnabled == true) state.commonVoiceRoles else null) {
+                    if (state.speechEngine == SpeechEngine.AI && vm.aiSpeechConfig?.rolePromptEnabled == true) state.commonVoiceRoles else null, networkPermission) {
                     { context: android.content.Context -> if (state.speechEngine == SpeechEngine.AI) AiReaderSpeech(context, bookId = book.id,
                         fallbackEnabled = state.aiSpeechFallback, rolesProvider = { book.voiceRoles }, commonRolesProvider = { state.commonVoiceRoles },
-                        bookProvider = { book }, onCacheChanged = vm::notifyAiSpeechCacheChanged) else ReaderSpeech(context) }
+                        bookProvider = { book }, onCacheChanged = vm::notifyAiSpeechCacheChanged,
+                        beforeNetwork = networkPermission::ensureAccess) else ReaderSpeech(context) }
                 }
                 CompositionLocalProvider(LocalReaderSpeechFactory provides speechFactory) {
                 ReaderScreen(book, settings, vm.readerAnnotations(book.id),
                     onClose = ::closeReader,
+                    onReaderAnchor = { vm.engineProgress(book.id, it) },
                     onProgress = { chapter, page, offset, progress, imagePath -> vm.progress(chapter, page, offset, progress, book.id, imagePath) },
                     onSettings = changeReaderSettings,
                     onAddAnnotation = vm::annotate, onDeleteAnnotation = vm::deleteAnnotation,
@@ -220,7 +244,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         vm.replaceAllBookMatches(query, replacement)
                     }, textEditBusy = vm.textEditBusy, resumeSearch = resumeSearch, onSearchClosed = { resumeSearch = null },
                     onSpeechSettings = { showSpeechSettings = true },
-                    onGenerateSpeech = if (book.mode == LibraryMode.NOVEL && !book.cloudOnly) { chapters -> startNotifiedTask { vm.generateAiSpeech(book.id, chapters) } } else null,
+                    onGenerateSpeech = if (book.mode == LibraryMode.NOVEL && !book.cloudOnly) { chapters -> generateSpeech { vm.generateAiSpeech(book.id, chapters) } } else null,
                     speechGenerationBusy = vm.aiSpeechGenerations[book.id]?.running == true,
                     speechCacheConfig = vm.aiSpeechConfig, speechCacheRevision = vm.aiSpeechCacheRevision,
                     commonVoiceRoles = state.commonVoiceRoles,
@@ -237,7 +261,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             if (showSpeechSettings) SpeechEngineDialog(state.speechEngine, vm.aiSpeechConfig, vm::setSpeechEngine,
                 vm::saveAiSpeech, { showSpeechSettings = false }, profiles = vm.aiSpeechProfiles,
                 onSelectProfile = vm::selectAiSpeechProfile, onSaveProfile = vm::saveAiSpeechProfile,
-                onTestConnection = vm::testAiSpeechConnection,
+                onTestConnection = testAiConnection,
                 fallbackEnabled = state.aiSpeechFallback, onFallbackEnabled = vm::setAiSpeechFallback,
                 onBookRoles = { selectedRoleText = null; voiceRolesBookId = book.id; showSpeechSettings = false })
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -276,37 +300,52 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                                 vm::deleteGroup, vm::moveBookToGroup, pending = pending,
                                                 onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
                                                 cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
-                                                onCancelCloud = vm::cancelCloudUpload, onDeleteCloud = vm::deleteCloudBook,
+                                                onCancelCloud = vm::cancelCloudUpload, onDeleteCloud = { target -> cloudTask { vm.deleteCloudBook(target) } },
                                                 cloudCanCancel = vm.cloudUploadCancellable, onClearAiSpeechCache = vm::clearAiSpeechCache, onCloudBatch = { books ->
-                                                    if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" } else vm.transferCloudBooks(books)
+                                                    if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" } else cloudTask { vm.transferCloudBooks(books) }
                                                 }, onRestoreCloudBookInfo = {
                                                     if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" }
-                                                    else vm.restoreCloudBookInfo()
-                                                }, onGenerateSpeech = { id -> startNotifiedTask { vm.generateAiSpeech(id) } },
+                                                    else cloudTask { vm.restoreCloudBookInfo() }
+                                                }, onGenerateSpeech = { id -> generateSpeech { vm.generateAiSpeech(id) } },
                                                 onVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
-                                                onRemoveWithCloud = vm::removeBook, onClearSpeechWithCloud = { book, _ -> vm.clearAiSpeechCache(book) },
+                                                onRemoveWithCloud = { target, cloud ->
+                                                    if (cloud) cloudTask { vm.removeBook(target, true) } else vm.removeBook(target, false)
+                                                }, onClearSpeechWithCloud = { book, _ -> vm.clearAiSpeechCache(book) },
                                                 cloudConfigured = vm.cloudConfigured, meteredNetwork = vm.meteredNetwork,
                                                 speechCacheRevision = vm.aiSpeechCacheRevision, cloudTransfers = vm.cloudTransfers,
                                                 cloudDirtyBookIds = vm.cloudDirtyBookIds, pendingImports = vm.pendingImports.filter { it.mode == vm.mode },
-                                                onRemoveBatch = vm::removeBooks)
+                                                onRemoveBatch = { selected, cloud ->
+                                                    if (cloud && selected.any { it.cloudEnabled || it.cloudOnly }) cloudTask { vm.removeBooks(selected, true) }
+                                                    else vm.removeBooks(selected, cloud)
+                                                })
                                         }
                                         else -> SettingsScreen(state, { vm.settings(vm.readerSettings.copy(nightMode = it.nightMode)) }, vm::saveChapterRule,
                                             ::importFont, vm::clearHistory, mode = LibraryMode.NOVEL, cloudAccount = vm.cloudAccount,
                                             cloudServerUrl = vm.cloudServerUrl,
                                             cloudConfigured = vm.cloudConfigured, cloudBusy = vm.cloudBusy, cloudTaskLabel = vm.cloudTaskLabel,
-                                            cloudFraction = vm.cloudFraction, onSaveCloudAccount = vm::saveCloudAccount,
-                                            onTestCloudConnection = vm::testCloudConnection, onCloudAutoBackup = vm::setCloudAutoBackup,
-                                            onRestoreCloudBookInfo = vm::restoreCloudBookInfo, onDisconnectCloud = vm::disconnectCloud,
+                                            cloudFraction = vm.cloudFraction, onSaveCloudAccount = { account, password, server ->
+                                                startNetworkTask(server) { vm.saveCloudAccount(account, password, server) }
+                                            },
+                                            onTestCloudConnection = { cloudTask { vm.testCloudConnection() } }, onCloudAutoBackup = { enabled ->
+                                                if (enabled) cloudTask { vm.setCloudAutoBackup(true) } else vm.setCloudAutoBackup(false)
+                                            },
+                                            onRestoreCloudBookInfo = { cloudTask { vm.restoreCloudBookInfo() } }, onDisconnectCloud = vm::disconnectCloud,
                                             onCloudAutoBackupMetered = vm::setCloudAutoBackupMetered,
                                             aiSpeechConfig = vm.aiSpeechConfig, onSpeechEngine = vm::setSpeechEngine, onSaveAiSpeech = vm::saveAiSpeech,
                                             aiSpeechProfiles = vm.aiSpeechProfiles, onSelectAiSpeechProfile = vm::selectAiSpeechProfile,
                                             onSaveAiSpeechProfile = vm::saveAiSpeechProfile,
-                                            onTestAiSpeechConnection = vm::testAiSpeechConnection,
+                                            onTestAiSpeechConnection = testAiConnection,
                                             onThemeMode = changeNight, onClearAiSpeechCaches = vm::clearAiSpeechCaches,
-                                            onTestCloudDraftConnection = vm::testCloudDraftConnection,
+                                            onTestCloudDraftConnection = { account, password, server ->
+                                                networkPermission.ensureAccess(server)
+                                                vm.testCloudDraftConnection(account, password, server)
+                                            },
                                             onAiSpeechFallback = vm::setAiSpeechFallback,
                                             onBookVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
-                                            onCleanup = vm::cleanupLibrary, speechCacheRevision = vm.aiSpeechCacheRevision,
+                                            onCleanup = { kind, cloud ->
+                                                if (cloud && kind != LibraryCleanupKind.AI_AUDIO) cloudTask { vm.cleanupLibrary(kind, true) }
+                                                else vm.cleanupLibrary(kind, cloud)
+                                            }, speechCacheRevision = vm.aiSpeechCacheRevision,
                                             meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
                                             onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage,
                                             onAppSkin = changeSkin, onNavigate = appearanceMotion::finishForInteraction)
@@ -345,9 +384,13 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
         if (vm.pendingImportConflict != null) ImportBookConflictDialog(requireNotNull(vm.pendingImportConflict), vm::resolveImportConflict)
         else if (vm.pendingCloudUpload != null) CloudRestoreDialog(vm.cloudUploadConflicts, vm.meteredNetwork, vm.cloudBusy,
-            vm::cancelCloudUploadConflict, vm::resolveCloudUploadSelections, uploading = true)
+            vm::cancelCloudUploadConflict, { selections, metered ->
+                cloudTask { vm.resolveCloudUploadSelections(selections, metered) }
+            }, uploading = true)
         else if (vm.pendingCloudRestore != null) CloudRestoreDialog(vm.cloudRestoreConflicts, vm.meteredNetwork, vm.cloudBusy,
-            vm::cancelCloudRestore, vm::resolveCloudRestoreSelections)
+            vm::cancelCloudRestore, { selections, metered ->
+                cloudTask { vm.resolveCloudRestoreSelections(selections, metered) }
+            })
         if (showChapterRules) {
             ChapterRulesDialog(state.settings.chapterRules, state.settings.activeChapterRuleId,
                 onDismiss = { showChapterRules = false }, onSavePreset = vm::saveChapterRulePreset,

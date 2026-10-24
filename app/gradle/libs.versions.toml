@@ -1,0 +1,42 @@
+[versions]
+agp = "9.4.0"
+kotlin = "2.4.21"
+compose-bom = "2026.09.00"
+activity = "1.10.1"
+lifecycle = "2.11.0"
+coroutines = "1.10.2"
+work = "2.10.1"
+readium = "3.4.0"
+pdf = "1.0.0-beta01"
+desugar = "2.1.5"
+
+[libraries]
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+readium-shared = { module = "org.readium.kotlin-toolkit:readium-shared", version.ref = "readium" }
+readium-streamer = { module = "org.readium.kotlin-toolkit:readium-streamer", version.ref = "readium" }
+readium-reflowable = { module = "org.readium.kotlin-toolkit:readium-navigator-web-reflowable", version.ref = "readium" }
+readium-fixed = { module = "org.readium.kotlin-toolkit:readium-navigator-web-fixedlayout", version.ref = "readium" }
+pdf-compose = { module = "androidx.pdf:pdf-compose", version.ref = "pdf" }
+pdf-service = { module = "androidx.pdf:pdf-document-service", version.ref = "pdf" }
+desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }
+
+androidx-activity-activity-compose = { module = "androidx.activity:activity-compose", version = "1.10.1" }
+androidx-lifecycle-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version = "2.11.0" }
+androidx-lifecycle-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version = "2.11.0" }
+androidx-exifinterface-exifinterface = { module = "androidx.exifinterface:exifinterface", version = "1.4.1" }
+org-jetbrains-kotlinx-kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version = "1.10.2" }
+androidx-work-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version = "2.10.1" }
+com-squareup-okhttp3-okhttp = { module = "com.squareup.okhttp3:okhttp", version = "4.12.0" }
+com-tom-roush-pdfbox-android = { module = "com.tom-roush:pdfbox-android", version = "2.0.27.0" }
+junit-junit = { module = "junit:junit", version = "4.13.2" }
+org-robolectric-robolectric = { module = "org.robolectric:robolectric", version = "4.15.1" }
+androidx-test-ext-junit = { module = "androidx.test.ext:junit", version = "1.2.1" }
+androidx-test-espresso-espresso-core = { module = "androidx.test.espresso:espresso-core", version = "3.6.1" }
+org-json-json = { module = "org.json:json", version = "20240303" }
+org-jsoup-jsoup = { module = "org.jsoup:jsoup", version = "1.18.3" }
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

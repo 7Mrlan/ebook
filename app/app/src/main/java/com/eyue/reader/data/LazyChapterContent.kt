@@ -19,6 +19,23 @@ private val chapterContentLocks = Array(32) { Mutex() }
 /** Plain text is immutable; deferred CSS projection can never move notes or saved reading offsets. */
 suspend fun loadChapterContent(context: Context, book: Book, chapterIndex: Int): PreparedChapter = withContext(Dispatchers.IO) {
     val chapter = book.chapters[chapterIndex]
+    if (chapter.publicationHref != null) {
+        val path = chapter.textPath ?: File(context.filesDir, "books/${book.id}/speech/chapter-$chapterIndex.txt").absolutePath
+        val lock = chapterContentLocks[(path.hashCode() and Int.MAX_VALUE) % chapterContentLocks.size]
+        return@withContext lock.withLock {
+            val target = File(path)
+            // Imported originals and their rendition are immutable; the book content generation owns this speech cache.
+            val text = if (target.isFile) target.readText() else {
+                val source = book.renditionPath ?: book.sourcePath
+                    ?: throw java.io.IOException("缺少原始出版物，旧阅读数据已保留")
+                val extracted = com.eyue.reader.engine.ReadiumEngine.extractText(context, File(source), chapterIndex)
+                currentCoroutineContext().ensureActive()
+                writeChapterAtomic(AtomicFile(target), extracted)
+                extracted
+            }
+            PreparedChapter(chapter.copy(characterCount = text.length), text)
+        }
+    }
     val sourcePath = chapter.lazySourcePath
     if (sourcePath == null) return@withContext PreparedChapter(chapter, chapter.textPath?.let { File(it).readText() }.orEmpty())
     val lock = chapterContentLocks[(sourcePath.hashCode() and Int.MAX_VALUE) % chapterContentLocks.size]
@@ -95,7 +112,8 @@ private fun chapterTextHash(file: File, checkActive: () -> Unit): String {
 /** Backup stores fully prepared text/styles/assets, so restored books need no source manifests. */
 internal suspend fun materializeCloudBook(context: Context, book: Book): Book = book.copy(chapters =
     book.chapters.mapIndexed { index, chapter ->
-        if (chapter.lazySourcePath == null) chapter else loadChapterContent(context, book, index).chapter.copy(lazySourcePath = null)
+        if (chapter.publicationHref != null) chapter.copy(textPath = null, lazySourcePath = null, characterCount = -1)
+        else if (chapter.lazySourcePath == null) chapter else loadChapterContent(context, book, index).chapter.copy(lazySourcePath = null)
     })
 
 private fun writeChapterAtomic(file: AtomicFile, text: String) {

@@ -20,7 +20,7 @@ internal fun mergeCloudBookInformation(state: LibraryState, books: List<Book>, a
     val restored = books.distinctBy { it.id }.filter { existing[it.id]?.cloudOnly != false }.map { book ->
         val (updatedGroups, groupId) = cloudGroup(groups, incomingGroups.find { it.id == book.groupId && it.mode == book.mode }, book.mode)
         groups = updatedGroups
-        book.copy(cloudOnly = true, cloudEnabled = true, sourcePath = null, sourceUri = null, sourceLinked = false,
+        book.copy(cloudOnly = true, cloudEnabled = true, sourcePath = null, sourceUri = null, sourceLinked = false, renditionPath = null,
             groupId = groupId, chapters = book.chapters.map { chapter ->
                 chapter.copy(textPath = null, lazySourcePath = null, sourceStyles = emptyList(), inlineImages = emptyList(),
                     pages = chapter.pages.map { it.copy(path = "", textPath = null) })

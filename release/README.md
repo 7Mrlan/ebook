@@ -2,17 +2,15 @@
 
 <img src="assets/E阅图标.png" width="88" alt="E阅图标" />
 
-一款面向 Android 8.0 及以上设备的本地小说与漫画阅读器，支持看书、听书、阅读标注和个人网盘备份。
+当前设计验收版为 **2.0.0-rc.1 / Android 9.0+**，未完成稳定验收；[已知限制与设计者验收](../docs/performance/2026-10-23-modern-engines.md)。以下完整功能介绍包含旧版链路能力，新引擎的迁移范围以该文档为准。
+
+一款面向 Android 9.0 及以上设备的本地小说与漫画阅读器，支持看书、听书、阅读标注和个人网盘备份。
 
 开发目录与入口见 [仓库导航](../README.md)，版本变化见 [更新记录](CHANGELOG.md)。Android 安装包存放于 [android/](android/)，Windows 安装包目录为 [windows/](windows/)。
 
 ## 下载方式
 
-| 渠道 | 下载链接 | 提取码 |
-| --- | --- | --- |
-| 百度网盘 | [点击下载](https://pan.baidu.com/s/1Ra3NehKhPxP38xkFAlxkdA?pwd=READ) | `READ` |
-| 夸克网盘 | [点击下载](https://pan.quark.cn/s/ec7ea60343d1) | `sQdT` |
-| GitHub Releases | [查看版本与安装包](https://github.com/byonesheart/ERead/releases) | 无 |
+先在浏览器登录自己的 GitHub 账号，再从 [GitHub Releases](https://github.com/7Mrlan/ebook/releases/latest) 下载最新正式签名 APK。软件内「关于 → 检查更新」和「更新日志」连接同一仓库。
 
 下载 APK 后安装即可使用。
 
@@ -52,17 +50,10 @@
 
 更多功能请自行体验。
 
-## 作者交流
+## 项目与反馈
 
-作者：**byonesheart**
+- [GitHub 仓库](https://github.com/7Mrlan/ebook)
+- [问题反馈](https://github.com/7Mrlan/ebook/issues)
+- [自动发布与签名配置](docs/github-publish.md)
 
-- [GitHub 仓库 · ERead](https://github.com/byonesheart/ERead)
-- [B站 · ByOnesHeart](https://space.bilibili.com/481766725)
-- [问题反馈 · GitHub Issues](https://github.com/byonesheart/ERead/issues)
-- [QQ群 · E阅交流（538262088）](https://qun.qq.com/universal-share/share?ac=1&authKey=uDvL1dKO4N9Ml3frBbU53mJkECbDfdfOzcEXej2d1tWiP%2BXUQBnNFRCVLGmvmDd8&busi_data=eyJncm91cENvZGUiOiI1MzgyNjIwODgiLCJ0b2tlbiI6IjNZTDVoWmg5c3h4a1lhQXNoNDBrNC9wemRqanhCSk1YWHFYQjUwVzZrQ2hOZk81VHY1Uk9YVmhmZlRmWGdzd0IiLCJ1aW4iOiIzNjE1NDMwODM2In0%3D&data=XZA8m6dBfhaiQ7ZIeOmEyzUudX0Mt1VFSoJmaaCRZ1Pi2LJXFNcyb_Bnl5WHVtRVG5tfe5M7jWEht6EDL8BY8g&svctype=4&tempid=h5_group_info)
-
-如果觉得好用，可以给我点个免费的赞吗？
-
-**打赏完全自愿，不影响软件功能。**
-
-<img src="assets/support_wechat.png" width="360" alt="微信赞赏码" />
+上游来源和版权声明见仓库许可证及软件内「开源相关」。

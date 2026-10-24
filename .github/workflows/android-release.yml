@@ -1,0 +1,178 @@
+name: Android Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'scripts/**'
+      - '.github/workflows/android-release.yml'
+      - 'release/CHANGELOG.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == '7Mrlan/ebook' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reject superseded source commits
+        run: |
+          git fetch origin main
+          bash scripts/check-release-source.sh "$GITHUB_SHA" origin/main
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk=$(sed -n 's/.*compileSdk = \([0-9]*\).*/\1/p' app/app/build.gradle.kts)
+          sdkmanager --list > "$RUNNER_TEMP/sdk-packages.txt"
+          platform=$(awk -v sdk="$sdk" '$1 == "platforms;android-"sdk || $1 == "platforms;android-"sdk".0" {print $1; exit}' "$RUNNER_TEMP/sdk-packages.txt")
+          test -n "$platform"
+          sdkmanager "$platform" 'build-tools;35.0.0'
+          if [[ -f app/reader-mobi/build.gradle.kts ]]; then
+            ndk=$(sed -n 's/.*ndkVersion = "\([^"]*\)".*/\1/p' app/reader-mobi/build.gradle.kts)
+            sdkmanager "ndk;$ndk" 'cmake;3.22.1'
+          fi
+      - name: Restore production signing identity
+        env:
+          KEYSTORE: ${{ secrets.EREAD_KEYSTORE_BASE64 }}
+          SIGNING_PROPERTIES: ${{ secrets.EREAD_SIGNING_PROPERTIES_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, re
+          from pathlib import Path
+          folder = Path(os.environ['RUNNER_TEMP']) / 'eread-signing'
+          folder.mkdir(mode=0o700)
+          if not os.environ['KEYSTORE'] or not os.environ['SIGNING_PROPERTIES']:
+              raise SystemExit('Configure EREAD_KEYSTORE_BASE64 and EREAD_SIGNING_PROPERTIES_BASE64 secrets first')
+          key = folder / 'production.p12'
+          key.write_bytes(base64.b64decode(os.environ['KEYSTORE'], validate=True))
+          props = base64.b64decode(os.environ['SIGNING_PROPERTIES'], validate=True).decode()
+          props, count = re.subn(r'^storeFile=.*$', f'storeFile={key}', props, flags=re.M)
+          if count != 1:
+              raise SystemExit('Signing properties must define storeFile exactly once')
+          config = folder / 'release.properties'
+          config.write_text(props)
+          key.chmod(0o600)
+          config.chmod(0o600)
+          with open(os.environ['GITHUB_ENV'], 'a') as out:
+              out.write(f'EREAD_SIGNING_PROPERTIES={config}\n')
+          PY
+      - name: Prepare release version and notes
+        id: metadata
+        run: |
+          set -euo pipefail
+          mkdir -p dist previous
+          # Fail on API/network errors; only an actual absent release is a bootstrap case.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > previous/all-releases.json
+          jq '[.[] | select(.draft == false and .prerelease == false)]' previous/all-releases.json > previous/releases.json
+          if jq -e 'length > 0 and any(.[0].assets[]; .name == "update.json")' previous/releases.json >/dev/null; then
+            tag=$(jq -r '.[0].tag_name' previous/releases.json)
+            gh release download "$tag" --pattern update.json --dir previous
+          else
+            cp update.json previous/update.json
+          fi
+          # Failed drafts reserve their number so a different commit never reuses their tag.
+          reserved_code=$(jq '[.[] | .tag_name | capture("\\+build\\.(?<code>[0-9]+)$") | .code | tonumber] | max // 0' previous/all-releases.json)
+          jq --argjson reserved "$reserved_code" '. + {reservedVersionCode: $reserved}' previous/update.json > previous/with-reservations.json
+          mv previous/with-reservations.json previous/update.json
+          printf '本次代码更新：\n\n' > dist/notes.md
+          previous_tag=$(jq -r '.[0].tag_name // empty' previous/releases.json)
+          if [[ -n "$previous_tag" ]] && git rev-parse --verify "refs/tags/$previous_tag" >/dev/null 2>&1; then
+            git log "$previous_tag..$GITHUB_SHA" --pretty=format:'- %s' >> dist/notes.md
+          else
+            git log -10 --pretty=format:'- %s' >> dist/notes.md
+          fi
+          printf '\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n' >> dist/notes.md
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          python3 scripts/prepare-release.py --previous previous/update.json --notes dist/notes.md
+      - name: Verify update behavior and build signed APK
+        env:
+          VERSION_CODE: ${{ steps.metadata.outputs.code }}
+          VERSION_NAME: ${{ steps.metadata.outputs.version }}
+        working-directory: app
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --tests '*AppUpdateClientRobolectricTest' --tests '*SettingsNavigationRobolectricTest' :app:assembleRelease \
+            -PreleaseVersionCode="$VERSION_CODE" -PreleaseVersionName="$VERSION_NAME" --console=plain
+      - name: Verify certificate and package metadata
+        env:
+          APK_NAME: ${{ steps.metadata.outputs.apk }}
+        run: |
+          set -euo pipefail
+          cp app/app/build/outputs/apk/release/app-release.apk "dist/$APK_NAME"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "dist/$APK_NAME" > dist/signature.txt
+          grep -F 'certificate SHA-256 digest: d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2' dist/signature.txt
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          expected = json.loads(Path('dist/update.json').read_text())
+          apk = 'dist/' + os.environ['APK_NAME']
+          badging = subprocess.check_output([os.environ['ANDROID_HOME'] + '/build-tools/35.0.0/aapt', 'dump', 'badging', apk], text=True)
+          assert "package: name='com.eyue.reader'" in badging
+          assert f"versionCode='{expected['versionCode']}'" in badging
+          assert f"versionName='{expected['versionName']}'" in badging
+          assert 'application-debuggable' not in badging
+          PY
+          (cd dist && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
+      - name: Publish complete GitHub Release
+        env:
+          RELEASE_TAG: ${{ steps.metadata.outputs.tag }}
+          VERSION_NAME: ${{ steps.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Recheck after building, allowing only changes outside release inputs.
+          git fetch origin main
+          bash scripts/check-release-source.sh "$GITHUB_SHA" origin/main
+          # Drafts keep partially uploaded assets out of the public update flow.
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+            test "$(gh release view "$RELEASE_TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          else
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --draft \
+              --title "ERead $VERSION_NAME" --notes-file dist/notes.md
+          fi
+          gh release upload "$RELEASE_TAG" dist/*.apk dist/*.sha256 dist/update.json --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --latest
+      - name: Point manual update checks at the published APK
+        run: |
+          set -euo pipefail
+          cp dist/update.json "$RUNNER_TEMP/published-update.json"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B publish-update origin/main
+            cp "$RUNNER_TEMP/published-update.json" update.json
+            cp "$RUNNER_TEMP/published-update.json" release/update.json
+            git add update.json release/update.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "chore: point update manifest at published release"
+            if git push origin HEAD:main; then exit 0; fi
+          done
+          echo 'Release published, but update manifest synchronization failed; run the workflow again from current main.' >&2
+          exit 1
+      - name: Remove signing files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/eread-signing"

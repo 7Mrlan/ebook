@@ -84,7 +84,8 @@ internal class EbookSourceWriteback private constructor(
     }
 
     companion object {
-        fun source(book: Book): String = book.sourceUri ?: book.sourcePath ?: throw IOException("原文件不存在，请重新选择")
+        fun source(book: Book): String = (if (book.sourceLinked) book.sourceUri ?: book.sourcePath else book.sourcePath ?: book.sourceUri)
+            ?: throw IOException("原文件不存在，请重新选择")
 
         fun requireWritable(context: Context, source: String) {
             try {
@@ -106,6 +107,9 @@ internal class EbookSourceWriteback private constructor(
                     onProgress: (String, Float) -> Unit = { _, _ -> },
                     checkActive: () -> Unit = {}): EbookSourceWriteback {
             checkActive()
+            require(before.format != BookFormat.MOBI || before.sourceSha256 == null) {
+                "MOBI 原文件保持只读；现有修改与批注已保留，请导出副本后编辑"
+            }
             val progress = Progress(onProgress)
             progress.report("读取原文件", 0f)
             val source = source(before)

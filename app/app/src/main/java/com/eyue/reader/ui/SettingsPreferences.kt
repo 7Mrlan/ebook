@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 
 private enum class SettingsPage(val title: String) {
     SPEECH("朗读引擎"), CLOUD("WebDAV 备份与还原"), CACHE("清理缓存"),
-    FEEDBACK("问题反馈"), ABOUT("关于"), AUTHOR("作者"),
+    FEEDBACK("问题反馈"), ABOUT("关于"),
     PRIVACY("隐私政策"), TERMS("用户协议"), OPEN_SOURCE("开源相关"), CHANGELOG("更新日志")
 }
 
@@ -172,13 +172,12 @@ private enum class SettingsPage(val title: String) {
                         AboutIntro(onCheckUpdate, onOpenChangelog = { open(SettingsPage.CHANGELOG) })
                     }
                     SettingsCard {
-                        listOf(SettingsPage.AUTHOR, SettingsPage.PRIVACY, SettingsPage.TERMS, SettingsPage.OPEN_SOURCE).forEachIndexed { index, destination ->
+                        listOf(SettingsPage.PRIVACY, SettingsPage.TERMS, SettingsPage.OPEN_SOURCE).forEachIndexed { index, destination ->
                             if (index > 0) SettingsSeparator()
                             SettingsLink(Icons.Outlined.ChevronRight, destination.title, "", "settings_about_${destination.name.lowercase()}", { open(destination) })
                         }
                     }
                 }
-                SettingsPage.AUTHOR -> AuthorContent()
                 SettingsPage.FEEDBACK -> FeedbackContent()
                 SettingsPage.PRIVACY -> LegalDocumentContent("privacy")
                 SettingsPage.TERMS -> LegalDocumentContent("terms")

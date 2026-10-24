@@ -55,3 +55,11 @@ PDFBox 内置 Liberation Sans Regular 2.1.5 字体，版权归 Google Corporatio
 Gradle / Android Gradle Plugin、JUnit、Robolectric、Espresso 等仅用于构建或测试的工具，不作为正式安装包内的功能组件列出。Android 平台提供的 PDF 渲染、系统 TTS、媒体控制与 Keystore 能力由系统实现，不单独随本软件分发系统引擎。
 
 感谢各开源项目及其贡献者。下方提供项目许可证原文、PDFBox 与 OkHttp 上游声明、字体许可证及运行时依赖清单，便于离线查阅；文件内的版权和许可文本保留原文。
+
+
+## 2.0 阅读引擎
+
+- Readium Kotlin Toolkit 3.4.0 与 Readium CSS：Readium Foundation，BSD-3-Clause；来源 https://github.com/readium/kotlin-toolkit 。保留原书资源，使用官方 Maven Central 模块。
+- AndroidX PDF 1.0.0-beta01：Android Open Source Project，Apache-2.0；来源 https://developer.android.com/jetpack/androidx/releases/pdf 。
+- libmobi 0.12：LGPL-3.0；独立 `libmobi.so` 与 JNI 模块，源码和授权见 `app/reader-mobi/`，随包保留完整许可证，不提供 DRM 解密。
+- jsoup 1.18.3：MIT；用于内部 EPUB 资源与引用规范化，来源 https://jsoup.org/ 。

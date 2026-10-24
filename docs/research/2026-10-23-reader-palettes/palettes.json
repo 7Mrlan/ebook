@@ -1,0 +1,39 @@
+{
+  "date": "2026-10-23",
+  "status": "research-proposal-not-implemented",
+  "metric": "WCAG 2.2 sRGB nominal contrast; not a comfort score",
+  "sample": [
+    "雨停以后，窗外的树叶仍在轻轻摇动。远处传来一阵脚步声，沿着安静的长街，慢慢走进傍晚的灯光里。",
+    "他把书翻回刚才的一页，没有急着往下读。纸上的文字像一条缓缓流过的小河，每一次停顿，都能看见不同的风景。",
+    "夜色渐深，屋里只剩下翻书的声音。有些故事并不需要匆忙读完，只要留下一点时间，让那些平常的句子慢慢变得清楚。"
+  ],
+  "palettes": [
+    {"id":"white","name":"纯白","status":"preserve","background":"#FFFFFF","foreground":"#17241F","reason":"保留当前行为；此处正文仅展示清简日间应用主题，不重新定义现有纯白。"},
+    {"id":"paper-white","name":"纸白","status":"preserve","background":"#F8FAF9","foreground":"#17241F","reason":"保留当前行为；此处仅展示清简日间，当前纸白跟随应用主题，并非固定的纸色。"},
+    {"id":"current-green","name":"现有护眼 · 清简","status":"baseline","background":"#E5EBD9","foreground":"#17241F","reason":"当前 ReaderScreen 的绿色背景，正文跟随清简主题。"},
+    {"id":"current-night","name":"现有夜间 · 清简","status":"baseline","background":"#121C18","foreground":"#EEF6F0","reason":"当前清简夜间的应用主题色；不是用户图二的中性炭灰。"},
+    {"id":"parchment","name":"羊皮","status":"recommend","background":"#ECE1CB","foreground":"#625135","clearForeground":"#55462F","reason":"最贴近图三。暖米纸与棕墨成对，和近白的纸白区分明显。优先保留参考图的柔和原貌。","origin":"用户图三 JPEG 主色近似取样；Firefox/Foliate Sepia 提供同类成对设计参照。"},
+    {"id":"sage","name":"雾绿","status":"recommend","background":"#D8E2D0","foreground":"#3C4839","reason":"重做现有护眼。降低图一的鲜亮黄绿感，配深灰绿正文；不以护眼功效命名。","origin":"参考 Foliate Grass 的低饱和绿底与同色系深墨方法；此 HEX 配对为本次设计候选。"},
+    {"id":"gray","name":"雾灰","status":"recommend","background":"#DCDCDC","foreground":"#404040","reason":"为不喜欢黄底或绿底的人提供中性灰纸；比纸白明显更灰，但保留深字浅底。","origin":"参考 Foliate Gray；本次调暗底色并把正文从近黑改为深灰，属于设计取舍。"},
+    {"id":"warm-night","name":"暖夜","status":"recommend","background":"#333333","foreground":"#B4ADA3","clearForeground":"#CEC6B9","reason":"最贴近图二。中性炭灰底配暖米灰正文；避免应用主题的偏绿深底与偏白正文改变阅读观感。","origin":"用户图二 JPEG 主色近似取样；Foliate Gray/Gruvbox 为成熟实现参照。"},
+    {"id":"mist-blue","name":"雾蓝","status":"reserve","background":"#DCE3E8","foreground":"#36434D","reason":"冷调浅纸备选。和暖纸不同，但与雾灰用途重叠，暂不占正式预设。","origin":"参考 Foliate Sky/Nord 的冷调方向；具体配对为本次设计候选。"},
+    {"id":"ink-night","name":"墨夜","status":"reserve","background":"#191B1C","foreground":"#A8ADAB","reason":"近黑低亮度底备选。名义背景相对亮度比暖夜低，是否有必要独立存在需与手机亮度设置一起判断。","origin":"本次设计候选；不是任何研究验证的最佳夜间色。"}
+  ],
+  "referenceSamples": [
+    {"image":1,"background":"#CEEABA","foreground":"#30362C","note":"正文候选主色之一；JPEG 抗锯齿和压缩产生多个近似色，非原应用精确设置。"},
+    {"image":2,"background":"#333333","foreground":"#B4ADA3","note":"中央正文区域主色，近似值。"},
+    {"image":3,"background":"#ECE1CB","foreground":"#625135","note":"下半页正文区域主色，近似值。"}
+  ],
+  "sourcePairs": [
+    {"name":"Firefox Sepia","background":"#F4ECD8","foreground":"#5B4636","url":"https://github.com/mozilla-firefox/firefox/blob/main/toolkit/themes/shared/aboutReader.css#L74-L80"},
+    {"name":"Foliate Sepia light","background":"#F1E8D0","foreground":"#5B4636","url":"https://github.com/johnfactotum/foliate/blob/gtk4/src/themes.js#L15-L19"},
+    {"name":"Foliate Grass light","background":"#D7DBBD","foreground":"#232C16","url":"https://github.com/johnfactotum/foliate/blob/gtk4/src/themes.js#L20-L24"},
+    {"name":"Foliate Gray light","background":"#E0E0E0","foreground":"#222222","url":"https://github.com/johnfactotum/foliate/blob/gtk4/src/themes.js#L10-L14"},
+    {"name":"Foliate Gray dark","background":"#444444","foreground":"#C6C6C6","url":"https://github.com/johnfactotum/foliate/blob/gtk4/src/themes.js#L10-L14"},
+    {"name":"Foliate Gruvbox dark","background":"#282828","foreground":"#EBDBB2","url":"https://github.com/johnfactotum/foliate/blob/gtk4/src/themes.js#L40-L44"},
+    {"name":"Foliate Nord dark","background":"#2E3440","foreground":"#D8DEE9","url":"https://github.com/johnfactotum/foliate/blob/gtk4/src/themes.js#L45-L49"},
+    {"name":"Solarized original light","background":"#FDF6E3","foreground":"#657B83","url":"https://ethanschoonover.com/solarized/"},
+    {"name":"Solarized original dark","background":"#002B36","foreground":"#839496","url":"https://ethanschoonover.com/solarized/"},
+    {"name":"Everforest medium dark","background":"#2D353B","foreground":"#D3C6AA","url":"https://github.com/sainnhe/everforest/blob/master/palette.md"}
+  ]
+}

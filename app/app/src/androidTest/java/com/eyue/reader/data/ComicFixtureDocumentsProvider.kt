@@ -88,13 +88,13 @@ class ComicFixtureDocumentsProvider : DocumentsProvider() {
         val columns = projection ?: arrayOf(DocumentsContract.Root.COLUMN_ROOT_ID, DocumentsContract.Root.COLUMN_DOCUMENT_ID,
             DocumentsContract.Root.COLUMN_TITLE, DocumentsContract.Root.COLUMN_FLAGS)
         return MatrixCursor(columns).apply {
-            addRow(columns.map { when (it) {
+            addRow(columns.map<String, Any?> { when (it) {
                 DocumentsContract.Root.COLUMN_ROOT_ID -> "fixture"
                 DocumentsContract.Root.COLUMN_DOCUMENT_ID -> "root"
                 DocumentsContract.Root.COLUMN_TITLE -> "漫画测试"
                 DocumentsContract.Root.COLUMN_FLAGS -> DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD
                 else -> null
-            } }.toTypedArray())
+            } }.toTypedArray<Any?>())
         }
     }
 
@@ -133,14 +133,14 @@ class ComicFixtureDocumentsProvider : DocumentsProvider() {
             DocumentsContract.Document.COLUMN_FLAGS, DocumentsContract.Document.COLUMN_SIZE)
         return MatrixCursor(columns).apply {
             values.forEach { node ->
-                addRow(columns.map { when (it) {
+                addRow(columns.map<String, Any?> { when (it) {
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID -> node.id
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME -> if (opaque) "opaque-file" else node.name
                     DocumentsContract.Document.COLUMN_MIME_TYPE -> if (opaque) "" else node.mime
                     DocumentsContract.Document.COLUMN_FLAGS -> if (node.file == null && node.mime !in setOf("inode/directory", "resource/folder")) DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE else 0
                     DocumentsContract.Document.COLUMN_SIZE -> node.file?.length() ?: 0L
                     else -> null
-                } }.toTypedArray())
+                } }.toTypedArray<Any?>())
             }
         }
     }

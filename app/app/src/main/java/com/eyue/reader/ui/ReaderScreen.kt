@@ -132,8 +132,15 @@ internal fun ReaderScreen(
     tabletDualPage: Boolean = false,
     hasUnsavedText: Boolean = false,
     saveProgress: com.eyue.reader.data.BookSaveProgress? = null,
-    onSaveText: () -> Unit = {}
+    onSaveText: () -> Unit = {},
+    onReaderAnchor: (String) -> Unit = {}
 ) {
+    if (book.format in setOf(BookFormat.EPUB, BookFormat.MOBI, BookFormat.PDF) && !book.hasTextEdits &&
+        (book.sourcePath != null || book.sourceUri != null)) {
+        EngineReaderScreen(book, settings, annotations, onClose, onReaderAnchor, onSettings,
+            onAddAnnotation, onDeleteAnnotation, onImportFont, onImportBackground, onSpeechSettings, volumeEvents)
+        return
+    }
     val context = LocalContext.current
     val requestedSettings = settings
     // Compact settings remains composed underneath the font dialog. Both surfaces

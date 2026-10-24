@@ -1,0 +1,188 @@
+[
+  {
+    "group": "palettes",
+    "name": "纯白",
+    "contrast": 16.0481,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 1.0
+  },
+  {
+    "group": "palettes",
+    "name": "纸白",
+    "contrast": 15.3094,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.951672
+  },
+  {
+    "group": "palettes",
+    "name": "现有护眼 · 清简",
+    "contrast": 13.157,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.810844
+  },
+  {
+    "group": "palettes",
+    "name": "现有夜间 · 清简",
+    "contrast": 15.8306,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.010251
+  },
+  {
+    "group": "palettes",
+    "name": "羊皮",
+    "contrast": 5.8955,
+    "AA_normal_text": true,
+    "AAA_normal_text": false,
+    "background_relative_luminance": 0.759951,
+    "clear_contrast": 7.0327
+  },
+  {
+    "group": "palettes",
+    "name": "雾绿",
+    "contrast": 7.2121,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.735457
+  },
+  {
+    "group": "palettes",
+    "name": "雾灰",
+    "contrast": 7.561,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.715694
+  },
+  {
+    "group": "palettes",
+    "name": "暖夜",
+    "contrast": 5.6838,
+    "AA_normal_text": true,
+    "AAA_normal_text": false,
+    "background_relative_luminance": 0.033105,
+    "clear_contrast": 7.462
+  },
+  {
+    "group": "palettes",
+    "name": "雾蓝",
+    "contrast": 7.836,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.7598
+  },
+  {
+    "group": "palettes",
+    "name": "墨夜",
+    "contrast": 7.5979,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.010744
+  },
+  {
+    "group": "referenceSamples",
+    "name": 1,
+    "contrast": 9.5297,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.755126
+  },
+  {
+    "group": "referenceSamples",
+    "name": 2,
+    "contrast": 5.6838,
+    "AA_normal_text": true,
+    "AAA_normal_text": false,
+    "background_relative_luminance": 0.033105
+  },
+  {
+    "group": "referenceSamples",
+    "name": 3,
+    "contrast": 5.8955,
+    "AA_normal_text": true,
+    "AAA_normal_text": false,
+    "background_relative_luminance": 0.759951
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Firefox Sepia",
+    "contrast": 7.5127,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.841819
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Foliate Sepia light",
+    "contrast": 7.242,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.809681
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Foliate Grass light",
+    "contrast": 10.2242,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.687842
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Foliate Gray light",
+    "contrast": 12.0523,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.745404
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Foliate Gray dark",
+    "contrast": 5.702,
+    "AA_normal_text": true,
+    "AAA_normal_text": false,
+    "background_relative_luminance": 0.057805
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Foliate Gruvbox dark",
+    "contrast": 10.7471,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.021219
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Foliate Nord dark",
+    "contrast": 9.2452,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.03407
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Solarized original light",
+    "contrast": 4.1296,
+    "AA_normal_text": false,
+    "AAA_normal_text": false,
+    "background_relative_luminance": 0.923402
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Solarized original dark",
+    "contrast": 4.7479,
+    "AA_normal_text": true,
+    "AAA_normal_text": false,
+    "background_relative_luminance": 0.019941
+  },
+  {
+    "group": "sourcePairs",
+    "name": "Everforest medium dark",
+    "contrast": 7.3801,
+    "AA_normal_text": true,
+    "AAA_normal_text": true,
+    "background_relative_luminance": 0.034199
+  }
+]

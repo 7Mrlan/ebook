@@ -2,9 +2,11 @@
 
 <img src="release/assets/E阅图标.png" width="88" alt="E阅图标" />
 
+当前提供 [2.0.0-rc.1 设计验收说明](docs/performance/2026-10-23-modern-engines.md)，设备验收由设计者负责。
+
 一款本地小说与漫画阅读器，现有 Android 版支持看书、听书、阅读标注和个人 WebDAV 备份。
 
-[下载与软件介绍](release/README.md) · [更新记录](release/CHANGELOG.md) · [GitHub Releases](https://github.com/byonesheart/ERead/releases)
+[下载与软件介绍](release/README.md) · [更新记录](release/CHANGELOG.md) · [GitHub Releases](https://github.com/7Mrlan/ebook/releases)
 
 ## 项目目录
 

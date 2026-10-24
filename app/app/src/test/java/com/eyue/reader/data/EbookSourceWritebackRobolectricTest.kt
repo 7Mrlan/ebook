@@ -299,7 +299,19 @@ class EbookSourceWritebackRobolectricTest {
         assertTrue(EpubArchive.read(source).sections.first().html.contains("修改正文"))
     }
 
-    @Test fun importedLazyEpubAndMobiKeepEditsInSavedCacheSourceAndCloudRoundTrip() = runBlocking {
+    @Test fun modernMobiOriginalCannotBeOverwrittenByLegacyEditor() {
+        val source = File(root, "immutable.mobi").apply { writeText("original source") }
+        val before = source.readBytes()
+        val book = Book(title = "只读原文件", format = BookFormat.MOBI, mode = LibraryMode.NOVEL,
+            chapters = emptyList(), sourcePath = source.absolutePath, sourceSha256 = "a".repeat(64))
+        try {
+            EbookSourceWriteback.prepare(context, book, book, folder("immutable-attempt"))
+            fail("Modern imports must preserve their immutable MOBI original")
+        } catch (expected: IllegalArgumentException) { assertTrue(expected.message!!.contains("只读")) }
+        assertArrayEquals(before, source.readBytes())
+    }
+
+    @Test fun legacyLazyEpubAndMobiCachesKeepEditsInSavedCacheSourceAndCloudRoundTrip() = runBlocking {
         val epub = File(root, "lazy.epub").apply {
             ZipOutputStream(outputStream()).use { zip ->
                 val entries = mapOf(
@@ -310,12 +322,15 @@ class EbookSourceWritebackRobolectricTest {
                 entries.forEach { (name, value) -> zip.putNextEntry(ZipEntry(name)); zip.write(value.toByteArray()); zip.closeEntry() }
             }
         }
-        val method = DocumentImporter::class.java.getDeclaredMethod("importEpub", File::class.java, File::class.java,
-            String::class.java, String::class.java, LibraryMode::class.java).apply { isAccessible = true }
+        // Reconstruct pre-Readium persisted cache data. New EPUB imports intentionally no longer expose this parser.
         val epubId = UUID.randomUUID().toString()
-        val epubBook = (method.invoke(DocumentImporter(context), epub,
-            File(context.filesDir, "books/$epubId").apply { mkdirs() }, epubId, "lazy", LibraryMode.NOVEL) as Book)
-            .copy(sourcePath = epub.absolutePath)
+        val legacyDirectory = File(context.filesDir, "books/$epubId").apply { mkdirs() }
+        val legacyChapters = EpubArchive.read(epub).sections.mapIndexed { index, section ->
+            val plain = HtmlChapterParser.readPlainWithNotes(section.title, section.html, noteTargets = section.sourceNoteTargets) { null }
+            saveLazyChapter(legacyDirectory, index, plain, section.html, section.css, emptyMap(), section.sourceNoteTargets)
+        }
+        val epubBook = Book(id = epubId, title = "懒加载 EPUB", format = BookFormat.EPUB,
+            mode = LibraryMode.NOVEL, chapters = legacyChapters, sourcePath = epub.absolutePath)
         val mobi = mobiFixture("<body><h1>第一章</h1><p>第一章旧正文</p><h1>第二章</h1><p>第二章保留正文</p></body>", includeCover = false)
         val books = listOf(epubBook, importMobi(mobi))
         val transport = MemoryCloudTransport()

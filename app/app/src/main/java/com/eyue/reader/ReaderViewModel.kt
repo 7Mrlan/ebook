@@ -242,7 +242,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             val loaded = runCatching {
-                val original = withContext(Dispatchers.IO) { repository.load() }
+                val original = withContext(Dispatchers.IO) { StagedDocumentImport.recover(application); repository.load() }
                 val upgraded = importer.upgradeInlineBooks(original)
                 if (upgraded != original) withContext(Dispatchers.IO) {
                     repository.save(upgraded)
@@ -465,10 +465,21 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     val discarded = state.books.filter { it.id in discardedIds }
                     if (discarded.isNotEmpty()) cloudMetadataEpoch++
                     if (activeBookId in discardedIds) close()
-                    state = state.copy(books = state.books.filterNot { it.id in discardedIds } +
-                        if (keepIncoming) listOf(incoming) else emptyList(),
-                        annotations = state.annotations.filterNot { it.bookId in discardedIds })
                     saveJob?.cancel()
+                    saveMutex.withLock {
+                        val candidate = state.copy(books = state.books.filterNot { it.id in discardedIds } +
+                            if (keepIncoming) listOf(incoming) else emptyList(),
+                            annotations = state.annotations.filterNot { it.bookId in discardedIds })
+                        val overrides = pendingPositionOverrides.keys.toSet()
+                        // Publish only after the catalogue owns the resources. A failed AtomicFile write
+                        // leaves both the visible shelf and old annotations intact for subsequent saves.
+                        withContext(Dispatchers.IO) { repository.save(candidate, overrides) }
+                        // Other books/settings may change during IO; merge only this import's affected IDs.
+                        state = state.copy(books = state.books.filterNot { it.id in discardedIds || it.id == incoming.id } +
+                            if (keepIncoming) listOf(incoming) else emptyList(),
+                            annotations = state.annotations.filterNot { it.bookId in discardedIds })
+                        structuralRevision++
+                    }
                     persistNow()
                     withContext(Dispatchers.IO) { discarded.forEach { book ->
                         CloudBackupService(getApplication()).discardPendingUpload(book.id)
@@ -487,7 +498,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun prepareImportedBooks(books: List<Book>): List<String> {
-        val novels = books.filter { it.mode == LibraryMode.NOVEL && it.format in setOf(BookFormat.TXT, BookFormat.EPUB, BookFormat.MOBI) &&
+        val novels = books.filter { it.mode == LibraryMode.NOVEL && it.format == BookFormat.TXT &&
             profileSettings(it.mode).readingMode != ReadingMode.SCROLL }
         if (novels.isEmpty()) return emptyList()
         preparingLayout = true
@@ -675,6 +686,21 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             pendingPositions[id] = ++positionRevision
             scheduleSave()
         }
+    }
+
+    fun engineProgress(bookId: String, anchor: String) {
+        if (bookId != activeBookId) return
+        val book = state.books.find { it.id == bookId } ?: return
+        if (book.readerAnchor == anchor) return
+        val decoded = com.eyue.reader.engine.ReaderAnchor.decode(anchor)
+        if (decoded is com.eyue.reader.engine.ReaderAnchor.Unknown) return
+        val fraction = (decoded as? com.eyue.reader.engine.ReaderAnchor.Publication)?.locator?.let {
+            org.json.JSONObject(it).optJSONObject("locations")?.optDouble("totalProgression", book.progress.toDouble())?.toFloat()
+        } ?: book.progress
+        state = state.copy(books = state.books.map { if (it.id == bookId) it.copy(readerAnchor = anchor,
+            progress = fraction.coerceIn(0f, 1f), lastReadAt = System.currentTimeMillis()) else it })
+        pendingPositions[bookId] = ++positionRevision
+        scheduleSave()
     }
 
     fun settings(settings: ReaderSettings) = applySettings(settings, mode)
@@ -1004,7 +1030,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val target = File(getApplication<Application>().cacheDir,
             "ai-connection-${java.util.UUID.randomUUID()}.${if (config.protocol == SpeechApiProtocol.MIMO) "wav" else "mp3"}")
         try {
-            val result = AiSpeechClient().test(config, target)
+            val result = AiSpeechClient(context = getApplication()).test(config, target)
             return "已生成测试音频，耗时 ${java.lang.String.format(java.util.Locale.ROOT, "%.1f", result.elapsedMillis / 1000.0)} 秒（${(result.audioBytes + 1023) / 1024} KB）"
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { target.delete() }
