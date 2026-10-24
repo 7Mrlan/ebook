@@ -6,10 +6,13 @@ import android.view.PixelCopy
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import com.eyue.reader.data.Book
@@ -105,18 +108,32 @@ internal object ReaderOpenSnapshot {
             }.getOrNull()
         }
 
-    /** Draws the remembered page until the live session takes over; null when nothing usable exists. */
+    /**
+     * True while the remembered page is being read from disk, so callers can paint paper instead of
+     * their loading state for those few milliseconds: showing a loading animation and then swapping it
+     * for a ready page is itself a visible flicker.
+     */
+    private sealed interface RememberedPage {
+        data object Loading : RememberedPage
+        data object Missing : RememberedPage
+        class Ready(val bitmap: Bitmap) : RememberedPage
+    }
+
+    /** Draws the remembered page until the live session takes over; [content] only when none exists. */
     @Composable
     internal fun Placeholder(context: android.content.Context, book: Book, settings: ReaderSettings,
-        visible: Boolean, content: @Composable () -> Unit) {
-        val remembered by produceState<Bitmap?>(null, book.id, settings.fontSize, settings.readingMode,
-            settings.fontName, settings.nightMode, settings.background) {
-            if (visible) value = load(context, book, settings)
+        visible: Boolean, paper: Color, content: @Composable () -> Unit) {
+        // The file name carries the full style fingerprint, so every setting that changes the page must
+        // reload it; keying on a subset would show a page typeset with the previous size or margins.
+        val remembered by produceState<RememberedPage>(RememberedPage.Loading, book.id, styleKey(settings)) {
+            if (visible) value = load(context, book, settings)?.let { RememberedPage.Ready(it) } ?: RememberedPage.Missing
         }
-        val image = remembered
-        if (visible && image != null) {
-            Image(image.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-        } else content()
+        when (val page = remembered) {
+            is RememberedPage.Ready -> Image(page.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds)
+            RememberedPage.Loading -> Box(Modifier.fillMaxSize().background(paper))
+            RememberedPage.Missing -> content()
+        }
     }
 }
 

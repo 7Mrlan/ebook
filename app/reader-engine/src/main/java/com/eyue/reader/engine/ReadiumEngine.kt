@@ -157,6 +157,10 @@ object ReadiumEngine {
             withContext(Dispatchers.IO) { publication.positionsByReadingOrder() }
             val locator = initial?.let { Locator.fromJSON(JSONObject(it.locator)) }
             val fixed = publication.metadata.layout == Layout.FIXED
+            // The contents tree serializes one locator per entry (thousands on a serialized novel). It
+            // used to be built by the session constructor on Main, inside the frame the reader is
+            // already opening on; measure it here while the navigator is still being created.
+            val contents = withContext(Dispatchers.Default) { metadata(publication, originalSha256) }
             return withContext(Dispatchers.Main.immediate) {
                 // Chapter-specific font faces reduce actual font work. The selected family is final
                 // from the first layout, so no second reflow can freeze paging or overwrite its anchor.
@@ -170,7 +174,7 @@ object ReadiumEngine {
                     .createRenditionState(FixedWebPreferences(), locator?.let(::FixedWebGoLocation)).getOrElse {
                         throw ReaderEngineException(ReaderEngineException.Kind.DECODE, it.message)
                     } else null
-                ReadiumSession(publication, reflowable, fixedState, originalSha256, display, style)
+                ReadiumSession(publication, reflowable, fixedState, originalSha256, display, style, contents)
             }
         } catch (error: Throwable) { publication.close(); throw error }
     }
@@ -207,8 +211,8 @@ object ReadiumEngine {
         private val originalSha256: String?,
         private val display: PublicationDisplayBridge,
         initialStyle: ReaderStyle,
+        override val metadata: ReaderMetadata,
     ) : ReaderSession {
-        override val metadata = metadata(publication, originalSha256)
         private val position = MutableStateFlow<ReaderAnchor?>(null)
         override val location = position.asStateFlow()
         private var closed = false

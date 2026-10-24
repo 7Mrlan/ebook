@@ -9,14 +9,18 @@ import kotlin.math.abs
 /**
  * Swipe paging that follows the finger.
  *
- * The previous detector only reported a turn on release, after a hard 8% threshold and a 500 ms
- * long-press veto, so slow or short swipes did nothing and read as dropped touches. Here the drag is
- * reported from the first few pixels, a stationary long press still yields to text selection, and the
- * release decides between committing (distance or fling) and springing back.
+ * One horizontal swipe is one page turn. The reader used to demand a fixed share of the viewport (8%
+ * of the width, later 18%) or a hard fling, and a slow short swipe therefore did nothing at all — which
+ * reads as a dropped touch, not as an intentional refusal. A drag that has left the touch slop and stays
+ * on the reading axis is now a page turn from the moment it is recognised.
+ *
+ * The turn itself starts here rather than on release, so the image that follows the finger can uncover
+ * the page that is already being navigated to. A finger that stays inside the slop stays a tap or a
+ * long-press selection: nothing is captured and nothing is navigated.
  */
 internal suspend fun PointerInputScope.readerEnginePageGestures(
     vertical: Boolean,
-    onStart: () -> Unit,
+    onStart: (forward: Boolean) -> Unit,
     onDrag: (fraction: Float) -> Unit,
     onRelease: (fraction: Float, velocity: Float) -> Unit,
     onCancel: () -> Unit,
@@ -24,14 +28,14 @@ internal suspend fun PointerInputScope.readerEnginePageGestures(
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val extent = (if (vertical) size.height else size.width).toFloat().coerceAtLeast(1f)
-        val slop = viewConfiguration.touchSlop * 2f
+        val slop = viewConfiguration.touchSlop
         var dragging = false
         var settled = false
         var canceled = false
-        var distance = 0f
         var lastPosition = down.position
         var lastTime = down.uptimeMillis
         var velocity = 0f
+        var distance = 0f
         do {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             if (event.changes.count { it.pressed } > 1) canceled = true
@@ -40,11 +44,10 @@ internal suspend fun PointerInputScope.readerEnginePageGestures(
             val primary = if (vertical) delta.y else delta.x
             val cross = if (vertical) delta.x else delta.y
             if (!dragging && !canceled) {
-                // A finger that stays put is selecting text; one that leaves the slop box is a swipe.
                 if (abs(primary) > slop && abs(primary) > abs(cross)) {
                     dragging = true
                     distance = primary
-                    onStart()
+                    onStart(primary < 0f)
                 } else if (change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis &&
                     abs(primary) < slop && abs(cross) < slop) canceled = true
             }

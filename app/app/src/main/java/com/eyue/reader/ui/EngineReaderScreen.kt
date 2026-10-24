@@ -111,10 +111,13 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     DisposableEffect(narrator) { onDispose { narrator.close(); speech.release(); audio.stop() } }
     LaunchedEffect(speechError) { speechError?.let { snack.showSnackbar(it); narrator.clearError() } }
     val motion = LocalAppMotionEnabled.current && !einkMode
-    val turn = remember(book.id) { EnginePageTurn(context.readerActivity()) }
+    val turn = remember(book.id, scope) { EnginePageTurn(context.readerActivity(), scope) }
     fun turnPage(forward: Boolean) {
         operation {
             val session = sessionRef ?: return@operation
+            // The opening layer owns the screen until the live page reports a position; a turn taken
+            // while it is up would animate an image that the reader cannot see yet.
+            if (anchor == null) return@operation
             if (chrome) { chrome = false; withFrameNanos { } }
             if (speechActive) narrator.pause()
             turn.press(session, forward, settings.pageTurnStyle, settings.readingMode == ReadingMode.VERTICAL_PAGED,
@@ -163,6 +166,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         finally { searching = false }
     }
     val session = sessionRef
+    // A swipe made while the live page still opens would otherwise be swallowed. One is remembered and
+    // applied after the opening crossfade, so "instant page" does not cost the first gesture.
+    var pendingTurn by remember(identity) { mutableIntStateOf(0) }
     val entry = session?.entryIndex(anchor) ?: 0
     val progress = session?.progress(anchor) ?: book.progress
     val chapter = session?.metadata?.readingOrder?.getOrNull(entry)?.title.orEmpty()
@@ -204,26 +210,24 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 .then(if (settings.readingMode != ReadingMode.SCROLL && book.format != BookFormat.PDF)
                     Modifier.pointerInput(book.id, settings.readingMode, settings.pageTurnStyle, motion) {
                         val vertical = settings.readingMode == ReadingMode.VERTICAL_PAGED
-                        val animated = motion
                         readerEnginePageGestures(vertical,
-                            onStart = {
+                            // The turn starts with the swipe, not with its release: the navigator needs a
+                            // head start for the image to uncover a real page instead of blank paper.
+                            onStart = { forward ->
                                 if (chrome) chrome = false
                                 if (speechActive) narrator.pause()
-                                scope.launch { turn.beginDrag(settings.pageTurnStyle, vertical) }
+                                val current = sessionRef
+                                if (current != null && anchor != null) turn.beginDrag(current, forward, settings.pageTurnStyle, vertical, motion)
+                                else pendingTurn = if (forward) 1 else -1
                             },
                             onDrag = { fraction -> turn.drag(fraction) },
-                            onRelease = { fraction, velocity ->
-                                val extent = if (vertical) size.height else size.width
-                                // A short but fast flick is a page turn; a long slow drag must also count.
-                                val flick = kotlin.math.abs(velocity) > extent * 1.6f && kotlin.math.abs(fraction) > .03f
-                                val commit = (kotlin.math.abs(fraction) > .18f || flick) && fraction != 0f
-                                scope.launch { turn.endDrag(commit, sessionRef, forward = fraction < 0f, animateExit = animated) }
-                            },
-                            onCancel = { scope.launch { turn.endDrag(false, null, forward = true) } })
+                            onRelease = { _, _ -> scope.launch { turn.endDrag(animateExit = motion) } },
+                            onCancel = { scope.launch { turn.endDrag(animateExit = motion) } })
                     } else Modifier),
                 contentAlignment = Alignment.Center) {
                 DisposableEffect(book.id, settings.readingMode, settings.pageTurnStyle, motion) {
-                    onDispose { scope.launch { turn.endDrag(false, null, forward = true) } }
+                    // Leaving the page mid-drag must not keep an image over the reader that replaces it.
+                    onDispose { turn.abandon() }
                 }
                 ReaderSessionHost(identity, style, { initialStyle ->
                     val saved = book.readerAnchor?.let(ReaderAnchor::decode)
@@ -303,17 +307,41 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     current.Content(Modifier.fillMaxSize())
                 }
                 EnginePageTurnOverlay(turn, background)
-                // EPUB exposes a live, correctly typeset page only after navigation is ready. An old
-                // bitmap can look blurred and cannot respond to paging, so it must not impersonate it.
-                // One loading layer owns the animation; no hidden copy keeps running under live text.
+                // Every format is covered while it opens. The page the reader left is painted at once,
+                // so returning to a book costs no waiting animation; the live page replaces it with a
+                // crossfade once it has reported a position and had frames to compose. Waiting those
+                // frames is what keeps the swap from fading to an empty, not-yet-painted WebView.
+                var livePainted by remember(identity) { mutableStateOf(false) }
+                LaunchedEffect(anchor, passwordNeeded, openFailed, identity) {
+                    // The error text and the password prompt belong to the host under this layer; it must
+                    // step aside for them instead of holding a page image over the message.
+                    if (passwordNeeded || openFailed) { livePainted = true; return@LaunchedEffect }
+                    if (anchor == null) { livePainted = false; return@LaunchedEffect }
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    delay(60)
+                    livePainted = true
+                }
+                LaunchedEffect(livePainted, identity) {
+                    if (!livePainted || passwordNeeded || openFailed) return@LaunchedEffect
+                    delay(240)
+                    val direction = pendingTurn
+                    if (direction == 0) return@LaunchedEffect
+                    pendingTurn = 0
+                    sessionRef?.let { current ->
+                        turn.press(current, direction > 0, settings.pageTurnStyle,
+                            settings.readingMode == ReadingMode.VERTICAL_PAGED, motion)
+                    }
+                }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = anchor == null && !passwordNeeded && !openFailed,
+                    visible = !livePainted,
                     enter = androidx.compose.animation.EnterTransition.None,
-                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100)),
+                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
                 ) {
-                    if (book.format == BookFormat.PDF) ReaderOpenSnapshot.Placeholder(context, book, settings, visible = true) { }
-                    else ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
-                        settings.marginTop, settings.marginBottom, motion)
+                    ReaderOpenSnapshot.Placeholder(context, book, settings, visible = true, paper = background) {
+                        ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                            settings.marginTop, settings.marginBottom, motion)
+                    }
                 }
             }
             if (!chrome && panel == null) {

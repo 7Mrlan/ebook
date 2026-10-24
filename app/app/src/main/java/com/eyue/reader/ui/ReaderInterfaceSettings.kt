@@ -25,7 +25,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.ChineseConversion
-import com.eyue.reader.data.PageTurnSensitivity
 import com.eyue.reader.data.PageTurnStyle
 import com.eyue.reader.data.ReaderBackground
 import com.eyue.reader.data.ReaderSettings
@@ -187,15 +186,6 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                 { onSettings(settings.copy(marginTop = it)) }, { "${it.roundToInt()} dp" })
             ReaderAdjustableSlider("下边距", "阅读下边距", settings.marginBottom, 0f..64f, 1f,
                 { onSettings(settings.copy(marginBottom = it)) }, { "${it.roundToInt()} dp" })
-        }
-    }
-    if (settings.readingMode != ReadingMode.SCROLL) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("灵敏度", Modifier.width(48.dp), fontSize = 12.sp)
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(PageTurnSensitivity.NORMAL to "正常", PageTurnSensitivity.SENSITIVE to "灵敏").forEach { (value, label) ->
-                FilterChip(settings.pageTurnSensitivity == value, { onSettings(settings.copy(pageTurnSensitivity = value)) },
-                    { Text(label, fontSize = 12.sp) }, Modifier.height(32.dp).testTag("reader_sensitivity_${value.name.lowercase()}"))
-            }
         }
     }
 }

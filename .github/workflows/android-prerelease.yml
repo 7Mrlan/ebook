@@ -135,7 +135,7 @@ jobs:
             test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
           else
             gh release create "$TAG" --verify-tag --target "$GITHUB_SHA" --draft --prerelease --latest=false \
-              --title "E阅 $VERSION · EPUB 开书验收版" --notes-file release/EPUB_FIRST_FRAME_PRERELEASE.md
+              --title "E阅 $VERSION · 翻页与秒进验收版" --notes-file release/PAGE_TURN_INSTANT_OPEN_PRERELEASE.md
           fi
           gh release upload "$TAG" dist/*.apk dist/*.sha256 dist/*.mapping.txt.gz --clobber
           gh release edit "$TAG" --draft=false --prerelease --latest=false

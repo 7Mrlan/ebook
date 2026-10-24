@@ -85,7 +85,6 @@ import com.eyue.reader.data.LibraryMode
 import com.eyue.reader.data.AnnotationKind
 import com.eyue.reader.data.Book
 import com.eyue.reader.data.BookFormat
-import com.eyue.reader.data.PageTurnSensitivity
 import com.eyue.reader.data.ReaderSettings
 import com.eyue.reader.data.UnderlineStyle
 import kotlinx.coroutines.Dispatchers
@@ -125,13 +124,6 @@ internal fun ReaderPreferenceSettings(settings: ReaderSettings, onSettings: (Rea
         }
         ReaderSettingSection("屏幕与操作") {
             ReaderSettingToggle("音量键翻页", settings.volumePaging) { onSettings(settings.copy(volumePaging = it)) }
-            ReaderSettingRow("翻页灵敏度") {
-                listOf(PageTurnSensitivity.NORMAL to "正常", PageTurnSensitivity.SENSITIVE to "灵敏").forEach { (value, label) ->
-                    ReaderSettingChoice(label, settings.pageTurnSensitivity == value,
-                        { onSettings(settings.copy(pageTurnSensitivity = value)) },
-                        Modifier.testTag("reader_sensitivity_${value.name.lowercase()}"))
-                }
-            }
             ReaderSettingToggle("保持屏幕常亮", settings.keepScreenOn) { onSettings(settings.copy(keepScreenOn = it)) }
         }
         ReaderSettingSection("朗读") {

@@ -1275,9 +1275,9 @@ internal fun ReaderScreen(
                 else -> {
                     val latestDragStart by rememberUpdatedState { highlightQuery = ""; manualDrag = true; pauseSpeechForNavigation() }
                     val latestPageTurn by rememberUpdatedState { direction: Int -> move(direction) }
-                    // The legacy/editable reader uses the same saved threshold; changing it must restart its recognizer.
-                    Box(Modifier.fillMaxSize().pointerInput(book.id, settings.readingMode, settings.pageTurnSensitivity, speech) {
-                        readerPageDragGestures(settings.readingMode == ReadingMode.VERTICAL_PAGED, settings.pageTurnSensitivity,
+                    // A swipe on the reading axis turns the page; only the axis can change the recognizer.
+                    Box(Modifier.fillMaxSize().pointerInput(book.id, settings.readingMode, speech) {
+                        readerPageDragGestures(settings.readingMode == ReadingMode.VERTICAL_PAGED,
                             onStart = { latestDragStart() }, onTurn = { latestPageTurn(it) }, onFinish = { manualDrag = false })
                     }) {
                         ReaderPageTurnFrame(ReaderPageLocation(chapterIndex, readerSpreadStart(pageIndex, dualPage)),

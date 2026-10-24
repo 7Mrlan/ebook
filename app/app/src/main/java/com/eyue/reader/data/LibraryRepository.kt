@@ -363,7 +363,6 @@ class LibraryRepository(private val context: Context) {
             letterSpacing = json.optDouble("letterSpacing", defaults.letterSpacing.toDouble()).toFloat(),
             readingMode = enumValue(json.optString("readingMode"), defaults.readingMode),
             pageTurnStyle = enumValue(json.optString("pageTurnStyle"), defaults.pageTurnStyle),
-            pageTurnSensitivity = enumValue(json.optString("pageTurnSensitivity"), defaults.pageTurnSensitivity),
             chineseConversion = enumValue(json.optString("chineseConversion"), defaults.chineseConversion),
             showTime = json.optBoolean("showTime", defaults.showTime),
             showBattery = json.optBoolean("showBattery", defaults.showBattery),
@@ -398,7 +397,6 @@ class LibraryRepository(private val context: Context) {
         .put("fontName", settings.fontName).put("fontPath", settings.fontPath).put("bold", settings.bold)
         .put("background", settings.background.name).put("readingMode", settings.readingMode.name)
         .put("pageTurnStyle", settings.pageTurnStyle.name)
-        .put("pageTurnSensitivity", settings.pageTurnSensitivity.name)
         .put("chineseConversion", settings.chineseConversion.name)
         .put("backgroundImagePath", settings.backgroundImagePath)
         .put("nightMode", settings.nightMode).put("brightness", settings.brightness.toDouble())
