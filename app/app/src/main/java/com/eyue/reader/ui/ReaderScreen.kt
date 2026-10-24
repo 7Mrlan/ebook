@@ -1266,8 +1266,8 @@ internal fun ReaderScreen(
                 else -> {
                     val latestDragStart by rememberUpdatedState { highlightQuery = ""; manualDrag = true; pauseSpeechForNavigation() }
                     val latestPageTurn by rememberUpdatedState { direction: Int -> move(direction) }
-                    Box(Modifier.fillMaxSize().pointerInput(book.id, settings.readingMode, speech) {
-                        readerPageDragGestures(settings.readingMode == ReadingMode.VERTICAL_PAGED,
+                    Box(Modifier.fillMaxSize().pointerInput(book.id, settings.readingMode, settings.pageTurnSensitivity, speech) {
+                        readerPageDragGestures(settings.readingMode == ReadingMode.VERTICAL_PAGED, settings.pageTurnSensitivity,
                             onStart = { latestDragStart() }, onTurn = { latestPageTurn(it) }, onFinish = { manualDrag = false })
                     }) {
                         ReaderPageTurnFrame(ReaderPageLocation(chapterIndex, readerSpreadStart(pageIndex, dualPage)),

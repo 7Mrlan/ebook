@@ -6,6 +6,7 @@ enum class LibraryMode { NOVEL, COMIC }
 enum class BookFormat { EPUB, TXT, MOBI, PDF, IMAGES }
 enum class ReadingMode { SCROLL, PAGED, VERTICAL_PAGED }
 enum class PageTurnStyle { COVER, SLIDE, CURL }
+enum class PageTurnSensitivity { NORMAL, SENSITIVE }
 enum class ChineseConversion { ORIGINAL, SIMPLIFIED, TRADITIONAL }
 enum class ReaderBackground { PAPER, WHITE, GREEN, DARK, IMAGE }
 enum class AnnotationKind { BOOKMARK, NOTE, HIGHLIGHT, UNDERLINE }
@@ -103,6 +104,7 @@ data class ReaderSettings(
     val letterSpacing: Float = ReaderTypographyDefaults.LETTER_SPACING,
     val readingMode: ReadingMode = ReadingMode.SCROLL,
     val pageTurnStyle: PageTurnStyle = PageTurnStyle.SLIDE,
+    val pageTurnSensitivity: PageTurnSensitivity = PageTurnSensitivity.NORMAL,
     val chineseConversion: ChineseConversion = ChineseConversion.ORIGINAL,
     val showTime: Boolean = true,
     val showBattery: Boolean = true,

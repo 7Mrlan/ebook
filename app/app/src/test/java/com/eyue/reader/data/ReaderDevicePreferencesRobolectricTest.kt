@@ -39,6 +39,15 @@ class ReaderDevicePreferencesRobolectricTest {
             ReaderSettings(pageTurnStyle = PageTurnStyle.COVER))).pageTurnStyle)
     }
 
+    @Test fun pagingSensitivitySurvivesRestartAndUnknownValuesFallBack() {
+        val repository = LibraryRepository(RuntimeEnvironment.getApplication())
+        assertEquals(PageTurnSensitivity.NORMAL, repository.readSettings(JSONObject()).pageTurnSensitivity)
+        assertEquals(PageTurnSensitivity.NORMAL,
+            repository.readSettings(JSONObject().put("pageTurnSensitivity", "UNKNOWN")).pageTurnSensitivity)
+        assertEquals(PageTurnSensitivity.SENSITIVE, repository.readSettings(repository.writeSettings(
+            ReaderSettings(pageTurnSensitivity = PageTurnSensitivity.SENSITIVE))).pageTurnSensitivity)
+    }
+
     @Test fun resettingOneReadingModeDoesNotResetDeviceOptionsOrTheOtherMode() {
         val state = LibraryState(settings = ReaderSettings(pageTurnStyle = PageTurnStyle.CURL),
             comicSettings = ReaderSettings(pageTurnStyle = PageTurnStyle.COVER), einkMode = true, tabletDualPage = true)

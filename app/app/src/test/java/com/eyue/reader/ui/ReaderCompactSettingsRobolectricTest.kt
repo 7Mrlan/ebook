@@ -17,6 +17,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.eyue.reader.data.ImportedFont
 import com.eyue.reader.data.ReaderSettings
+import com.eyue.reader.data.PageTurnSensitivity
 import com.eyue.reader.data.PageTurnStyle
 import com.eyue.reader.data.ReadingMode
 import com.eyue.reader.data.saveAppearanceProfile
@@ -243,6 +244,20 @@ class ReaderCompactSettingsRobolectricTest {
             assertEquals(PageTurnStyle.CURL, settings.pageTurnStyle)
             assertEquals(2, settings.appearanceProfiles.size)
         }
+    }
+
+    @Test fun pagingSensitivityChipsUpdateSettingsWithoutTouchingOtherFields() {
+        var settings by mutableStateOf(ReaderSettings(readingMode = ReadingMode.PAGED, pageTurnStyle = PageTurnStyle.CURL))
+        compose.setContent { MaterialTheme { ReaderCompactSettings(settings, false, { settings = it }, {}, {}) } }
+        compose.onNodeWithTag("reader_sensitivity_normal").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("reader_sensitivity_sensitive").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(PageTurnSensitivity.SENSITIVE, settings.pageTurnSensitivity)
+            assertEquals(ReadingMode.PAGED, settings.readingMode)
+            assertEquals(PageTurnStyle.CURL, settings.pageTurnStyle)
+        }
+        compose.onNodeWithTag("reader_sensitivity_normal").performClick()
+        compose.runOnIdle { assertEquals(PageTurnSensitivity.NORMAL, settings.pageTurnSensitivity) }
     }
 
     @Test fun creatingAThemeImmediatelySelectsItAndEditsAutosaveWithoutButtons() {

@@ -84,6 +84,7 @@ import com.eyue.reader.data.LibraryMode
 import com.eyue.reader.data.AnnotationKind
 import com.eyue.reader.data.Book
 import com.eyue.reader.data.BookFormat
+import com.eyue.reader.data.PageTurnSensitivity
 import com.eyue.reader.data.ReaderSettings
 import com.eyue.reader.data.UnderlineStyle
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +125,15 @@ internal fun ReaderPreferenceSettings(settings: ReaderSettings, onSettings: (Rea
         ReaderToggle("电量", settings.showBattery) { onSettings(settings.copy(showBattery = it)) }
         ReaderToggle("章节名称", settings.showChapter) { onSettings(settings.copy(showChapter = it)) }
         ReaderToggle("音量键翻页", settings.volumePaging) { onSettings(settings.copy(volumePaging = it)) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("翻页灵敏度", Modifier.weight(1f), fontSize = 14.sp)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(PageTurnSensitivity.NORMAL to "正常", PageTurnSensitivity.SENSITIVE to "灵敏").forEach { (value, label) ->
+                    FilterChip(settings.pageTurnSensitivity == value, { onSettings(settings.copy(pageTurnSensitivity = value)) },
+                        { Text(label, fontSize = 12.sp) }, Modifier.height(32.dp).testTag("reader_sensitivity_${value.name.lowercase()}"))
+                }
+            }
+        }
         ReaderToggle("阅读时保持亮屏", settings.keepScreenOn) { onSettings(settings.copy(keepScreenOn = it)) }
         HorizontalDivider()
         ReaderAdjustableSlider("语速", "系统朗读语速", settings.ttsSpeed, .5f..2f, .1f,
