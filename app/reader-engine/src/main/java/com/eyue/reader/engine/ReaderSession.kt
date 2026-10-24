@@ -3,6 +3,8 @@ package com.eyue.reader.engine
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** App-facing settings. Engine types remain private to their adapters. */
 data class ReaderStyle(
@@ -17,7 +19,26 @@ data class ReaderStyle(
     val letterSpacing: Double = 0.0,
     val paragraphSpacing: Double = 1.0,
     val overridePublisherStyle: Boolean = false,
+    val topMargin: Double = 0.0,
+    val bottomMargin: Double = 0.0,
+    val leftMargin: Double? = null,
+    val rightMargin: Double? = null,
+    val bold: Boolean = false,
+    val chineseConversion: ReaderChineseConversion = ReaderChineseConversion.ORIGINAL,
+    val backgroundImagePath: String? = null,
+    val backgroundImageOpacity: Double = 1.0,
+    val backgroundImageBlur: Double = 0.0,
 )
+enum class ReaderChineseConversion { ORIGINAL, SIMPLIFIED, TRADITIONAL }
+sealed interface ReaderInteraction {
+    data class Tap(val xFraction: Float, val yFraction: Float) : ReaderInteraction
+    data class Footnote(val html: String) : ReaderInteraction
+    data class Image(val resource: String, val description: String = "") : ReaderInteraction
+    data class ExternalLink(val url: String) : ReaderInteraction
+    data class DecorationActivated(val id: String) : ReaderInteraction
+    data class Selection(val selection: ReaderSelection) : ReaderInteraction
+    data class Error(val message: String) : ReaderInteraction
+}
 data class ReaderFontResource(val name: String, val path: String)
 
 data class ReaderEntry(val title: String, val anchor: ReaderAnchor, val children: List<ReaderEntry> = emptyList())
@@ -29,10 +50,17 @@ data class ReaderMetadata(val title: String, val author: String, val entries: Li
 interface ReaderSession : AutoCloseable {
     val metadata: ReaderMetadata
     val location: StateFlow<ReaderAnchor?>
+    val interactions: Flow<ReaderInteraction> get() = emptyFlow()
+    suspend fun resource(resource: String): ByteArray? = null
     @Composable fun Content(modifier: Modifier)
     suspend fun navigate(anchor: ReaderAnchor)
     suspend fun next()
     suspend fun previous()
+    suspend fun seek(progression: Double) {
+        require(progression.isFinite())
+        val entries = metadata.readingOrder
+        if (entries.isNotEmpty()) navigate(entries[(progression.coerceIn(0.0, 1.0) * (entries.size - 1)).toInt()].anchor)
+    }
     fun applyStyle(style: ReaderStyle)
     suspend fun selection(): ReaderSelection?
     fun decorate(decorations: List<ReaderDecoration>)

@@ -155,7 +155,7 @@ class ReaderCompactSettingsRobolectricTest {
         compose.onNodeWithText("等宽字体").performScrollTo().performClick()
         compose.waitUntil(6_000) { settings.fontPath == null }
         compose.runOnIdle { assertNull(settings.fontPath); assertEquals("等宽字体", settings.fontName) }
-        compose.onNodeWithText("导入 TTF / OTF 字体").performScrollTo().performClick()
+        compose.onNodeWithText("导入字体").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(1, imports) }
         compose.onNodeWithText("跟随系统").assertExists()
     }
@@ -234,7 +234,7 @@ class ReaderCompactSettingsRobolectricTest {
         compose.onNodeWithTag("reader_new_theme").performScrollTo().performClick()
         compose.onNodeWithContentDescription("阅读字号 增大").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(20f, settings.fontSize) }
-        compose.onNodeWithText("主题", substring = false).performScrollTo()
+        compose.onNodeWithTag("reader_new_theme").performScrollTo()
         compose.onNodeWithText("配置2").assertIsDisplayed()
         compose.onNodeWithTag("reader_theme_$firstId").performClick()
         compose.runOnIdle {
@@ -315,7 +315,7 @@ class ReaderCompactSettingsRobolectricTest {
         compose.setContent { MaterialTheme { ReaderCompactSettings(settings, false, { settings = it }, {}, {}) } }
         compose.onNodeWithTag("reader_delete_theme_$firstId").assertDoesNotExist()
         compose.onNodeWithTag("reader_theme_$firstId").performTouchInput { longClick() }
-        compose.onNodeWithText("界面 · 配置1").assertIsDisplayed()
+        compose.onNodeWithText("正在编辑 配置1").assertIsDisplayed()
         compose.onNodeWithTag("reader_delete_theme_$firstId").assertIsDisplayed()
         compose.onNodeWithTag("reader_delete_theme_${second.id}").assertIsDisplayed()
         compose.onNodeWithContentDescription("阅读字号 增大").performScrollTo().performClick()

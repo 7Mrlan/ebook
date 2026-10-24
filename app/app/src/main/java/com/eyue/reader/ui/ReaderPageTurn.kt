@@ -166,45 +166,68 @@ internal fun ReaderPageTurnFrame(
     }
 }
 
-/** A diagonal, curved fold with mirrored print and a shaded paper back, in either paging direction. */
-private fun Modifier.readerPaperFold(visibility: State<Float>, vertical: Boolean, paper: Color): Modifier = drawWithContent {
+/**
+ * A curved fold with the lifted sheet's back face and a cast shadow.
+ *
+ * The fold edge is a cubic bow instead of a straight diagonal so the sheet reads as paper rather than
+ * a rotating card, the back face keeps its print but is darkened toward the crease, and the page under
+ * the crease carries a soft shadow, which is what makes the fold look lifted off the page.
+ */
+internal fun Modifier.readerPaperFold(visibility: State<Float>, vertical: Boolean, paper: Color): Modifier = drawWithContent {
     val amount = (1f - visibility.value).coerceIn(0f, 1f)
     if (amount <= .001f) { drawContent(); return@drawWithContent }
     if (amount >= .999f) return@drawWithContent
     val axis = if (vertical) size.height else size.width
     val cross = if (vertical) size.width else size.height
     val cut = axis * (1f - amount)
-    val curve = sin(amount * PI).toFloat() * axis * .11f
+    val lift = sin(amount * PI).toFloat()
+    val bow = lift * axis * .07f
     fun point(u: Float, v: Float) = if (vertical) Offset(v, u) else Offset(u, v)
     fun Path.to(u: Float, v: Float) { val p = point(u, v); lineTo(p.x, p.y) }
+    fun Path.curveTo(cu: Float, cv: Float, eu: Float, ev: Float) {
+        val c = point(cu, cv); val e = point(eu, ev); quadraticBezierTo(c.x, c.y, e.x, e.y)
+    }
+    // Page edge of the lifted sheet: from the bottom corner, bowed outward at the middle.
+    val creaseTop = cut + bow * .18f
+    val creaseMid = cut - bow * .55f
+    val creaseBottom = cut + bow * .18f
     val front = Path().apply {
-        moveTo(0f, 0f); to(cut + curve * .5f, 0f); to(cut - curve * .5f, cross)
+        moveTo(0f, 0f); to(creaseTop, 0f)
+        curveTo(creaseMid, cross * .5f, creaseBottom, cross)
         to(0f, cross); close()
     }
     clipPath(front) { this@drawWithContent.drawContent() }
-    val flap = Path().apply {
-        val first = point(cut + curve * .5f, 0f)
-        moveTo(first.x, first.y); to(cut - curve * .5f, cross)
-        val c1 = point(cut - curve * 1.25f, cross * .98f)
-        val end1 = point(cut - curve * 1.8f, cross * .93f)
-        quadraticBezierTo(c1.x, c1.y, end1.x, end1.y)
-        to(cut - curve * .8f, cross * .04f)
-        val c2 = point(cut - curve * .25f, -cross * .01f)
-        quadraticBezierTo(c2.x, c2.y, first.x, first.y); close()
+    // Back face: the part of the sheet that already turned over, mirrored across the crease.
+    val back = Path().apply {
+        val start = point(creaseTop, 0f)
+        moveTo(start.x, start.y)
+        curveTo(creaseMid, cross * .5f, creaseBottom, cross)
+        val bulge = bow * 1.25f
+        curveTo(creaseBottom - bulge, cross * .82f, cut - bow * .9f, cross * .5f)
+        curveTo(creaseTop - bulge, cross * .18f, creaseTop, 0f)
+        close()
     }
-    val shadowStart = point(cut - curve * 2.2f, cross * .5f)
-    val shadowEnd = point(cut + curve * .4f, cross * .5f)
+    val shadowStart = point(cut - bow * 2.4f, cross * .5f)
+    val shadowEnd = point(cut + bow * .2f, cross * .5f)
     clipPath(front) {
-        drawRect(Brush.linearGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .23f)), shadowStart, shadowEnd))
+        drawRect(Brush.linearGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .30f)), shadowStart, shadowEnd))
     }
-    drawPath(flap, paper)
-    clipPath(flap) {
+    drawPath(back, paper)
+    clipPath(back) {
         withTransform({
             if (vertical) { translate(top = cut * 2f); scale(1f, -1f, Offset.Zero) }
             else { translate(left = cut * 2f); scale(-1f, 1f, Offset.Zero) }
         }) { this@drawWithContent.drawContent() }
-        drawPath(flap, paper.copy(alpha = .88f))
+        // The back of a sheet is the same paper, slightly greyed by the light it lost.
+        drawRect(Brush.linearGradient(listOf(paper.copy(alpha = .18f), paper.copy(alpha = .55f)),
+            point(cut - bow * 1.9f, cross * .5f), point(cut + bow * .2f, cross * .5f)))
     }
-    drawPath(flap, Brush.linearGradient(listOf(Color.Black.copy(alpha = .18f), Color.White.copy(alpha = .12f),
-        Color.Black.copy(alpha = .26f)), point(cut - curve * 1.7f, cross * .5f), point(cut + curve * .5f, cross * .5f)))
+    drawPath(back, Brush.linearGradient(listOf(Color.Black.copy(alpha = .20f), Color.White.copy(alpha = .10f),
+        Color.Black.copy(alpha = .16f)), point(cut - bow * 1.8f, cross * .5f), point(cut + bow * .2f, cross * .5f)))
+    // A thin bright line on the crease reads as the sheet's edge catching the light.
+    val crease = Path().apply {
+        val top = point(creaseTop, 0f); moveTo(top.x, top.y)
+        curveTo(creaseMid, cross * .5f, creaseBottom, cross)
+    }
+    drawPath(crease, Color.White.copy(alpha = .35f * lift), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2f))
 }

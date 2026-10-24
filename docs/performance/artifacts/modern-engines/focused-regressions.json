@@ -1,0 +1,174 @@
+{
+  "scope": "frozen RC1 selected regressions; not a full-suite pass",
+  "totals": {
+    "tests": 150,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 1
+  },
+  "suites": [
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.FormatPositionPersistenceRobolectricTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:05.556Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.EngineReaderLifecycleRobolectricTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:22.883Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.EbookSourceWritebackRobolectricTest",
+      "tests": 18,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 1,
+      "timestamp": "2026-10-23T10:56:04.505Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.AiSpeechClientRobolectricTest",
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:55:45.229Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.ReadingPositionPersistenceRobolectricTest",
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:10.176Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.PendingImportQueueRobolectricTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:23.571Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.AppUpdateClientRobolectricTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:04.242Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.LocalNetworkAccessTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:10.049Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.ReaderWebFontCatalogueTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:55:44.921Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.DocumentImportTransactionRobolectricTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:04.404Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.LocalNetworkPermissionTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:23.541Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.ui.AiReaderSpeechRobolectricTest",
+      "tests": 15,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:20.509Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.ImportQueueRobolectricTest",
+      "tests": 17,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:05.607Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.cloud.CloudBackupServiceRobolectricTest",
+      "tests": 33,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:14.976Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.StreamingTextImporterTest",
+      "tests": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:14.728Z"
+    },
+    {
+      "module": "app",
+      "suite": "com.eyue.reader.data.ReadiumEngineRobolectricTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:56:14.568Z"
+    },
+    {
+      "module": "reader-engine",
+      "suite": "com.eyue.reader.engine.ReaderAnchorTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:51:27.489Z"
+    },
+    {
+      "module": "reader-engine",
+      "suite": "com.eyue.reader.engine.OwnedResourceTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "timestamp": "2026-10-23T10:51:27.427Z"
+    }
+  ],
+  "device_tests": "Not executed; designer-owned at user instruction"
+}

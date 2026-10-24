@@ -1,0 +1,24 @@
+{
+  "versionCode": 44,
+  "versionName": "2.0.1",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.1",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.1/ERead-2.0.1-release.apk",
+  "mirrors": [
+    {
+      "name": "百度网盘",
+      "url": "https://pan.baidu.com/s/1Ra3NehKhPxP38xkFAlxkdA?pwd=READ",
+      "extractionCode": "READ"
+    },
+    {
+      "name": "夸克网盘",
+      "url": "https://pan.quark.cn/s/ec7ea60343d1",
+      "extractionCode": "sQdT"
+    }
+  ],
+  "changelog": [
+    "阅读配置改成一排芯片：纸张色块 + 配置名 + 选中对勾，高度 78dp 降到 34dp。",
+    "新建固定在配置行右侧；长按进入管理，选中项自动滚动到可见位置。",
+    "阅读外观整块高度再降 44dp，打开面板即可看到文字与排版。",
+    "更多功能请自行体验。"
+  ]
+}

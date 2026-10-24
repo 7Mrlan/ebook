@@ -1,0 +1,25 @@
+{
+  "versionCode": 45,
+  "versionName": "2.0.2",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.2",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.2/ERead-2.0.2-release.apk",
+  "mirrors": [
+    {
+      "name": "百度网盘",
+      "url": "https://pan.baidu.com/s/1Ra3NehKhPxP38xkFAlxkdA?pwd=READ",
+      "extractionCode": "READ"
+    },
+    {
+      "name": "夸克网盘",
+      "url": "https://pan.quark.cn/s/ec7ea60343d1",
+      "extractionCode": "sQdT"
+    }
+  ],
+  "changelog": [
+    "安装包从 141MB 降到约 63MB：内置字体按 GBK 精简，代码与资源全面压缩。",
+    "开书先显示上次的页面再装载正文，首页以回退字体立即排版，随后换装所选字体。",
+    "滑动翻页跟手：拖住当前页影像移动，松手动画与换页并行，不再等待排版。",
+    "修复升级后旧字体缓存不释放、快速进出阅读偶发无法关闭的问题。",
+    "更多功能请自行体验。"
+  ]
+}

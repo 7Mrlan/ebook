@@ -17,4 +17,12 @@ output="$project_root/../release/android/ERead-$version-release.apk"
 mkdir -p "$(dirname "$output")"
 cp "$project_root/app/build/outputs/apk/release/app-release.apk" "$output"
 (cd "$(dirname "$output")" && shasum -a 256 "$(basename "$output")") > "$output.sha256"
+# R8 obfuscates class names; without this mapping the release build's crash stacks
+# can never be deobfuscated. Missing mapping is a loud warning, not a silent skip.
+mapping="$project_root/app/build/outputs/mapping/release/mapping.txt"
+if [[ -f "$mapping" ]]; then
+  cp "$mapping" "$(dirname "$output")/ERead-$version-release.mapping.txt"
+else
+  echo "WARNING: R8 mapping.txt not found; crash stacks for this build cannot be deobfuscated." >&2
+fi
 echo "Signed Release APK: $output"

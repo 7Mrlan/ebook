@@ -16,8 +16,15 @@ internal data class ReaderSpeechSegment(
     val page: Int,
     val offset: Int,
     val text: String,
-    val roleContext: String? = null
+    val roleContext: String? = null,
+    val continuity: ReaderSpeechContinuity? = null,
+    val completesChapter: Boolean = true
 )
+
+/** One live stream owns this seed; completed audio advances it, while prefetch never does. */
+internal class ReaderSpeechContinuity(var previousDialogueRoleId: String? = null) {
+    var initialized: Boolean = false
+}
 
 internal interface ReaderSpeechController {
     val playing: StateFlow<Boolean>
@@ -25,6 +32,10 @@ internal interface ReaderSpeechController {
     // AI cache chunks must stay independent of font-dependent page boundaries.
     val usesChapterSegments: Boolean get() = false
     fun start(source: List<ReaderSpeechSegment>, speed: Float, onLocation: (ReaderSpeechSegment, Int) -> Unit)
+    fun startWithCompletion(source: List<ReaderSpeechSegment>, speed: Float,
+        onLocation: (ReaderSpeechSegment, Int) -> Unit, onComplete: () -> Unit) {
+        throw UnsupportedOperationException("当前朗读引擎未提供连续播放完成通知。")
+    }
     fun setSpeed(speed: Float)
     fun clearError()
     fun pause(): Boolean = false
@@ -55,6 +66,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
     private var spokenOffset = 0
     private var speed = 1f
     private var location: ((ReaderSpeechSegment, Int) -> Unit)? = null
+    private var completion: (() -> Unit)? = null
     private var engine: TextToSpeech? = null
 
     init {
@@ -123,13 +135,20 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         source: List<ReaderSpeechSegment>,
         speed: Float,
         onLocation: (ReaderSpeechSegment, Int) -> Unit
-    ) {
+    ) = startPlayback(source, speed, onLocation, null)
+
+    override fun startWithCompletion(source: List<ReaderSpeechSegment>, speed: Float,
+        onLocation: (ReaderSpeechSegment, Int) -> Unit, onComplete: () -> Unit) =
+        startPlayback(source, speed, onLocation, onComplete)
+
+    private fun startPlayback(source: List<ReaderSpeechSegment>, speed: Float,
+        onLocation: (ReaderSpeechSegment, Int) -> Unit, onComplete: (() -> Unit)?) {
         stop()
         if (!ready) {
             if (initializationError != null) { errorState.value = initializationError; return }
             setSpeed(speed)
             errorState.value = null
-            pendingStart = { start(source, this.speed, onLocation) }
+            pendingStart = { startPlayback(source, this.speed, onLocation, onComplete) }
             playingState.value = true
             return
         }
@@ -140,6 +159,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         }
         errorState.value = null
         location = onLocation
+        completion = onComplete
         segmentIndex = 0
         segmentOffset = 0
         setSpeed(speed)
@@ -154,6 +174,9 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         }
         if (segmentIndex >= segments.size) {
             playingState.value = false
+            val completed = completion
+            completion = null
+            completed?.invoke()
             return
         }
         val segment = segments[segmentIndex]
@@ -238,6 +261,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
         engine?.stop()
         segments = emptyList()
         location = null
+        completion = null
     }
 
     override fun release() {

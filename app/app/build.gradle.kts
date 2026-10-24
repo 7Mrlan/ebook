@@ -20,8 +20,8 @@ android {
         applicationId = "com.eyue.reader"
         minSdk = 28
         targetSdk = 37
-        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 41
-        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "2.0.0-rc.1"
+        versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 46
+        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "2.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -34,7 +34,12 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Unshrunk release dex carried ~36MB of debug info plus thousands of unused
+            // icon classes; R8 with the conservative keeps in proguard-rules.pro removes
+            // them without touching reflection-driven library surfaces.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             isDebuggable = false
             signingConfig = signingConfigs.findByName("production")
         }
@@ -59,7 +64,24 @@ android {
                 "--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED")
         }
     }
-    packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt") }
+    androidResources {
+        // The UI is Chinese-only; the 87 locales come from androidx libraries and only
+        // inflate resources.arsc. The app itself declares no values-<locale> dirs.
+        localeFilters += listOf("zh")
+        // Readium's navigator assets ship development source maps that no runtime path
+        // reads. packaging.resources.excludes does not reach AAR assets, so this must
+        // go through aapt's ignore pattern (verified against the merged asset list).
+        ignoreAssetsPattern = "!.svn:!.git:*.map"
+    }
+    packaging {
+        resources.excludes += setOf(
+            "META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt",
+            // Post-quantum lookup tables (picnic/sike) that bcprov carries as classpath
+            // resources. PDF decryption resolves classic JCE ciphers only, and the pqc
+            // classes themselves stay in the dex — only this ~4MB of table data drops.
+            "org/bouncycastle/pqc/**",
+        )
+    }
 }
 
 dependencies {

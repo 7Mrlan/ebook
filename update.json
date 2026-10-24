@@ -1,7 +1,23 @@
 {
-  "versionCode": 42,
-  "versionName": "1.9.11+build.42",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v1.9.11+build.42",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v1.9.11+build.42/ERead-1.9.11+build.42-release.apk",
-  "changelog": "本次代码更新：\n\n- fix: open private GitHub updates in the signed-in browser\n- fix: name local APK artifacts from packaged version metadata\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
+  "versionCode": 46,
+  "versionName": "2.0.3",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.3",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.3/ERead-2.0.3-release.apk",
+  "mirrors": [
+    {
+      "name": "百度网盘",
+      "url": "https://pan.baidu.com/s/1Ra3NehKhPxP38xkFAlxkdA?pwd=READ",
+      "extractionCode": "READ"
+    },
+    {
+      "name": "夸克网盘",
+      "url": "https://pan.quark.cn/s/ec7ea60343d1",
+      "extractionCode": "sQdT"
+    }
+  ],
+  "changelog": [
+    "修复 2.0.2 启动闪退：R8 优化误删了 WorkManager 内部数据库的反射构造函数，现已保留。",
+    "体积与功能与 2.0.2 相同：安装包约 63MB，开书先显示上次页面，滑动翻页跟手。",
+    "旧字体缓存升级后自动清理。"
+  ]
 }

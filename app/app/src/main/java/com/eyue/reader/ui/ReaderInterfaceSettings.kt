@@ -1,6 +1,9 @@
 package com.eyue.reader.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -8,11 +11,17 @@ import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.UnfoldMore
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.ChineseConversion
@@ -31,7 +40,8 @@ import kotlin.math.roundToInt
 internal fun ReaderCompactSettings(
     settings: ReaderSettings, raster: Boolean, onSettings: (ReaderSettings) -> Unit,
     onImportFont: () -> Unit, onImportBackground: () -> Unit,
-    onFonts: () -> Unit = onImportFont, fontSelection: ReaderFontSelectionHandle? = null
+    onFonts: () -> Unit = onImportFont, fontSelection: ReaderFontSelectionHandle? = null,
+    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true
 ) {
     val sharedFontSelection = fontSelection ?: rememberReaderFontSelection(settings, onSettings)
     var editingProfileId by remember { mutableStateOf<String?>(null) }
@@ -46,18 +56,16 @@ internal fun ReaderCompactSettings(
         if (it.activeAppearanceProfileId != themedSettings.activeAppearanceProfileId) sharedFontSelection.invalidate()
         onSettings(it.autosaveAppearanceProfile())
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (editingProfile == null) "界面" else "界面 · ${editingProfile.name}",
-                Modifier.weight(1f).testTag("reader_interface_title"),
-                style = MaterialTheme.typography.titleSmall)
-        }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+        ReaderSettingsHeading("阅读外观", if (editingProfile == null) "调整会保存到当前阅读配置" else "正在编辑 ${editingProfile.name}",
+            Modifier.testTag("reader_interface_title"))
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             ReaderThemeProfiles(themedSettings, updateSettings, editingProfileId, { editingProfileId = it }, onNewProfile = {
                 editingProfileId = null
                 updateSettings(themedSettings.saveAppearanceProfile())
             })
-            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts, sharedFontSelection)
+            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts, sharedFontSelection, layoutControls, backgroundImageAvailable)
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -65,52 +73,32 @@ internal fun ReaderCompactSettings(
 @Composable
 internal fun ReaderPreferencesPanel(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit,
     onResetDefaults: () -> Unit = {}, sourceCssAvailable: Boolean = false) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Text("设置", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 12.dp))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+        ReaderSettingsHeading("阅读设置", "屏幕、操作与朗读")
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             ReaderPreferenceSettings(settings, onSettings, onResetDefaults, sourceCssAvailable)
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, onSettings: (ReaderSettings) -> Unit,
-    onImportBackground: () -> Unit, onFonts: () -> Unit, selectFont: ReaderFontSelectionHandle) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("背景", Modifier.width(34.dp), fontSize = 12.sp)
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(ReaderBackground.PAPER to "纸白", ReaderBackground.WHITE to "纯白", ReaderBackground.GREEN to "护眼").forEach { (value, name) ->
-                FilterChip(!settings.nightMode && settings.background == value,
-                    { onSettings(settings.copy(background = value, nightMode = false)) }, { Text(name, fontSize = 12.sp) }, Modifier.height(32.dp))
-            }
-            if (settings.backgroundImagePath != null) FilterChip(settings.background == ReaderBackground.IMAGE,
-                { onSettings(settings.copy(background = ReaderBackground.IMAGE)) }, { Text("图片", fontSize = 12.sp) }, Modifier.height(32.dp))
-            TextButton(onClick = onImportBackground, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("导入图片", fontSize = 12.sp) }
-        }
-    }
-    ReaderAdjustableSlider("亮度", "阅读亮度", if (settings.brightness < 0f) .5f else settings.brightness, .01f..1f, .01f,
-        { onSettings(settings.copy(brightness = it)) },
-        { if (settings.brightness < 0f && it == .5f) "自动" else "${(it * 100).roundToInt()}%" }, trailing = {
-            IconButton(onClick = { onSettings(settings.copy(brightness = -1f)) }, Modifier.size(36.dp)) {
-                Icon(Icons.Outlined.BrightnessAuto, "亮度跟随系统", Modifier.size(18.dp))
-            }
-        })
-    if (!raster) {
+    onImportBackground: () -> Unit, onFonts: () -> Unit, selectFont: ReaderFontSelectionHandle,
+    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    if (!raster) ReaderSettingSection("文字与排版") {
         ReaderAdjustableSlider("字号", "阅读字号", settings.fontSize, 12f..36f, 1f,
             { onSettings(settings.copy(fontSize = it)) }, { it.roundToInt().toString() })
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("字体", Modifier.width(34.dp), fontSize = 12.sp)
-            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                (ReaderFonts.bundled.map { it.name to it.label } +
-                    listOf("跟随系统" to "系统")).forEach { (name, label) ->
-                    FilterChip(settings.fontPath == null && settings.fontName == name,
-                        { selectFont(name, null) }, { Text(label, fontSize = 12.sp) }, Modifier.height(32.dp).testTag("reader_font_$name"))
-                }
-                FilterChip(settings.bold, { onSettings(settings.copy(bold = !settings.bold)) }, { Text("加粗", fontSize = 12.sp) }, Modifier.height(32.dp))
-                TextButton(onClick = onFonts, contentPadding = PaddingValues(horizontal = 4.dp),
-                    modifier = Modifier.testTag("reader_more_fonts")) { Text("更多", fontSize = 12.sp) }
+        ReaderSettingRow("字体") {
+            // Shortcuts only: an imported face stays behind "全部字体", which lists the active one as 已选.
+            (ReaderFonts.bundled.map { it.name to it.label } + ("跟随系统" to "系统")).forEach { (name, label) ->
+                ReaderSettingChoice(label, settings.fontPath == null && settings.fontName == name,
+                    { selectFont(name, null) }, Modifier.testTag("reader_font_$name"))
             }
+            ReaderSettingChoice("加粗", settings.bold, { onSettings(settings.copy(bold = !settings.bold)) },
+                Modifier.testTag("reader_bold"))
+            ReaderSettingChoice("全部字体", false, onFonts, Modifier.testTag("reader_more_fonts"), role = Role.Button)
         }
         ReaderAdjustableSlider("行距", "阅读行间距", settings.lineHeight, 1.2f..2.4f, .05f,
             { onSettings(settings.copy(lineHeight = it)) }, { String.format(Locale.getDefault(), "%.2f", it) })
@@ -118,41 +106,87 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
             { onSettings(settings.copy(paragraphSpacing = it)) }, { String.format(Locale.getDefault(), "%.1f", it) })
         ReaderAdjustableSlider("字距", "阅读字间距", settings.letterSpacing, -.2f..3f, .1f,
             { onSettings(settings.copy(letterSpacing = it)) }, { String.format(Locale.getDefault(), "%.1f", it) })
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("简繁", Modifier.width(34.dp), fontSize = 12.sp)
-            listOf(ChineseConversion.ORIGINAL to "原文", ChineseConversion.SIMPLIFIED to "简体", ChineseConversion.TRADITIONAL to "繁体").forEach { (value, label) ->
-                FilterChip(settings.chineseConversion == value, { onSettings(settings.copy(chineseConversion = value)) },
-                    { Text(label, fontSize = 12.sp) }, Modifier.padding(end = 4.dp).height(32.dp).testTag("reader_conversion_${value.name.lowercase()}"))
-            }
-        }
-    } else Text("保持原页排版，双指可缩放", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    ReaderAdjustableSlider("左距", "阅读左边距", settings.marginLeft, 0f..64f, 1f,
-        { onSettings(settings.copy(marginLeft = it)) }, { "${it.roundToInt()}dp" })
-    ReaderAdjustableSlider("右距", "阅读右边距", settings.marginRight, 0f..64f, 1f,
-        { onSettings(settings.copy(marginRight = it)) }, { "${it.roundToInt()}dp" })
-    ReaderAdjustableSlider("上距", "阅读上边距", settings.marginTop, 0f..64f, 1f,
-        { onSettings(settings.copy(marginTop = it)) }, { "${it.roundToInt()}dp" })
-    ReaderAdjustableSlider("下距", "阅读下边距", settings.marginBottom, 0f..64f, 1f,
-        { onSettings(settings.copy(marginBottom = it)) }, { "${it.roundToInt()}dp" })
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("模式", Modifier.width(34.dp), fontSize = 12.sp)
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(Triple(ReadingMode.SCROLL, "滚动", Icons.Outlined.UnfoldMore),
-                Triple(ReadingMode.PAGED, "翻页", Icons.Outlined.SwapHoriz),
-                Triple(ReadingMode.VERTICAL_PAGED, "上下", Icons.Outlined.SwapVert)).forEach { (mode, label, icon) ->
-                FilterChip(settings.readingMode == mode, { onSettings(settings.copy(readingMode = mode)) },
-                    { Text(label, fontSize = 12.sp) }, Modifier.height(32.dp).testTag("reader_mode_${mode.name.lowercase()}"),
-                    leadingIcon = { Icon(icon, null, Modifier.size(15.dp)) })
+        ReaderSettingOptions("简繁") {
+            listOf(ChineseConversion.ORIGINAL to "原文", ChineseConversion.SIMPLIFIED to "简体",
+                ChineseConversion.TRADITIONAL to "繁体").forEach { (value, label) ->
+                ReaderSettingChoice(label, settings.chineseConversion == value,
+                    { onSettings(settings.copy(chineseConversion = value)) }, Modifier.weight(1f)
+                        .testTag("reader_conversion_${value.name.lowercase()}"))
             }
         }
     }
-    if (settings.readingMode == ReadingMode.PAGED) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("翻页", Modifier.width(34.dp), fontSize = 12.sp)
-        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(PageTurnStyle.COVER to "覆盖", PageTurnStyle.SLIDE to "滑动", PageTurnStyle.CURL to "仿真").forEach { (style, label) ->
-                FilterChip(settings.pageTurnStyle == style, { onSettings(settings.copy(pageTurnStyle = style)) },
-                    { Text(label, fontSize = 12.sp) }, Modifier.height(32.dp).testTag("reader_turn_${style.name.lowercase()}"))
+    ReaderSettingSection(if (raster && !backgroundImageAvailable) "屏幕亮度" else "纸张与亮度",
+        if (raster) "原页内容保持原书排版" else null,
+        trailing = if (!raster || backgroundImageAvailable) {
+            {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("夜间", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    Spacer(Modifier.width(2.dp))
+                    Switch(settings.nightMode, onCheckedChange = { onSettings(settings.copy(nightMode = it)) },
+                        modifier = Modifier.testTag("reader_night_mode")
+                            .semantics { contentDescription = "夜间阅读" })
+                }
             }
+        } else null) {
+        if (!raster || backgroundImageAvailable) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            listOf(Triple(ReaderBackground.PAPER, "纸白", colors.background),
+                Triple(ReaderBackground.WHITE, "纯白", Color.White),
+                Triple(ReaderBackground.GREEN, "护眼", Color(0xFFE5EBD9))).forEach { (value, name, paper) ->
+                ReaderSettingChoice(name, !settings.nightMode && settings.background == value,
+                    { onSettings(settings.copy(background = value, nightMode = false)) }, Modifier.weight(1f), leading = {
+                        Box(Modifier.size(12.dp).clip(appShape(3.dp)).background(paper)
+                            .border(.5.dp, colors.outlineVariant, appShape(3.dp)))
+                    })
+            }
+            if (backgroundImageAvailable && settings.backgroundImagePath != null) {
+                ReaderSettingChoice("图片", settings.background == ReaderBackground.IMAGE,
+                    { onSettings(settings.copy(background = ReaderBackground.IMAGE)) },
+                    Modifier.weight(1f).testTag("reader_background_image"))
+            }
+            if (backgroundImageAvailable) TextButton(onClick = onImportBackground,
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier.height(34.dp).testTag("reader_import_background")) {
+                Text("导入图片", fontSize = 12.sp, color = colors.onSurfaceVariant)
+            }
+        }
+        ReaderAdjustableSlider("亮度", "阅读亮度", if (settings.brightness < 0f) .5f else settings.brightness, .01f..1f, .01f,
+            { onSettings(settings.copy(brightness = it)) },
+            { if (settings.brightness < 0f && it == .5f) "自动" else "${(it * 100).roundToInt()}%" }, trailing = {
+                Box(Modifier.size(30.dp, 40.dp).clip(appShape(6.dp)).clickable {
+                    onSettings(settings.copy(brightness = -1f))
+                }.semantics { contentDescription = "亮度跟随系统" }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.BrightnessAuto, null, Modifier.size(18.dp), tint = colors.primary)
+                }
+            })
+    }
+    if (layoutControls) {
+        ReaderSettingSection("翻页方式") {
+            ReaderSettingOptions(null) {
+                listOf(Triple(ReadingMode.SCROLL, "滚动", Icons.Outlined.UnfoldMore),
+                    Triple(ReadingMode.PAGED, "翻页", Icons.Outlined.SwapHoriz),
+                    Triple(ReadingMode.VERTICAL_PAGED, "上下", Icons.Outlined.SwapVert)).forEach { (mode, label, icon) ->
+                    ReaderSettingChoice(label, settings.readingMode == mode, { onSettings(settings.copy(readingMode = mode)) },
+                        Modifier.weight(1f).testTag("reader_mode_${mode.name.lowercase()}"),
+                        leading = { Icon(icon, null, Modifier.size(15.dp)) })
+                }
+            }
+            if (settings.readingMode == ReadingMode.PAGED) ReaderSettingOptions("效果") {
+                listOf(PageTurnStyle.COVER to "覆盖", PageTurnStyle.SLIDE to "滑动", PageTurnStyle.CURL to "仿真").forEach { (style, label) ->
+                    ReaderSettingChoice(label, settings.pageTurnStyle == style, { onSettings(settings.copy(pageTurnStyle = style)) },
+                        Modifier.weight(1f).testTag("reader_turn_${style.name.lowercase()}"))
+                }
+            }
+        }
+        ReaderSettingSection("页边距") {
+            ReaderAdjustableSlider("左边距", "阅读左边距", settings.marginLeft, 0f..64f, 1f,
+                { onSettings(settings.copy(marginLeft = it)) }, { "${it.roundToInt()} dp" })
+            ReaderAdjustableSlider("右边距", "阅读右边距", settings.marginRight, 0f..64f, 1f,
+                { onSettings(settings.copy(marginRight = it)) }, { "${it.roundToInt()} dp" })
+            ReaderAdjustableSlider("上边距", "阅读上边距", settings.marginTop, 0f..64f, 1f,
+                { onSettings(settings.copy(marginTop = it)) }, { "${it.roundToInt()} dp" })
+            ReaderAdjustableSlider("下边距", "阅读下边距", settings.marginBottom, 0f..64f, 1f,
+                { onSettings(settings.copy(marginBottom = it)) }, { "${it.roundToInt()} dp" })
         }
     }
     if (settings.readingMode != ReadingMode.SCROLL) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
