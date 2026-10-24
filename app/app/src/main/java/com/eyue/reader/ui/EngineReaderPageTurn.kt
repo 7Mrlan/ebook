@@ -48,7 +48,7 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
         private set
     var direction by mutableIntStateOf(1)
         private set
-    var style by mutableStateOf(PageTurnStyle.DIRECT)
+    var style by mutableStateOf(PageTurnStyle.SLIDE)
         private set
     var vertical by mutableStateOf(false)
         private set
@@ -82,9 +82,7 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
     fun beginDrag(session: ReaderSession, forward: Boolean, turnStyle: PageTurnStyle,
                   isVertical: Boolean, animate: Boolean) {
         if (dragging || lock.isLocked || turnInFlight?.isActive == true) return
-        // A vertical turn has no horizontal leading edge to fold; the fold is a single-page,
-        // horizontal style only, so it degrades to a plain slide instead of folding the top/bottom.
-        style = if (isVertical && turnStyle == PageTurnStyle.FOLD) PageTurnStyle.DIRECT else turnStyle
+        style = turnStyle
         vertical = isVertical
         direction = if (forward) 1 else -1
         progress = 0f
@@ -138,7 +136,7 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
                 val deadline = System.nanoTime() + READY_TIMEOUT_MILLIS * 1_000_000
                 while (!ready && System.nanoTime() < deadline) delay(4)
                 if (frame != null && progress < 1f) {
-                    animate(progress, 1f, animationSpec = tween(exitMillis(style))) { value, _ -> progress = value }
+                    animate(progress, 1f, animationSpec = tween(EXIT_MILLIS)) { value, _ -> progress = value }
                 }
             } finally { turnInFlight = null; clear() }
         }
@@ -154,7 +152,7 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
         lock.withLock {
             try {
                 direction = if (forward) 1 else -1
-                style = if (isVertical && turnStyle == PageTurnStyle.FOLD) PageTurnStyle.DIRECT else turnStyle
+                style = turnStyle
                 vertical = isVertical
                 val before = session.location.value
                 if (animateTurn) frame = snapshot()
@@ -177,7 +175,7 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
                 withTimeoutOrNull(READY_TIMEOUT_MILLIS) { session.location.first { it != null && it != before } }
                 withFrameNanos { }
                 withFrameNanos { }
-                animate(0f, 1f, animationSpec = tween(exitMillis(turnStyle))) { value, _ ->
+                animate(0f, 1f, animationSpec = tween(if (turnStyle == PageTurnStyle.CURL) 300 else 150)) { value, _ ->
                     progress = value
                 }
             } finally { pressing = false; clear() }
@@ -212,12 +210,7 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
     }
 
     private companion object {
-        // One duration per style; a turn runs the same number of milliseconds in both directions.
-        fun exitMillis(style: PageTurnStyle): Int = when (style) {
-            PageTurnStyle.DIRECT -> 120
-            PageTurnStyle.PARALLAX -> 140
-            PageTurnStyle.FOLD -> 260
-        }
+        const val EXIT_MILLIS = 140
         const val READY_TIMEOUT_MILLIS = 800L
         const val SNAPSHOT_PIXELS = 2_500_000.0
     }
@@ -240,19 +233,14 @@ internal fun EnginePageTurnOverlay(turn: EnginePageTurn, paper: Color) {
         // No opaque sheet under the image: whatever the image uncovers is the live page the turn has
         // already navigated to. Covering the viewport here is what produced the blank paper flash.
         val modifier = when (turn.style) {
-            // The sheet leaves the viewport while its leading edge folds, exactly like the text path.
-            PageTurnStyle.FOLD -> Modifier.graphicsLayer {
-                if (turn.vertical) translationY = -turn.direction * height * progress
-                else translationX = -turn.direction * width * progress
-            }.then(Modifier.readerPaperFold(visibility, turn.vertical, paper))
-            PageTurnStyle.DIRECT, PageTurnStyle.PARALLAX -> Modifier.graphicsLayer {
+            PageTurnStyle.CURL -> Modifier.readerPaperFold(visibility, turn.vertical, paper)
+            PageTurnStyle.COVER, PageTurnStyle.SLIDE -> Modifier.graphicsLayer {
                 if (turn.vertical) translationY = -turn.direction * height * progress
                 else translationX = -turn.direction * width * progress
             }
         }
         Image(image.bitmap.asImageBitmap(), null, Modifier.fillMaxSize().then(modifier), contentScale = ContentScale.FillBounds)
-        // Only the parallax cue carries a leading-edge shadow; a direct slide stays shadow-free.
-        if (turn.style == PageTurnStyle.PARALLAX && progress > 0.001f) {
+        if (turn.style != PageTurnStyle.CURL && progress > 0.001f) {
             val strength = (progress * 2f).coerceAtMost(1f) * .26f
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                 val band = 26.dp.toPx()

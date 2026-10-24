@@ -5,7 +5,7 @@ import java.util.UUID
 enum class LibraryMode { NOVEL, COMIC }
 enum class BookFormat { EPUB, TXT, MOBI, PDF, IMAGES }
 enum class ReadingMode { SCROLL, PAGED, VERTICAL_PAGED }
-enum class PageTurnStyle { DIRECT, PARALLAX, FOLD }
+enum class PageTurnStyle { COVER, SLIDE, CURL }
 enum class ChineseConversion { ORIGINAL, SIMPLIFIED, TRADITIONAL }
 enum class ReaderBackground { PAPER, WHITE, GREEN, DARK, IMAGE }
 enum class AnnotationKind { BOOKMARK, NOTE, HIGHLIGHT, UNDERLINE }
@@ -102,7 +102,7 @@ data class ReaderSettings(
     val brightness: Float = -1f,
     val letterSpacing: Float = ReaderTypographyDefaults.LETTER_SPACING,
     val readingMode: ReadingMode = ReadingMode.SCROLL,
-    val pageTurnStyle: PageTurnStyle = PageTurnStyle.DIRECT,
+    val pageTurnStyle: PageTurnStyle = PageTurnStyle.SLIDE,
     val chineseConversion: ChineseConversion = ChineseConversion.ORIGINAL,
     val showTime: Boolean = true,
     val showBattery: Boolean = true,

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -32,7 +33,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -44,10 +44,8 @@ import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.sin
 
-// Each style owns one duration. Forward and backward share it; only the direction flips.
-private const val PAGE_DIRECT_MILLIS = 120
-private const val PAGE_PARALLAX_MILLIS = 140
-private const val PAGE_FOLD_MILLIS = 260
+private const val PAGE_TURN_MILLIS = 180
+private const val PAGE_CURL_MILLIS = 300
 
 internal data class ReaderPageLocation(val chapter: Int, val page: Int) : Comparable<ReaderPageLocation> {
     override fun compareTo(other: ReaderPageLocation): Int =
@@ -90,14 +88,18 @@ internal fun readerAdjacentPage(chapter: Int, page: Int, counts: List<Int>, dire
             readerSpreadStart((counts[chapter - 1] - 1).coerceAtLeast(0), dualPage)) else null
 }
 
-/** AnimatedContent keeps both slots; only the direction of the turn drives the mirrored motion. */
+/** AnimatedContent retains each outgoing slot's assigned z-index. Every next sheet must
+ * therefore go below the previous sheet, including a second forward turn, rather than reusing -1. */
 private class ReaderPaperOrder(private var anchor: ReaderPageLocation) {
     var forward = true
+        private set
+    var targetZ = 0f
         private set
 
     fun moveTo(target: ReaderPageLocation) {
         if (target == anchor) return
         forward = target > anchor
+        targetZ += if (forward) -1f else 1f
         anchor = target
     }
 }
@@ -128,49 +130,35 @@ internal fun ReaderPageTurnFrame(
         spread(anchor, true)
         return
     }
-    // 12 dp rather than 12 px: a pixel offset is invisible on a 3x screen and the cue disappears.
-    val parallaxShift = with(LocalDensity.current) { 12.dp.roundToPx() }
-    // A two-page spread has no single leading edge to fold, so the fold degrades to a plain slide.
-    val effectiveStyle = if (style == PageTurnStyle.FOLD && dualPage) PageTurnStyle.DIRECT else style
-    key(effectiveStyle, vertical, dualPage) {
+    key(style, vertical, dualPage) {
     val turn = updateTransition(anchor, label = "reader page turn")
     val paperOrder = remember { ReaderPaperOrder(anchor) }.apply { moveTo(anchor) }
     val forward = paperOrder.forward
-    turn.AnimatedContent(Modifier.fillMaxSize().clipToBounds().background(paper).testTag("reader_animation_${effectiveStyle.name.lowercase()}"),
+    turn.AnimatedContent(Modifier.fillMaxSize().clipToBounds().testTag("reader_animation_${style.name.lowercase()}"),
         transitionSpec = {
             val sign = if (paperOrder.forward) 1 else -1
-            // Each style has one duration; forward and backward differ only in the sign.
-            when (effectiveStyle) {
-                PageTurnStyle.DIRECT -> if (vertical)
-                    slideInVertically(tween(PAGE_DIRECT_MILLIS)) { sign * it } togetherWith
-                        slideOutVertically(tween(PAGE_DIRECT_MILLIS)) { -sign * it }
-                else slideInHorizontally(tween(PAGE_DIRECT_MILLIS)) { sign * it } togetherWith
-                        slideOutHorizontally(tween(PAGE_DIRECT_MILLIS)) { -sign * it }
-                // The incoming sheet starts a few pixels behind and settles; it must stay under the
-                // outgoing sheet (which is what the reader is leaving), or it would cover it at once.
-                PageTurnStyle.PARALLAX -> (if (vertical)
-                    slideInVertically(tween(PAGE_PARALLAX_MILLIS)) { sign * parallaxShift } togetherWith
-                        slideOutVertically(tween(PAGE_PARALLAX_MILLIS)) { -sign * it }
-                else slideInHorizontally(tween(PAGE_PARALLAX_MILLIS)) { sign * parallaxShift } togetherWith
-                        slideOutHorizontally(tween(PAGE_PARALLAX_MILLIS)) { -sign * it })
-                    .apply { targetContentZIndex = -1f }
-                // The outgoing sheet slides away while its leading edge folds; the incoming page is
-                // already underneath, so only the turned edge has to be drawn.
-                PageTurnStyle.FOLD -> (fadeIn(tween(PAGE_FOLD_MILLIS), initialAlpha = 1f) togetherWith
-                    if (vertical) slideOutVertically(tween(PAGE_FOLD_MILLIS)) { -sign * it }
-                    else slideOutHorizontally(tween(PAGE_FOLD_MILLIS)) { -sign * it })
-                    .apply { targetContentZIndex = -1f }
+            when (style) {
+                PageTurnStyle.SLIDE -> if (vertical)
+                    slideInVertically(tween(PAGE_TURN_MILLIS)) { sign * it } togetherWith slideOutVertically(tween(PAGE_TURN_MILLIS)) { -sign * it }
+                else slideInHorizontally(tween(PAGE_TURN_MILLIS)) { sign * it } togetherWith slideOutHorizontally(tween(PAGE_TURN_MILLIS)) { -sign * it }
+                PageTurnStyle.COVER -> if (sign > 0) {
+                    (fadeIn(tween(PAGE_TURN_MILLIS), initialAlpha = 1f) togetherWith
+                        if (vertical) slideOutVertically(tween(PAGE_TURN_MILLIS)) { -it } else slideOutHorizontally(tween(PAGE_TURN_MILLIS)) { -it })
+                        .apply { targetContentZIndex = paperOrder.targetZ }
+                } else {
+                    ((if (vertical) slideInVertically(tween(PAGE_TURN_MILLIS)) { -it } else slideInHorizontally(tween(PAGE_TURN_MILLIS)) { -it })
+                        togetherWith fadeOut(tween(PAGE_TURN_MILLIS), targetAlpha = 1f)).apply { targetContentZIndex = paperOrder.targetZ }
+                }
+                // Keep both live pages during the fold; the custom drawing clips the front,
+                // mirrors its printing on the curved back and shades the crease instead of fading it.
+                PageTurnStyle.CURL -> (fadeIn(tween(PAGE_CURL_MILLIS), initialAlpha = 1f) togetherWith
+                    fadeOut(tween(PAGE_CURL_MILLIS), targetAlpha = 1f)).apply { targetContentZIndex = paperOrder.targetZ }
             }
         }) { location ->
-        val visibility = transition.animateFloat(transitionSpec = {
-            tween(when (effectiveStyle) {
-                PageTurnStyle.DIRECT -> PAGE_DIRECT_MILLIS
-                PageTurnStyle.PARALLAX -> PAGE_PARALLAX_MILLIS
-                PageTurnStyle.FOLD -> PAGE_FOLD_MILLIS
-            })
-        }, label = "paper visibility") { state -> if (state == EnterExitState.Visible) 1f else 0f }
+        val visibility = transition.animateFloat(transitionSpec = { tween(if (style == PageTurnStyle.CURL) PAGE_CURL_MILLIS else PAGE_TURN_MILLIS) },
+            label = "paper visibility") { state -> if (state == EnterExitState.Visible) 1f else 0f }
         val turningPaper = if (forward) location != anchor else location == anchor
-        Box(Modifier.fillMaxSize().then(if (effectiveStyle == PageTurnStyle.FOLD && turningPaper)
+        Box(Modifier.fillMaxSize().then(if (style == PageTurnStyle.CURL && turningPaper)
             Modifier.zIndex(1f).readerPaperFold(visibility, vertical, paper) else Modifier)) {
             spread(location, location == anchor && !turn.isRunning)
         }
@@ -184,21 +172,16 @@ internal fun ReaderPageTurnFrame(
  * The fold edge is a cubic bow instead of a straight diagonal so the sheet reads as paper rather than
  * a rotating card, the back face keeps its print but is darkened toward the crease, and the page under
  * the crease carries a soft shadow, which is what makes the fold look lifted off the page.
- *
- * [foldFraction] limits how much of the page lifts: the current style folds only the leading edge,
- * so the rest of the sheet stays flat and the turn reads as a turned corner rather than a page flip.
  */
-internal fun Modifier.readerPaperFold(visibility: State<Float>, vertical: Boolean, paper: Color,
-                                     foldFraction: Float = .18f): Modifier = drawWithContent {
+internal fun Modifier.readerPaperFold(visibility: State<Float>, vertical: Boolean, paper: Color): Modifier = drawWithContent {
     val amount = (1f - visibility.value).coerceIn(0f, 1f)
     if (amount <= .001f) { drawContent(); return@drawWithContent }
     if (amount >= .999f) return@drawWithContent
-    val share = foldFraction.coerceIn(.05f, 1f)
     val axis = if (vertical) size.height else size.width
     val cross = if (vertical) size.width else size.height
-    val cut = axis * (1f - amount * share)
+    val cut = axis * (1f - amount)
     val lift = sin(amount * PI).toFloat()
-    val bow = lift * axis * .07f * share
+    val bow = lift * axis * .07f
     fun point(u: Float, v: Float) = if (vertical) Offset(v, u) else Offset(u, v)
     fun Path.to(u: Float, v: Float) { val p = point(u, v); lineTo(p.x, p.y) }
     fun Path.curveTo(cu: Float, cv: Float, eu: Float, ev: Float) {
