@@ -60,6 +60,7 @@ val productionSigning = Properties().apply {
 android {
     namespace = "com.eyue.reader"
     compileSdk = 37
+    ndkVersion = "27.1.12297006"
     defaultConfig {
         applicationId = "com.eyue.reader"
         minSdk = 28
