@@ -1,0 +1,112 @@
+{
+  "type": "targeted-unit-tests",
+  "baseline": "274bf06",
+  "full_suite_run": false,
+  "device_tests_run": false,
+  "suites": [
+    {
+      "suite": "com.eyue.reader.data.AiSpeechBatchRobolectricTest",
+      "tests": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.data.AiSpeechCacheRobolectricTest",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.data.AiSpeechChapterSnapshotRobolectricTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.data.AiSpeechIncrementalStatusRobolectricTest",
+      "tests": 8,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.data.AiSpeechParallelRobolectricTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.data.AiSpeechRolePlannerRobolectricTest",
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.ui.AiReaderSpeechRobolectricTest",
+      "tests": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.ui.ReaderSpeechRobolectricTest",
+      "tests": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.ui.ReaderSpeechRoleContextRobolectricTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "ui_suites": [
+    {
+      "suite": "com.eyue.reader.ui.BookshelfSpeechCacheRobolectricTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.ui.BookshelfSpeechInfoRobolectricTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.ui.ReaderContentsSpeechRobolectricTest",
+      "tests": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "suite": "com.eyue.reader.ui.ReaderScreenStartupRobolectricTest",
+      "tests": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "totals": {
+    "tests": 116,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "additional_red_evidence": {
+    "test": "clearingBetweenChaptersCannotLetTheOldSessionAdoptANewCacheGeneration",
+    "observed": "expected completion notifications 0, actual 1 before session-generation fix",
+    "fixed": "generation captured synchronously at explicit session start, reused for all chapters"
+  }
+}
