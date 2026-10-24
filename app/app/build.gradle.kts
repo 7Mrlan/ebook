@@ -20,8 +20,8 @@ android {
         applicationId = "com.eyue.reader"
         minSdk = 28
         targetSdk = 37
-        versionCode = 45
-        versionName = "2.0.2"
+        versionCode = 46
+        versionName = "2.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

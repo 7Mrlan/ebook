@@ -22,6 +22,13 @@
 # annotations and generic signatures at runtime.
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
+# Room instantiates its generated *_Impl subclasses (e.g. WorkDatabase_Impl
+# inside WorkManager) reflectively through the no-arg constructor. R8's
+# optimization passes under proguard-android-optimize.txt (notably horizontal
+# class merging) can drop that constructor, which crashes before any UI at
+# androidx.startup time - observed on the 2.0.2 release build.
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+
 # pdfbox's JPX (JPEG2000) filter references an optional gemalto JP2 library that
 # was never packaged: the class is absent at runtime today, so JPEG2000 images
 # inside PDFs already fall back to pdfbox's error path. -dontwarn only silences

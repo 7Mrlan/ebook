@@ -1,8 +1,8 @@
 {
-  "versionCode": 45,
-  "versionName": "2.0.2",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.2",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.2/ERead-2.0.2-release.apk",
+  "versionCode": 46,
+  "versionName": "2.0.3",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.3",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.3/ERead-2.0.3-release.apk",
   "mirrors": [
     {
       "name": "百度网盘",
@@ -16,10 +16,8 @@
     }
   ],
   "changelog": [
-    "安装包从 141MB 降到约 63MB：内置字体按 GBK 精简，代码与资源全面压缩。",
-    "开书先显示上次的页面再装载正文，首页以回退字体立即排版，随后换装所选字体。",
-    "滑动翻页跟手：拖住当前页影像移动，松手动画与换页并行，不再等待排版。",
-    "修复升级后旧字体缓存不释放、快速进出阅读偶发无法关闭的问题。",
-    "更多功能请自行体验。"
+    "修复 2.0.2 启动闪退：R8 优化误删了 WorkManager 内部数据库的反射构造函数，现已保留。",
+    "体积与功能与 2.0.2 相同：安装包约 63MB，开书先显示上次页面，滑动翻页跟手。",
+    "旧字体缓存升级后自动清理。"
   ]
 }

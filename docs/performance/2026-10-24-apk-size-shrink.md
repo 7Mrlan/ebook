@@ -57,3 +57,11 @@
 - 快照与字体的已知交互：升级后首个开书可能显示一帧旧字形渲染的快照（styleKey 按字体名而非字节），下一次离开阅读器即自愈；未改代码。
 - 字体子集未跑真实书语缺字统计；GBK 字表覆盖已零缺失验收，风险集中在 GBK 之外的生僻字（设计如此）。
 - 并发环境说明：本批与另一会话（快照/翻页批）共写同一 worktree，先后两次测试报告合并因并发构建损坏，最终一次在对方停笔后独立跑完；结果以上述 1067 例为准。
+
+## 追记（2026-10-24）：R8 启动闪退与 2.0.3 热修复
+
+- **真机反馈**：2.0.2 正式包安装后启动即闪退（点图标瞬间弹回桌面）。
+- **复现与根因**：模拟器 Medium_Phone_API_36.0（API 36）安装 2.0.2 正式包稳定复现，崩溃日志为 `java.lang.NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init> []`，发生在 `androidx.startup.InitializationProvider` 初始化 WorkManager 时。根因：`proguard-android-optimize.txt` 的优化（水平类合并）移除了 Room 生成实现类的无参构造函数，而 Room 通过反射 `getDeclaredConstructor()` 实例化它；此前排查的 Worker 类名（androidx.work 自带 consumer 规则已 keep）与 MainActivity 均未混淆，非成因。
+- **修复**：`proguard-rules.pro` 增加 `-keep class * extends androidx.room.RoomDatabase { <init>(); }`（精确到构造函数，类名与体积优化不受影响）。
+- **验证**：2.0.3（versionCode 46）同模拟器全新安装 + 冷启动两次，进程存活、界面正常渲染、crash 缓冲区 0 条 FATAL；瘦身效果保留（APK 仍约 63MB，R8 继续开启）。
+- **教训**：Robolectric 全量绿跑在非混淆 debug 构建上，无法覆盖 R8 运行时行为；开启 optimize 后，凡反射实例化（Room/WorkManager/序列化）必须在真机或模拟器做启动冒烟，发布检查单需补此项。
