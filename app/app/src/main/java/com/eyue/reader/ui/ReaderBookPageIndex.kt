@@ -100,6 +100,9 @@ internal class ReaderBookPageIndex internal constructor(private val context: Con
     val lengths: Map<Int, Int> get() = rows.mapValues { it.value.length }
     val complete: Boolean get() = rows.size == book.chapters.size
     fun hasChapter(index: Int): Boolean = index in rows
+    /** Null means this chapter was never paginated in this layout; callers must not read it as zero. */
+    fun pageCount(index: Int): Int? = rows[index]?.pages?.size
+    fun pageCounts(): Map<Int, Int> = rows.mapValues { it.value.pages.size }
 
     private fun prepared(index: Int): File? = book.chapters[index].lazySourcePath?.let { File("$it.prepared.json").absoluteFile }
     private fun preparedToken(index: Int): String? = prepared(index)?.let { file ->

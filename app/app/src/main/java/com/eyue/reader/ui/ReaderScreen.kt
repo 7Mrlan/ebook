@@ -312,6 +312,33 @@ internal fun ReaderScreen(
         settings.bold, density, layoutDirection, mode, settings.chineseConversion, chineseConverter, settings.useSourceCss,
         settings.marginLeft, settings.marginRight, settings.marginTop, settings.marginBottom)
     val currentLayoutKey = layoutKey(settings.readingMode, layoutSpec)
+    // Page counts outlive the session: a chapter paginated once in this layout keeps its page
+    // boundaries on disk under a fingerprint of text, typography, viewport and platform. A reopened
+    // book can therefore number its pages without measuring them again. Scroll mode and raster
+    // books (comic/PDF) have no reflowed pages, so they never create an index.
+    val bookPageIndex by produceState<ReaderBookPageIndex?>(null, book.id, currentLayoutKey, raster, directScroll) {
+        // A restart keeps the previous value until the producer completes. Clearing it first stops
+        // a page measured for the old layout from being recorded into the new layout's fingerprint.
+        value = null
+        value = if (raster || directScroll || textWidth <= 1 || textHeight <= 1) null else
+            readerBookPageIndex(context, importedBook, settings, layoutSpec.density, layoutDirection, textWidth, textHeight)
+    }
+    var indexPageCounts by remember(book.id, currentLayoutKey) { mutableStateOf(emptyMap<Int, Int>()) }
+    LaunchedEffect(bookPageIndex) {
+        val index = bookPageIndex ?: return@LaunchedEffect
+        indexPageCounts = index.pageCounts()
+        // The first chapter can be laid out before the index finishes restoring. Record it now,
+        // otherwise a reopened book would lose exactly the page the reader is looking at. Only
+        // chapters paginated in this layout qualify: paginatedChapters is cleared together with
+        // textPages on a layout change, so a stale spread can never enter a new fingerprint.
+        textPages.forEachIndexed { chapter, pages ->
+            if (pages.isNotEmpty() && chapter in paginatedChapters && !index.hasChapter(chapter)) {
+                val text = document?.text?.getOrNull(chapter).orEmpty()
+                if (text.isNotEmpty()) index.record(chapter, pages, text)
+            }
+        }
+        indexPageCounts = index.pageCounts()
+    }
     val requestedDualPage = readerUseDualPage(tabletDualPage, requestedSettings.readingMode,
         LocalWindowInfo.current.containerSize, density)
     val requestedSpec = remember(layoutSpec, requestedDualPage, viewport) {
@@ -323,9 +350,18 @@ internal fun ReaderScreen(
     val chapterTitle = chapter?.let { readerChapterTitle(it, pageIndex) }.orEmpty()
     val currentText = document?.text?.getOrNull(chapterIndex).orEmpty()
     val currentPages = textPages.getOrNull(chapterIndex).orEmpty()
-    val pageCounts = remember(raster, book.chapters, textPages, directScroll) {
+    val pageCounts = remember(raster, book.chapters, textPages, directScroll, indexPageCounts) {
         if (raster) book.chapters.map { it.pages.size }
-        else textPages.map { if (directScroll) it.size.coerceAtLeast(1) else it.size }
+        else textPages.indices.map { index ->
+            val session = textPages[index].size
+            when {
+                directScroll -> session.coerceAtLeast(1)
+                // A chapter measured in this session wins; the index covers chapters that were
+                // measured in an earlier session (same fingerprint, validated on restore).
+                session > 0 -> session
+                else -> indexPageCounts[index] ?: 0
+            }
+        }
     }
     val chapterStarts = remember(pageCounts) { pageCounts.runningFold(0, Int::plus).dropLast(1) }
     val chapterPageCount = pageCounts.getOrNull(chapterIndex) ?: 0
@@ -343,6 +379,12 @@ internal fun ReaderScreen(
     val progress = if (atScrollEnd || atPagedEnd) 1f else if (!raster) document?.scrollIndex?.progress(chapterIndex, characterOffset,
         currentPages.getOrNull(pageIndex)?.imageIndex?.takeIf { it >= 0 }) ?: book.progress
         else if (totalPages > 0) (globalPage.toFloat() / totalPages).coerceIn(0f, 1f) else book.progress
+    // A whole-book page number is only honest once every chapter has a known count. Until then the
+    // footer keeps the per-chapter label rather than showing a total that would grow while reading.
+    val wholeBookNumbered = !raster && !directScroll && book.chapters.isNotEmpty() &&
+        indexPageCounts.size == book.chapters.size && totalPages > 0
+    val pagedPageLabel = if (wholeBookNumbered) "第 $globalPage / $totalPages 页"
+        else "本章 $visiblePageEnd / $chapterPageCount 页"
     val currentPageRange = currentPages.getOrNull(pageIndex)
     val currentBookmarks = annotations.filter { item ->
         item.bookId == book.id && item.chapterIndex == chapterIndex && item.kind == AnnotationKind.BOOKMARK &&
@@ -1022,7 +1064,7 @@ internal fun ReaderScreen(
                 if (visible) publishChapter(index, loaded, owner)
                 val pages = if (directScroll) loaded.blocks else textPages[index].takeIf { index in paginatedChapters }
                     ?: readerCachedChapterPages(context, importedBook, index,
-                    settings, workerDensity, layoutDirection, textWidth, textHeight, loaded.text, loaded.chapter) {
+                    settings, workerDensity, layoutDirection, textWidth, textHeight, loaded.text, loaded.chapter, bookPageIndex) {
                     readerPaginate(context, listOf(loaded.text), textStyle, workerDensity, layoutDirection, textWidth, textHeight,
                         inlineImages = listOf(loaded.chapter.inlineImages), sourceStyles = listOf(loaded.styles), paragraphSpacing = settings.paragraphSpacing,
                         chineseConverter = chineseConverter) { fraction ->
@@ -1035,6 +1077,8 @@ internal fun ReaderScreen(
                 if (generation != layoutGeneration || latestChapterStore !== owner) throw CancellationException()
                 textPages = textPages.toMutableList().apply { this[index] = pages }
                 if (!directScroll) paginatedChapters = paginatedChapters + index
+                // Mirror the recorded count into composition; the index itself is not observable.
+                bookPageIndex?.pageCount(index)?.let { count -> indexPageCounts = indexPageCounts + (index to count) }
                 return pages
             }
             val previousImageIndex = layoutImageHint ?: textPages.getOrNull(target)?.getOrNull(pageIndex)?.imageIndex
@@ -1324,8 +1368,7 @@ internal fun ReaderScreen(
             }
         }
         if (!chromeVisible && !showTextSave) ReaderStatus(settings, chapterTitle, muted, currentBookmarks.isNotEmpty())
-        if (!chromeVisible) Text("${(progress * 100).toInt()}%  ·  " + if (directScroll) scrollPageProgress!!.label else
-            "本章 $visiblePageEnd / $chapterPageCount 页",
+        if (!chromeVisible) Text("${(progress * 100).toInt()}%  ·  " + if (directScroll) scrollPageProgress!!.label else pagedPageLabel,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 8.dp).testTag("reader_page_progress"), fontSize = 11.sp, color = muted)
         if (chromeVisible || showTextSave) {
             Surface(color = colors.surface.copy(alpha = 0.97f), contentColor = colors.onSurface,
@@ -1355,7 +1398,7 @@ internal fun ReaderScreen(
                         Text(chapterTitle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), color = colors.onSurfaceVariant)
                         val previewPercent = ((progressDraft ?: progress) * 100).toInt()
                         Text("$previewPercent% · " + if (directScroll) "第 ${chapterIndex + 1} / ${book.chapters.size} 章" else
-                            "本章 $visiblePageEnd / $chapterPageCount 页", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                            pagedPageLabel, fontSize = 11.sp, color = colors.onSurfaceVariant)
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { jumpChapter(-1) }, enabled = chapterIndex > 0 && !reflowing && !restoring) {
