@@ -10,6 +10,8 @@
 
 ## 修改约束
 
+- 后续开发和源码修改只在 `develop` 分支进行，开始修改前必须确认分支。其他分支已有的开发改动须完整合回 `develop`，并保护同一工作区中其他任务的未提交改动。
+
 - 性能结论须区分源码证据、自动化验证与设备实测。没有测量时不承诺 FPS、内存峰值或提速百分比。
 - 修改缓存、失效规则、位置合并或异步状态时，注释解释为什么需要此约束、谁持有数据、何时失效；不添加逐行复述代码的注释。
 - 保留取消、generation 防过期、AtomicFile 事务、云端锁后新鲜度与冲突授权保护。
@@ -17,7 +19,7 @@
 
 ## 验证
 
-从 `app/` 执行 `./gradlew :app:testDebugUnitTest --console=plain`。需要 JDK 17、Android SDK 37（platform 37.0）、NDK 27.1.12297006 和 CMake 3.22.1。依赖集中在 `app/gradle/libs.versions.toml`，AGP 9 使用内置 Kotlin。历史基线为 122 个套件、910 个用例，907 通过、3 个可选真实 MOBI 语料测试跳过；后续结果以 `docs/performance/` 对应批次记录及 `app/app/build/test-results/testDebugUnitTest/` 为准，不能沿用历史数字声称新改动通过。
+当前架构调整阶段按用户要求移除了自有单测、设备测试、测试夹具和测试脚本，不默认重建旧测试。验证从 `app/` 执行 `./gradlew :app:compileDebugKotlin :app:lintVitalRelease :app:assembleRelease --console=plain`；发布还须核验实际 APK、正式签名与版本信息。CI 使用 JDK 21，需要 Android SDK 37（platform 37.0）、NDK 27.1.12297006 和 CMake 3.22.1。依赖集中在 `app/gradle/libs.versions.toml`，AGP 9 使用内置 Kotlin。`docs/performance/` 中的历史测试数字仅为历史证据，不能用来声称新改动通过。
 
 设备端交互与帧率验收单独记录；Robolectric 测试不能代替真机帧时间或堆驻留测量。
 

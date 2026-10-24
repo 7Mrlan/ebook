@@ -105,16 +105,16 @@ jobs:
             git log -10 --pretty=format:'- %s' >> dist/notes.md
           fi
           printf '\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n' >> dist/notes.md
-          python3 -m unittest discover -s scripts -p 'test_*.py'
           python3 scripts/prepare-release.py --previous previous/update.json --notes dist/notes.md
-      - name: Verify update behavior and build signed APK
+      - name: Build signed APK
         env:
           VERSION_CODE: ${{ steps.metadata.outputs.code }}
           VERSION_NAME: ${{ steps.metadata.outputs.version }}
         working-directory: app
         run: |
-          ./gradlew :app:testDebugUnitTest \
-            --tests '*AppUpdateClientRobolectricTest' --tests '*SettingsNavigationRobolectricTest' :app:assembleRelease \
+          python3 scripts/generate-font-coverage.py app/src/main/assets/opencc "$RUNNER_TEMP/font-character-variants.tsv"
+          cmp "$RUNNER_TEMP/font-character-variants.tsv" reader-engine/src/main/assets/eread/font-character-variants.tsv
+          ./gradlew :app:lintVitalRelease :app:assembleRelease \
             -PreleaseVersionCode="$VERSION_CODE" -PreleaseVersionName="$VERSION_NAME" --console=plain
       - name: Verify certificate and package metadata
         env:

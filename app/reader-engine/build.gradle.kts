@@ -5,7 +5,12 @@ plugins {
 android {
     namespace = "com.eyue.reader.engine"
     compileSdk = 37
-    defaultConfig { minSdk = 28 }
+    ndkVersion = "27.1.12297006"
+    defaultConfig {
+        minSdk = 28
+        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
+    }
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
@@ -25,9 +30,8 @@ dependencies {
     implementation(libs.readium.streamer)
     implementation(libs.readium.reflowable)
     implementation(libs.readium.fixed)
+    implementation(libs.org.jsoup.jsoup)
+    implementation(libs.androidx.exifinterface.exifinterface)
     implementation(libs.pdf.compose)
     implementation(libs.pdf.service)
-    testImplementation(libs.junit.junit)
-    testImplementation(libs.org.json.json)
-    testImplementation(libs.org.robolectric.robolectric)
 }

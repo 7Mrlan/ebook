@@ -19,6 +19,6 @@ withContext(Dispatchers.IO) {
 - EPUB 写到临时文件，完成 ZIP、`fsync` 和最后取消检查后，用同目录硬链接原子发布，避免覆盖已有文件；失败清理临时输出。应用内部 Android 文件系统支持该机制，外部不支持硬链接的目录会明确返回 I/O 失败。
 - `MobiConversionException.reason` 区分 `ENCRYPTED` / `CORRUPT` / `UNSUPPORTED` / `IO` / `RESOURCE_MISSING` / `LIMIT_EXCEEDED`。取消异常原样传播。
 
-验证：`scripts/test-host.sh` 在宿主 JVM 上编译并调用同一套 JNI + Java EPUB packager。脚本下载并校验固定 upstream 归档，从其中读取作者的测试书；下载的测试书不进入 APK。设置 `EPUBCHECK_JAR=/absolute/path/epubcheck.jar` 可额外验证全部输出。`MOBI_UPSTREAM_ARCHIVE`、`MOBI_JSOUP_JAR` 可以指定已有下载（仍验证 SHA）；`MOBI_TEST_ARTIFACTS_DIR` 可保留测试 EPUB。脚本退出自动清理临时目录。
+当前验证随应用执行正式构建与产物检查；宿主测试脚本和旧测试语料入口已按用户要求移除。设备端 MOBI 阅读与资源完整性需单独验收。
 
 目前明确限制：加密书、Print Replica、仍带未知/编码资源的书拒绝转换。上游 `sample-textread.mobi` 的复杂 PalmDOC 样本在 libmobi 0.12 重建后引用 `resource00000.dat`，实际导出 `resource00025.bmp`；Adapter 返回 `RESOURCE_MISSING`，不猜测映射或丢图。无 MOBI 头的纯 PalmDOC 已以自建 CC0 样本验证。词典交互、复杂脚本、特殊命名空间与外部资源不承诺完整支持。真机阅读、性能峰值与各 ABI 运行测试单独验收。

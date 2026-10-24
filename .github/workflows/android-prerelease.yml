@@ -1,0 +1,151 @@
+name: Android EPUB prerelease
+
+on:
+  push:
+    tags: ['v*-rc.*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-prerelease-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prerelease:
+    if: github.repository == '7Mrlan/ebook'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare SDK and prerelease identity
+        id: metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          match = re.fullmatch(r'v(\d+\.\d+\.\d+-rc\.\d+)\+build\.(\d+)', os.environ['GITHUB_REF_NAME'])
+          if not match:
+              raise SystemExit('Prereleases require v<version>-rc.<n>+build.<versionCode>')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'version={match[1]}\ncode={match[2]}\napk=ERead-{match[1]}-release.apk\n')
+          PY
+          sdkmanager --list > "$RUNNER_TEMP/sdk-packages.txt"
+          platform=$(awk '$1 == "platforms;android-37" || $1 == "platforms;android-37.0" {print $1; exit}' "$RUNNER_TEMP/sdk-packages.txt")
+          test -n "$platform"
+          sdkmanager "$platform" 'build-tools;35.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+      - name: Restore production signing identity
+        env:
+          KEYSTORE: ${{ secrets.EREAD_KEYSTORE_BASE64 }}
+          SIGNING_PROPERTIES: ${{ secrets.EREAD_SIGNING_PROPERTIES_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, re
+          from pathlib import Path
+          folder = Path(os.environ['RUNNER_TEMP']) / 'eread-prerelease-signing'
+          folder.mkdir(mode=0o700)
+          if not os.environ['KEYSTORE'] or not os.environ['SIGNING_PROPERTIES']:
+              raise SystemExit('Production signing secrets must already be configured')
+          key = folder / 'production.p12'
+          key.write_bytes(base64.b64decode(os.environ['KEYSTORE'], validate=True))
+          props = base64.b64decode(os.environ['SIGNING_PROPERTIES'], validate=True).decode()
+          props, count = re.subn(r'^storeFile=.*$', f'storeFile={key}', props, flags=re.M)
+          if count != 1:
+              raise SystemExit('Signing properties must define storeFile exactly once')
+          config = folder / 'release.properties'
+          config.write_text(props)
+          key.chmod(0o600)
+          config.chmod(0o600)
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f'EREAD_SIGNING_PROPERTIES={config}\n')
+          PY
+      - name: Static checks and signed release build
+        working-directory: app
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+          CODE: ${{ steps.metadata.outputs.code }}
+        run: |
+          python3 scripts/generate-font-coverage.py app/src/main/assets/opencc "$RUNNER_TEMP/font-character-variants.tsv"
+          cmp "$RUNNER_TEMP/font-character-variants.tsv" reader-engine/src/main/assets/eread/font-character-variants.tsv
+          ./gradlew :app:lintVitalRelease :app:assembleRelease \
+            -PreleaseVersionName="$VERSION" -PreleaseVersionCode="$CODE" --console=plain
+      - name: Verify the actual signed APK
+        env:
+          APK: ${{ steps.metadata.outputs.apk }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+          CODE: ${{ steps.metadata.outputs.code }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/app/build/outputs/apk/release/app-release.apk "dist/$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "dist/$APK" > dist/signature.txt
+          grep -F 'certificate SHA-256 digest: d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2' dist/signature.txt
+          python3 - <<'PY'
+          import os, struct, subprocess, zipfile
+          from pathlib import Path
+          apk = 'dist/' + os.environ['APK']
+          badging = subprocess.check_output([os.environ['ANDROID_HOME'] + '/build-tools/35.0.0/aapt', 'dump', 'badging', apk], text=True)
+          assert "package: name='com.eyue.reader'" in badging
+          assert f"versionCode='{os.environ['CODE']}'" in badging
+          assert f"versionName='{os.environ['VERSION']}'" in badging
+          assert 'application-debuggable' not in badging
+          with zipfile.ZipFile(apk) as archive:
+              bridge = archive.read('assets/readium/navigator/web/internals/generated/reflowable-injectable-script.js').decode()
+              assert 'document.fonts.ready' in bridge and 'data-eread-intrinsic' in bridge
+              archive.getinfo('assets/legal/licenses/HarfBuzz-MIT.txt')
+              assert archive.read('assets/eread/font-character-variants.tsv') == Path('app/reader-engine/src/main/assets/eread/font-character-variants.tsv').read_bytes()
+              for abi in ('arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'):
+                  elf = archive.read(f'lib/{abi}/libreader_font.so')
+                  native = Path(os.environ['RUNNER_TEMP']) / f'{abi}-reader-font.so'
+                  native.write_bytes(elf)
+                  symbols = subprocess.check_output([os.environ['ANDROID_HOME'] + '/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm', '-D', '--defined-only', str(native)], text=True)
+                  assert 'Java_com_eyue_reader_engine_FontSubsetNative_subset' in symbols
+                  wide = elf[4] == 2
+                  phoff = struct.unpack_from('<Q' if wide else '<I', elf, 32 if wide else 28)[0]
+                  stride, count = struct.unpack_from('<HH', elf, 54 if wide else 42)
+                  for index in range(count):
+                      offset = phoff + index * stride
+                      if struct.unpack_from('<I', elf, offset)[0] == 1:
+                          alignment = struct.unpack_from('<Q' if wide else '<I', elf, offset + (48 if wide else 28))[0]
+                          assert alignment >= 16384, (abi, alignment)
+              dex = b''.join(archive.read(name) for name in archive.namelist() if name.endswith('.dex'))
+              assert b'Lcom/eyue/reader/engine/FontSubsetNative;' in dex
+          PY
+          gzip -c app/app/build/outputs/mapping/release/mapping.txt > "dist/${APK%.apk}.mapping.txt.gz"
+          (cd dist && sha256sum "$APK" > "$APK.sha256")
+      - name: Publish complete prerelease without promoting stable updates
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$TAG" --verify-tag --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+              --title "E阅 $VERSION · EPUB 开书验收版" --notes-file release/EPUB_FIRST_FRAME_PRERELEASE.md
+          fi
+          gh release upload "$TAG" dist/*.apk dist/*.sha256 dist/*.mapping.txt.gz --clobber
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+      - name: Preserve failed build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-diagnostics
+          path: |
+            app/app/build/reports/lint-results-*
+      - name: Remove signing files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/eread-prerelease-signing"

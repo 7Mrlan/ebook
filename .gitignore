@@ -27,3 +27,6 @@ artifacts/
 /release/marketing/
 
 **/.cxx/
+
+# Local design explorations and previews are not application assets.
+/design/

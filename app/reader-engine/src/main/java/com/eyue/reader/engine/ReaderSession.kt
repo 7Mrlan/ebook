@@ -39,7 +39,13 @@ sealed interface ReaderInteraction {
     data class Selection(val selection: ReaderSelection) : ReaderInteraction
     data class Error(val message: String) : ReaderInteraction
 }
-data class ReaderFontResource(val name: String, val path: String)
+/** A bundled font stays in the APK until that family is actually requested by a document. */
+sealed interface ReaderFontSource {
+    data class Bundled(val resourceId: Int, val revision: String) : ReaderFontSource
+    data class LocalFile(val path: String) : ReaderFontSource
+}
+
+data class ReaderFontResource(val name: String, val source: ReaderFontSource)
 
 data class ReaderEntry(val title: String, val anchor: ReaderAnchor, val children: List<ReaderEntry> = emptyList())
 data class ReaderSelection(val text: String, val anchor: ReaderAnchor)

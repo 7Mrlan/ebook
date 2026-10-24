@@ -8,7 +8,7 @@ if [[ ! -f "$EREAD_SIGNING_PROPERTIES" ]]; then
 fi
 tasks=(:app:assembleRelease)
 if [[ "${EREAD_VERIFY_RELEASE:-0}" == "1" ]]; then
-  tasks=(:app:testDebugUnitTest :app:assembleRelease :app:lintRelease)
+  tasks=(:app:assembleRelease :app:lintRelease)
 fi
 "$project_root/gradlew" -p "$project_root" "${tasks[@]}" --console=plain "$@"
 # Use the version actually packaged by Gradle, including CI/local overrides.

@@ -41,14 +41,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.readium.navigator.web.common.FontFamilyDeclarations
 import org.readium.r2.shared.util.AbsoluteUrl
-import org.readium.r2.shared.util.RelativeUrl
 import org.readium.r2.shared.util.Url
-import org.readium.r2.shared.util.data.Container
-import org.readium.r2.shared.util.data.CompositeContainer
-import org.readium.r2.shared.util.resource.Resource
-import org.readium.r2.shared.util.file.FileResource
 import org.readium.navigator.common.Decoration
 import org.readium.navigator.web.fixedlayout.*
 import org.readium.navigator.web.fixedlayout.preferences.FixedWebPreferences
@@ -97,16 +91,21 @@ object ReadiumEngine {
                     container = display.wrap(container, manifest.readingOrder.associate { it.url() to (it.mediaType ?: MediaType.XHTML) } +
                         manifest.resources.mapNotNull { link -> link.mediaType?.let { link.url() to it } }.toMap(), (manifest.links.firstWithRel("self")?.href?.resolve() as? AbsoluteUrl))
                     manifest = manifest.copy(resources = manifest.resources + display.links)
+                    if (manifest.metadata.layout != Layout.FIXED) {
+                        val types = manifest.readingOrder.associate { it.url() to (it.mediaType ?: MediaType.XHTML) } +
+                            manifest.resources.mapNotNull { link -> link.mediaType?.let { link.url() to it } }.toMap()
+                        container = PublicationImages().wrap(container, types, manifest.links.firstWithRel("self")?.href?.resolve() as? AbsoluteUrl)
+                    }
                 }
                 if (fonts.isNotEmpty()) {
-                    val files = fonts.associate { font -> fontUrl(font) to File(font.path) }
-                    val fontContainer = object : Container<Resource> {
-                        override val entries = files.keys
-                        override fun get(url: Url): Resource? = files[url]?.let(::FileResource)
-                        override fun close() {}
-                    }
-                    container = CompositeContainer(fontContainer, container)
-                    manifest = manifest.copy(resources = manifest.resources + files.keys.map { Link(it, mediaType = MediaType("font/ttf")) })
+                    val coverage = FontCharacterCoverage(context)
+                    val fontService = PublicationFonts(context, fonts,
+                        "${source.absolutePath}:${source.length()}:${source.lastModified()}:${coverage.identity}", coverage::characters)
+                    val documents = manifest.readingOrder.associate { it.url() to (it.mediaType ?: MediaType.XHTML) } +
+                        manifest.resources.mapNotNull { link -> link.mediaType?.let { link.url() to it } }.toMap()
+                    container = fontService.wrap(container, documents,
+                        manifest.links.firstWithRel("self")?.href?.resolve() as? AbsoluteUrl)
+                    manifest = manifest.copy(resources = manifest.resources + fontService.links(documents))
                 }
             }).getOrElse {
                 throw ReaderEngineException(ReaderEngineException.Kind.CORRUPT, "EPUB 无法解析：${it.message}")
@@ -159,19 +158,11 @@ object ReadiumEngine {
             val locator = initial?.let { Locator.fromJSON(JSONObject(it.locator)) }
             val fixed = publication.metadata.layout == Layout.FIXED
             return withContext(Dispatchers.Main.immediate) {
-                // A bundled CJK family is tens of megabytes: the WebView downloads and parses it before
-                // it lays out text, which is the dominant cost of opening a book. Lay the first page out
-                // with the fallback family and swap the requested one in once a position exists, so the
-                // page is readable immediately and only the typeface changes afterwards.
-                val deferredFont = !fixed && style.fontFamily != null && fonts.any { it.name == style.fontFamily }
-                val firstStyle = if (deferredFont) style.copy(fontFamily = null) else style
+                // Chapter-specific font faces reduce actual font work. The selected family is final
+                // from the first layout, so no second reflow can freeze paging or overwrite its anchor.
                 val reflowable = if (!fixed) requireNotNull(ReflowableWebRenditionFactory(application, publication,
-                    ReflowableWebConfiguration(fontFamilyDeclarations = FontFamilyDeclarations {
-                        fonts.forEach { font -> addFontFamilyDeclaration(FontFamily(font.name)) {
-                            addFontFace { addSource((publication.baseUrl ?: AbsoluteUrl("https://readium_package/")!!).resolve(fontUrl(font))) }
-                        } }
-                    })))
-                    .createRenditionState(initialPreferences = firstStyle.preferences(),
+                    ReflowableWebConfiguration()))
+                    .createRenditionState(initialPreferences = style.preferences(),
                         initialLocation = locator?.let(::ReflowableWebGoLocation)).getOrElse {
                         throw ReaderEngineException(ReaderEngineException.Kind.DECODE, it.message)
                     } else null
@@ -179,16 +170,9 @@ object ReadiumEngine {
                     .createRenditionState(FixedWebPreferences(), locator?.let(::FixedWebGoLocation)).getOrElse {
                         throw ReaderEngineException(ReaderEngineException.Kind.DECODE, it.message)
                     } else null
-                ReadiumSession(publication, reflowable, fixedState, originalSha256, display, firstStyle,
-                    deferredStyle = style.takeIf { deferredFont })
+                ReadiumSession(publication, reflowable, fixedState, originalSha256, display, style)
             }
         } catch (error: Throwable) { publication.close(); throw error }
-    }
-
-    private fun fontUrl(font: ReaderFontResource): Url {
-        val token = java.security.MessageDigest.getInstance("SHA-256").digest(font.path.toByteArray())
-            .joinToString("") { "%02x".format(it) }
-        return requireNotNull(RelativeUrl("__eread_fonts/$token.ttf"))
     }
 
     private fun metadata(publication: Publication, originalSha256: String? = null): ReaderMetadata {
@@ -223,8 +207,6 @@ object ReadiumEngine {
         private val originalSha256: String?,
         private val display: PublicationDisplayBridge,
         initialStyle: ReaderStyle,
-        /** Set while the first layout runs with a fallback family; applied once a position exists. */
-        private var deferredStyle: ReaderStyle? = null,
     ) : ReaderSession {
         override val metadata = metadata(publication, originalSha256)
         private val position = MutableStateFlow<ReaderAnchor?>(null)
@@ -336,9 +318,6 @@ object ReadiumEngine {
                     queuedNavigation?.let { queuedNavigation = null; navigate(it) }
                     snapshotFlow { controller.location.toLocator() }.collect {
                         position.value = ReaderAnchor.Publication(it.toJSON().toString(), originalSha256)
-                        // A laid-out position means the page is already on screen, so the deferred
-                        // multi-megabyte family can be fetched without holding an empty viewport.
-                        deferredStyle?.let { pending -> deferredStyle = null; applyStyle(pending) }
                     }
                 }
                 ReflowableWebRendition(reflowable, contentModifier, inputListener = input, hyperlinkListener = hyperlink,
@@ -391,9 +370,6 @@ object ReadiumEngine {
         override suspend fun next() { cancelRestoration(); reflowable?.controller?.moveForward(); fixed?.controller?.moveForward() }
         override suspend fun previous() { cancelRestoration(); reflowable?.controller?.moveBackward(); fixed?.controller?.moveBackward() }
         override fun applyStyle(style: ReaderStyle) {
-            // Nothing may rush the deferred family: a settings update that arrives before the first
-            // layout only records the newest style, which the first position then applies in one go.
-            if (deferredStyle != null) { deferredStyle = style; styleState.value = style; return }
             // Settings update the existing controller; resource identity and WebView lifetime stay session-owned.
             if (pendingStyle == style) return
             val restore = position.value as? ReaderAnchor.Publication

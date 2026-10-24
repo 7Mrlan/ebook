@@ -225,10 +225,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 DisposableEffect(book.id, settings.readingMode, settings.pageTurnStyle, motion) {
                     onDispose { scope.launch { turn.endDrag(false, null, forward = true) } }
                 }
-                // The page's own anatomy, in the user's paper color: there is never a bare white
-                // frame, with or without a remembered snapshot.
-                ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
-                    settings.marginTop, settings.marginBottom, motion)
                 ReaderSessionHost(identity, style, { initialStyle ->
                     val saved = book.readerAnchor?.let(ReaderAnchor::decode)
                     if (saved is ReaderAnchor.Unknown ||
@@ -307,10 +303,17 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     current.Content(Modifier.fillMaxSize())
                 }
                 EnginePageTurnOverlay(turn, background)
-                // The remembered page stays on top until the rendition reports a position; a fresh
-                // WebView paints an opaque page before its first content and would hide it underneath.
-                if (anchor == null && !passwordNeeded && !openFailed) {
-                    ReaderOpenSnapshot.Placeholder(context, book, settings, visible = true) { }
+                // EPUB exposes a live, correctly typeset page only after navigation is ready. An old
+                // bitmap can look blurred and cannot respond to paging, so it must not impersonate it.
+                // One loading layer owns the animation; no hidden copy keeps running under live text.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = anchor == null && !passwordNeeded && !openFailed,
+                    enter = androidx.compose.animation.EnterTransition.None,
+                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100)),
+                ) {
+                    if (book.format == BookFormat.PDF) ReaderOpenSnapshot.Placeholder(context, book, settings, visible = true) { }
+                    else ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                        settings.marginTop, settings.marginBottom, motion)
                 }
             }
             if (!chrome && panel == null) {

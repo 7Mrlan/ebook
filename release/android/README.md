@@ -12,6 +12,6 @@
 
 1.9.9 / versionCode 38 开始可使用独立正式签名。配置通过 `EREAD_SIGNING_PROPERTIES` 指定的私有 properties 文件读取，包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`；密钥与配置必须留在仓库外并备份。默认位置为 `~/.config/eread/signing/release.properties`。
 
-运行 `app/scripts/build-release.sh` 默认仅构建签名 Release APK，不自动运行完整测试。明确需要验证时设置 `EREAD_VERIFY_RELEASE=1`，才附带单元测试及 Release lint。输出 `ERead-版本-release.apk` 与对应 SHA256 文件。未配置签名时脚本直接停止，不生成或替换签名身份。
+运行 `app/scripts/build-release.sh` 默认构建签名 Release APK；设置 `EREAD_VERIFY_RELEASE=1` 时附带 Release lint。旧测试文件和测试任务入口已按用户要求清理。输出 `ERead-版本-release.apk` 与对应 SHA256 文件。未配置签名时脚本直接停止，不生成或替换签名身份。
 
 新的正式签名不同于此前调试签名，不能直接覆盖旧调试版；迁移前先备份书籍和阅读记录。构建不会自动上传、发布或修改远程下载清单。

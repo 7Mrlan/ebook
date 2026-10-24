@@ -62,4 +62,5 @@ Gradle / Android Gradle Plugin、JUnit、Robolectric、Espresso 等仅用于构�
 - Readium Kotlin Toolkit 3.4.0 与 Readium CSS：Readium Foundation，BSD-3-Clause；来源 https://github.com/readium/kotlin-toolkit 。保留原书资源，使用官方 Maven Central 模块。
 - AndroidX PDF 1.0.0-beta01：Android Open Source Project，Apache-2.0；来源 https://developer.android.com/jetpack/androidx/releases/pdf 。
 - libmobi 0.12：LGPL-3.0；独立 `libmobi.so` 与 JNI 模块，源码和授权见 `app/reader-mobi/`，随包保留完整许可证，不提供 DRM 解密。
+- HarfBuzz 15.0.0：MIT；用于离线按章节生成阅读字体子集，完整授权见 `HarfBuzz-MIT.txt`。
 - jsoup 1.18.3：MIT；用于内部 EPUB 资源与引用规范化，来源 https://jsoup.org/ 。

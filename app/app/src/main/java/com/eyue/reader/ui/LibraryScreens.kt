@@ -583,9 +583,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
         Box((if (grid) Modifier.fillMaxWidth().aspectRatio(.72f) else Modifier.width(53.dp).height(74.dp))
             .clip(appShape(7.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .testTag("pending_import_cover"), contentAlignment = Alignment.Center) {
-            val indicator = Modifier.size(if (grid) 42.dp else 26.dp).testTag("pending_import_progress")
-            if (fraction == null) CircularProgressIndicator(modifier = indicator, color = Olive, strokeWidth = 3.dp)
-            else CircularProgressIndicator(progress = { fraction }, modifier = indicator, color = Olive, trackColor = Line, strokeWidth = 3.dp)
+            ImportLoadingCover(pending, Modifier.fillMaxSize())
         }
     }
     val description: @Composable () -> Unit = {

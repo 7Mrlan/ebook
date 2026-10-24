@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string[]]$Tasks = @('testDebugUnitTest', 'assembleDebug', 'lintDebug')
+    [string[]]$Tasks = @('assembleDebug', 'lintDebug')
 )
 
 $ErrorActionPreference = 'Stop'
