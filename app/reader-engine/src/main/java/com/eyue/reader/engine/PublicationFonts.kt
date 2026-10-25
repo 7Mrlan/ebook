@@ -111,52 +111,118 @@ internal class PublicationFonts(private val context: Context, private val fonts:
         requireNotNull(RelativeUrl("__eread_fonts/${documentToken(document)}/${fontIds.getValue(font)}.otf"))
 
     private fun documentToken(document: Url): String = documentTokens.computeIfAbsent(document) {
-        fontDigest("$publicationIdentity:$document:${FontSubsetNative.VERSION}:${fontIds.values.joinToString(",")}")
+        // A 64-bit FNV-1a mix: tokens are in-process URL path segments (not disk identities), so a
+        // 64-bit space is far beyond collision reach for a book's spine, and building thousands of
+        // SHA-256 digests on the open path was measurable. The SHA digest stays for disk identities.
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis (0xcbf29ce484222325 unsigned)
+        for (unit in "$publicationIdentity:$document:${FontSubsetNative.VERSION}".chars()) {
+            hash = (hash xor unit.toLong()) * 1099511628211L // FNV prime
+        }
+        java.lang.Long.toHexString(hash)
     }
+
+    /**
+     * The toolkit's parser chain runs the publication callback more than once, and each run used to
+     * rebuild the whole per-document declaration set — thousands of Links for a serialized novel,
+     * seconds of CPU on the open path. The set is a pure function of the publication identity, so
+     * the derived maps and link list are memoized across runs (and instances) under that identity.
+     */
+    private class Derived(val key: String, build: () -> Triple<List<Link>,
+        Map<Url, Url>, Map<Url, Pair<ReaderFontResource, Url>>>) {
+        val value: Triple<List<Link>, Map<Url, Url>, Map<Url, Pair<ReaderFontResource, Url>>> by lazy(build)
+    }
+
+    private companion object {
+        @Volatile private var derived: Derived? = null
+    }
+
+    private fun derivedKey(html: Map<Url, MediaType>) = "$publicationIdentity:${html.size}"
+
+    private fun derivedFor(html: Map<Url, MediaType>): Triple<List<Link>, Map<Url, Url>, Map<Url, Pair<ReaderFontResource, Url>>> {
+        derived?.takeIf { it.key == derivedKey(html) }?.let { return it.value }
+        val built = Triple(
+            fonts.map { Link(url(it), mediaType = MediaType("font/ttf")) } +
+                html.filterValues { it.isHtml }.keys.flatMap { document ->
+                    listOf(Link(scriptUrl(document), mediaType = MediaType("text/javascript"))) +
+                        fonts.map { font -> Link(subsetUrl(document, font), mediaType = MediaType("font/otf")) }
+                },
+            scriptsFor(html), subsetsFor(html))
+        derived = Derived(derivedKey(html)) { built }
+        return built
+    }
+
+    private fun scriptsFor(html: Map<Url, MediaType>): Map<Url, Url> =
+        html.filterValues { it.isHtml }.keys.associateBy(::scriptUrl)
+
+    private fun subsetsFor(html: Map<Url, MediaType>): Map<Url, Pair<ReaderFontResource, Url>> =
+        html.filterValues { it.isHtml }.keys
+            .flatMap { document -> fonts.map { font -> subsetUrl(document, font) to (font to document) } }.toMap()
 
     /** Readium freezes its MIME map at publication creation, before any document is requested. */
-    fun links(documents: Map<Url, MediaType>): List<Link> = fonts.map { Link(url(it), mediaType = MediaType("font/ttf")) } +
-        documents.filterValues { it.isHtml }.keys.flatMap { document ->
-            listOf(Link(scriptUrl(document), mediaType = MediaType("text/javascript"))) +
-                fonts.map { Link(subsetUrl(document, it), mediaType = MediaType("font/otf")) }
-        }
+    fun links(documents: Map<Url, MediaType>): List<Link> = derivedFor(documents).first
 
-    fun wrap(delegate: Container<Resource>, html: Map<Url, MediaType>, baseUrl: AbsoluteUrl?): Container<Resource> = object : Container<Resource> {
-        override val entries: Set<Url> = delegate.entries + links(html).map { it.url() }
-        private val scripts: Map<Url, Url> = html.filterValues { it.isHtml }.keys.associateBy(::scriptUrl)
-        private val subsets: Map<Url, Pair<ReaderFontResource, Url>> = html.filterValues { it.isHtml }.keys
-            .flatMap { document -> fonts.map { font -> subsetUrl(document, font) to (font to document) } }.toMap()
-        override fun get(url: Url): Resource? {
-            scripts[url]?.let { document -> return scriptResource {
-                fontScript(document, plan(document, delegate, html), baseUrl)
-            } }
-            subsets[url]?.let { (font, document) -> return subsetResource(font) { plan(document, delegate, html) } }
-            fonts.firstOrNull { url(it) == url }?.let { font -> return originalResource(font) }
-            val resource: Resource = delegate[url] ?: return null
-            val type: MediaType = html[url] ?: return resource
-            if (!type.isHtml || fonts.isEmpty()) return resource.buffered(resourceLength = null, bufferSize = 256 * 1024)
-            return resource.map { bytes ->
-                val charset = type.charset ?: Charsets.UTF_8
-                val source: String = bytes.toString(charset)
-                val head: MatchResult = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(source)
-                    ?: return@map Try.success(bytes)
-                val base: AbsoluteUrl = baseUrl ?: requireNotNull(AbsoluteUrl("https://readium_package/"))
-                val scriptUrl: Url = scriptUrl(url)
-                // A style tag here would make Readium mistake an unstyled book for publisher-styled
-                // content and skip its default stylesheet. A synchronous head script keeps that contract
-                // and body CFIs intact while installing faces before the first text node is parsed.
-                Try.success(source.replaceRange(head.range.first, head.range.first,
-                    "<script src=\"${base.resolve(scriptUrl)}\"></script>").toByteArray(charset))
+    fun wrap(delegate: Container<Resource>, html: Map<Url, MediaType>, baseUrl: AbsoluteUrl?): Container<Resource> {
+        val (links, scripts, subsets) = derivedFor(html)
+        return object : Container<Resource> {
+            override val entries: Set<Url> = delegate.entries + links.map { it.url() }
+            override fun get(url: Url): Resource? {
+                scripts[url]?.let { document -> return scriptResource {
+                    fontScript(document, plan(document, delegate, html), baseUrl)
+                }.jniGuarded() }
+                subsets[url]?.let { (font, document) -> return subsetResource(font) { plan(document, delegate, html) }.jniGuarded() }
+                fonts.firstOrNull { url(it) == url }?.let { font -> return originalResource(font).jniGuarded() }
+                val resource: Resource = delegate[url] ?: return null
+                val type: MediaType = html[url] ?: return resource.jniGuarded()
+                if (!type.isHtml || fonts.isEmpty()) return resource.buffered(resourceLength = null, bufferSize = 256 * 1024).jniGuarded()
+                return resource.map { bytes ->
+                    val charset = type.charset ?: Charsets.UTF_8
+                    val source: String = bytes.toString(charset)
+                    val head: MatchResult = Regex("</head\\s*>", RegexOption.IGNORE_CASE).find(source)
+                        ?: return@map Try.success(bytes)
+                    val base: AbsoluteUrl = baseUrl ?: requireNotNull(AbsoluteUrl("https://readium_package/"))
+                    val scriptUrl: Url = scriptUrl(url)
+                    // A style tag here would make Readium mistake an unstyled book for publisher-styled
+                    // content and skip its default stylesheet. A synchronous head script keeps that contract
+                    // and body CFIs intact while installing faces before the first text node is parsed.
+                    Try.success(source.replaceRange(head.range.first, head.range.first,
+                        "<script src=\"${base.resolve(scriptUrl)}\"></script>").toByteArray(charset))
+                }
             }
-        }
-        override fun close() {
-            synchronized(planLock) { closed = true; plans.clear() }
-            documentTokens.clear()
-            delegate.close()
+            override fun close() {
+                synchronized(planLock) { closed = true; plans.clear() }
+                documentTokens.clear()
+                delegate.close()
+            }
         }
     }
 
-    /** Evicted plans are reconstructed from the immutable document, so a late request never becomes a 404. */
+    /**
+     * Pre-generates the document's coverage plan and the selected font's subset off the render
+     * path. The installed faces use font-display:block, so a document whose subset is not yet
+     * cached renders invisible text on paper — the "loading ends in a blank page" failure.
+     * Warming during open turns that on-demand native subsetting into disk-cache hits. Only the
+     * family the reader actually displays is warmed; Chromium downloads no other face.
+     */
+    suspend fun warm(document: Url, container: Container<Resource>, types: Map<Url, MediaType>, font: ReaderFontResource) {
+        if (fonts.isEmpty()) return
+        try {
+            val characters: IntArray = plan(document, container, types)
+            val resource: Resource = subsetResource(font) { characters }
+            try { resource.read(null) } finally { resource.close() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            // Best effort only: a warm failure (missing document, native subset error) must not
+            // fail the open — the document's own request path still generates or degrades.
+        }
+    }
+
+    /** warm() for the family addressed by its display name, as ReaderStyle carries it. */
+    suspend fun warmNamed(document: Url, container: Container<Resource>, types: Map<Url, MediaType>, fontName: String?) {
+        if (fontName == null || fonts.isEmpty()) return
+        val font: ReaderFontResource = fonts.firstOrNull { it.name == fontName } ?: return
+        warm(document, container, types, font)
+    }
+
     private suspend fun plan(document: Url, container: Container<Resource>, types: Map<Url, MediaType>): IntArray {
         synchronized(planLock) { plans.remove(document)?.let { plans[document] = it; return it } }
         checkOpen()
@@ -184,10 +250,36 @@ internal class PublicationFonts(private val context: Context, private val fonts:
         return "(()=>{const s=document.createElement('style');s.textContent=${JSONObject.quote(css)};document.head.appendChild(s);})();"
     }
 
+    /**
+     * Barrier between every resource we serve and Chromium's JNI callback. The WebView server calls
+     * Resource methods from Chromium threads; a Throwable crossing that boundary is rethrown by
+     * JniAndroid as an uncaught native crash and kills the process ("FATAL EXCEPTION:
+     * ThreadPoolForeground", seen with "zip file closed" after the container was closed under an
+     * in-flight chapter prefetch). At this boundary every failure must be a failed Try instead.
+     */
+    private fun readError(error: Throwable): ReadError.Decoding =
+        ReadError.Decoding(error as? IOException ?: IOException("Reader resource serving failed", error))
+
+    private fun Resource.jniGuarded(): Resource = object : Resource by this {
+        override suspend fun properties(): Try<Resource.Properties, ReadError> =
+            try { this@jniGuarded.properties() } catch (error: Throwable) { Try.failure(readError(error)) }
+        override suspend fun length(): Try<Long, ReadError> =
+            try { this@jniGuarded.length() } catch (error: Throwable) { Try.failure(readError(error)) }
+        override suspend fun read(range: LongRange?): Try<ByteArray, ReadError> =
+            try { this@jniGuarded.read(range) } catch (error: Throwable) { Try.failure(readError(error)) }
+    }
+
     private fun scriptResource(prepare: suspend () -> String): Resource = InMemoryResource(null, Resource.Properties()) {
         withContext(Dispatchers.IO) {
             try { checkOpen(); Try.success(prepare().toByteArray()) }
             catch (error: IOException) { Try.failure(ReadError.Decoding(error)) }
+            // Closing the session races with WebView's in-flight chapter prefetches. The exception
+            // must fail the request here: it is served on a Chromium thread, and a CancellationException
+            // crossing the JNI callback boundary is treated by JniAndroid as uncaught — it kills the
+            // whole process ("FATAL EXCEPTION: ThreadPoolForeground"). A failed resource is benign.
+            catch (cancelled: CancellationException) {
+                Try.failure(ReadError.Decoding(IOException("Reader font session was closed while serving", cancelled)))
+            }
         }
     }
 
@@ -234,6 +326,14 @@ internal class PublicationFonts(private val context: Context, private val fonts:
         private suspend fun checkedResource(): Resource = try { acquire() }
         catch (error: IOException) {
             FailureResource(ReadError.Decoding(IOException("Cannot prepare reader font '${font.name}', source=${font.source}", error)))
+        }
+        // Same JNI-boundary rule as scriptResource: any failure on the serving path must surface as
+        // a failed resource, never as an exception escaping into Chromium (process-killing crash).
+        catch (cancelled: CancellationException) {
+            FailureResource(ReadError.Decoding(IOException("Reader font session was closed while serving '${font.name}'", cancelled)))
+        }
+        catch (error: Exception) {
+            FailureResource(ReadError.Decoding(IOException("Cannot serve reader font '${font.name}', source=${font.source}", error)))
         }
         override suspend fun properties(): Try<Resource.Properties, ReadError> = checkedResource().properties()
         override suspend fun length(): Try<Long, ReadError> = checkedResource().length()

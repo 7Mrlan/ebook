@@ -48,7 +48,7 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
         private set
     var direction by mutableIntStateOf(1)
         private set
-    var style by mutableStateOf(PageTurnStyle.SLIDE)
+    var style by mutableStateOf(PageTurnStyle.DIRECT)
         private set
     var vertical by mutableStateOf(false)
         private set
@@ -69,6 +69,11 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
     private var buffer: Bitmap? = null
     /** The next page has reported a position and had a frame to paint; only then may it be uncovered. */
     private var ready = false
+    /** A gesture that arrived while the previous turn settled. Depth one: the latest swipe wins. */
+    private var queued: QueuedTurn? = null
+
+    private data class QueuedTurn(val session: ReaderSession, val forward: Boolean, val turnStyle: PageTurnStyle,
+        val isVertical: Boolean, val animate: Boolean, val press: Boolean)
 
     /**
      * Starts a turn from a swipe: capture the page being left, then navigate. The capture must finish
@@ -76,13 +81,21 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
      *
      * Synchronous on purpose: the release of a fast flick arrives in the same frame as its start, and
      * an [endDrag] that ran before this coroutine was dispatched would settle a turn that then began.
-     * A gesture that arrives while the previous turn still settles is refused instead of queued; two
-     * navigations on one rendition would interleave and the second image would be the wrong page.
+     * A gesture that arrives while the previous turn still settles is queued and replayed after it.
      */
     fun beginDrag(session: ReaderSession, forward: Boolean, turnStyle: PageTurnStyle,
                   isVertical: Boolean, animate: Boolean) {
-        if (dragging || lock.isLocked || turnInFlight?.isActive == true) return
-        style = turnStyle
+        if (dragging) return
+        // A swipe during the previous turn's settle is queued, not refused: fast continuous paging
+        // must never drop gestures. Depth one keeps the queue honest — the latest swipe is what the
+        // reader wanted after the settle.
+        if (lock.isLocked || turnInFlight?.isActive == true) {
+            queued = QueuedTurn(session, forward, turnStyle, isVertical, animate, press = false)
+            return
+        }
+        // A vertical turn has no horizontal leading edge to fold; the fold is a single-page,
+        // horizontal style only, so it degrades to a plain slide instead of folding the top/bottom.
+        style = if (isVertical && turnStyle == PageTurnStyle.FOLD) PageTurnStyle.DIRECT else turnStyle
         vertical = isVertical
         direction = if (forward) 1 else -1
         progress = 0f
@@ -111,16 +124,17 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
     }
 
     /**
-     * The image follows the finger 1:1, but not before the page under it is the new one.
-     *
-     * The direction belongs to the navigation that was already issued; a finger that reverses mid-drag
-     * must not flip the image to the other edge, because the page underneath is only the one the turn
+     * The image follows the finger 1:1, unconditionally. Before the page underneath is ready the
+     * exposed area still shows the page being left — a momentary double image — because a frozen
+     * finger reads as a dead touch screen, the worst failure a reader can have. The direction
+     * belongs to the navigation that was already issued; a finger that reverses mid-drag must not
+     * flip the image to the other edge, because the page underneath is only the one the turn
      * navigated to.
      */
     fun drag(fraction: Float) {
         if (!dragging) return
         target = abs(fraction).coerceIn(0f, 1f)
-        progress = if (ready) target else 0f
+        progress = target
     }
 
     /** Settles whatever the gesture started. Cancellation still finishes the turn: the navigation was
@@ -129,30 +143,49 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
         // Settling while another turn still holds the lock must not clear that turn's image.
         if (!dragging) { if (!lock.isLocked && turnInFlight?.isActive != true) clear(); return }
         dragging = false
-        if (!animateExit) { clear(); return }
+        if (!animateExit) {
+            // The settle job is still running (capture, navigation, readiness). Replaying before it
+            // finishes would requeue the gesture and, worse, fire it out of order; wait it out —
+            // every wait inside is bounded by READY_TIMEOUT_MILLIS.
+            turnInFlight?.join()
+            clear(); replayQueued(); return
+        }
         lock.withLock {
             try {
                 turnInFlight?.join()
                 val deadline = System.nanoTime() + READY_TIMEOUT_MILLIS * 1_000_000
                 while (!ready && System.nanoTime() < deadline) delay(4)
                 if (frame != null && progress < 1f) {
-                    animate(progress, 1f, animationSpec = tween(EXIT_MILLIS)) { value, _ -> progress = value }
+                    animate(progress, 1f, animationSpec = tween(style.exitMillis())) { value, _ -> progress = value }
                 }
-            } finally { turnInFlight = null; clear() }
+            } finally { turnInFlight = null; clear(); replayQueued() }
         }
     }
 
     /** The reader is leaving: drop the image at once, without cancelling a navigation already issued. */
-    fun abandon() { dragging = false; pressing = false; turnInFlight = null; clear(); buffer = null }
+    fun abandon() { dragging = false; pressing = false; turnInFlight = null; clear(); buffer = null; queued = null }
+
+    private fun replayQueued() {
+        val turn = queued ?: return
+        queued = null
+        scope.launch {
+            if (turn.press) press(turn.session, turn.forward, turn.turnStyle, turn.isVertical, turn.animate)
+            else beginDrag(turn.session, turn.forward, turn.turnStyle, turn.isVertical, turn.animate)
+        }
+    }
 
     /** Volume keys and tap zones have no drag phase: capture, navigate, then slide the old page out. */
     suspend fun press(session: ReaderSession, forward: Boolean, turnStyle: PageTurnStyle,
                       isVertical: Boolean, animateTurn: Boolean) {
-        if (dragging || lock.isLocked || turnInFlight?.isActive == true) return
+        if (dragging) return
+        if (lock.isLocked || turnInFlight?.isActive == true) {
+            queued = QueuedTurn(session, forward, turnStyle, isVertical, animateTurn, press = true)
+            return
+        }
         lock.withLock {
             try {
                 direction = if (forward) 1 else -1
-                style = turnStyle
+                style = if (isVertical && turnStyle == PageTurnStyle.FOLD) PageTurnStyle.DIRECT else turnStyle
                 vertical = isVertical
                 val before = session.location.value
                 if (animateTurn) frame = snapshot()
@@ -175,10 +208,10 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
                 withTimeoutOrNull(READY_TIMEOUT_MILLIS) { session.location.first { it != null && it != before } }
                 withFrameNanos { }
                 withFrameNanos { }
-                animate(0f, 1f, animationSpec = tween(if (turnStyle == PageTurnStyle.CURL) 300 else 150)) { value, _ ->
+                animate(0f, 1f, animationSpec = tween(turnStyle.exitMillis())) { value, _ ->
                     progress = value
                 }
-            } finally { pressing = false; clear() }
+            } finally { pressing = false; clear(); replayQueued() }
         }
     }
 
@@ -210,9 +243,18 @@ internal class EnginePageTurn(private val activity: Activity?, private val scope
     }
 
     private companion object {
-        const val EXIT_MILLIS = 140
-        const val READY_TIMEOUT_MILLIS = 800L
-        const val SNAPSHOT_PIXELS = 2_500_000.0
+        // One duration per style; a turn runs the same number of milliseconds in both directions.
+        fun PageTurnStyle.exitMillis(): Int = when (this) {
+            PageTurnStyle.DIRECT -> 120
+            PageTurnStyle.PARALLAX -> 140
+            PageTurnStyle.FOLD -> 260
+        }
+        // Half a second covers a cross-chapter locator without letting a stalled turn hold the
+        // gesture loop hostage; the finger already followed 1:1, so this only caps the exit slide.
+        const val READY_TIMEOUT_MILLIS = 400L
+        // Native resolution up to 6 MP: the 2.5 MP cap downscaled even 1080p phones (~2.6 MP) and
+        // the FillBounds upscale read as blurry text while the page slid out from under the finger.
+        const val SNAPSHOT_PIXELS = 6_000_000.0
     }
 }
 
@@ -233,14 +275,19 @@ internal fun EnginePageTurnOverlay(turn: EnginePageTurn, paper: Color) {
         // No opaque sheet under the image: whatever the image uncovers is the live page the turn has
         // already navigated to. Covering the viewport here is what produced the blank paper flash.
         val modifier = when (turn.style) {
-            PageTurnStyle.CURL -> Modifier.readerPaperFold(visibility, turn.vertical, paper)
-            PageTurnStyle.COVER, PageTurnStyle.SLIDE -> Modifier.graphicsLayer {
+            // The sheet leaves the viewport while its leading edge folds, exactly like the text path.
+            PageTurnStyle.FOLD -> Modifier.graphicsLayer {
+                if (turn.vertical) translationY = -turn.direction * height * progress
+                else translationX = -turn.direction * width * progress
+            }.then(Modifier.readerPaperFold(visibility, turn.vertical, paper))
+            PageTurnStyle.DIRECT, PageTurnStyle.PARALLAX -> Modifier.graphicsLayer {
                 if (turn.vertical) translationY = -turn.direction * height * progress
                 else translationX = -turn.direction * width * progress
             }
         }
         Image(image.bitmap.asImageBitmap(), null, Modifier.fillMaxSize().then(modifier), contentScale = ContentScale.FillBounds)
-        if (turn.style != PageTurnStyle.CURL && progress > 0.001f) {
+        // Only the parallax cue carries a leading-edge shadow; a direct slide stays shadow-free.
+        if (turn.style == PageTurnStyle.PARALLAX && progress > 0.001f) {
             val strength = (progress * 2f).coerceAtMost(1f) * .26f
             androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                 val band = 26.dp.toPx()

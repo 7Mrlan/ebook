@@ -112,6 +112,17 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     LaunchedEffect(speechError) { speechError?.let { snack.showSnackbar(it); narrator.clearError() } }
     val motion = LocalAppMotionEnabled.current && !einkMode
     val turn = remember(book.id, scope) { EnginePageTurn(context.readerActivity(), scope) }
+    // Document-replacing transitions — slider seeks, font switches, cross-chapter turns — blank
+    // the WebView's iframe for the length of a document load. The veil covers exactly that window
+    // instead of showing dead paper; it lifts when the rendition reports the new live position.
+    var navVeil by remember(book.id) { mutableStateOf(false) }
+    var previewEntry by remember(book.id) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(settings.fontName, settings.chineseConversion) {
+        if (sessionRef != null && anchor != null) navVeil = true
+    }
+    // Hard stop: the veil exists to cover a document load, and no load outruns this. Without it a
+    // wedged navigation (anchor never reporting) would leave the veil up forever.
+    LaunchedEffect(navVeil) { if (navVeil) { delay(12_000); navVeil = false } }
     fun turnPage(forward: Boolean) {
         operation {
             val session = sessionRef ?: return@operation
@@ -120,6 +131,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             if (anchor == null) return@operation
             if (chrome) { chrome = false; withFrameNanos { } }
             if (speechActive) narrator.pause()
+            // No veil on turns: the turn overlay itself is the transition. An earlier attempt to
+            // detect "crossed into a new document" compared hrefs, but same-chapter turns never
+            // change href either, so EVERY turn raised the veil and it then outlived the turn.
             turn.press(session, forward, settings.pageTurnStyle, settings.readingMode == ReadingMode.VERTICAL_PAGED,
                 motion && settings.readingMode != ReadingMode.SCROLL && book.format != BookFormat.PDF)
         }
@@ -127,9 +141,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val latestTurnPage by rememberUpdatedState(::turnPage)
     fun closeReader() {
         stopSpeech(); sessionRef?.location?.value?.let { onAnchor(it.encode()) }
-        // Leave the reader with the page the user just saw: the next open starts from these pixels.
-        // The copy completes before the reader leaves composition, or it photographs the wrong screen.
-        ReaderOpenSnapshot.captureAndStore(context.readerActivity(), turn.bounds, context, book, settings) { onClose() }
+        onClose()
     }
     fun openPanel(value: String) { panel = value; chrome = false }
     BackHandler { when { panel != null -> panel = null; chrome -> chrome = false; else -> closeReader() } }
@@ -138,7 +150,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 sessionRef?.location?.value?.let { latestOnAnchor(it.encode()) }
-                ReaderOpenSnapshot.captureAndStore(context.readerActivity(), turn.bounds, context, book, settings)
             }
         }
         lifecycle.addObserver(observer)
@@ -225,8 +236,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             onCancel = { scope.launch { turn.endDrag(animateExit = motion) } })
                     } else Modifier),
                 contentAlignment = Alignment.Center) {
-                DisposableEffect(book.id, settings.readingMode, settings.pageTurnStyle, motion) {
+                DisposableEffect(identity, settings.readingMode, settings.pageTurnStyle, motion) {
                     // Leaving the page mid-drag must not keep an image over the reader that replaces it.
+                    // identity, not book.id: a password retry or font change builds a new session, and a
+                    // queued turn holding the old one must die with the old identity.
                     onDispose { turn.abandon() }
                 }
                 ReaderSessionHost(identity, style, { initialStyle ->
@@ -247,7 +260,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     if (it is ReaderEngineException && it.kind == ReaderEngineException.Kind.PASSWORD) passwordNeeded = true
                     else openFailed = true
                 },
-                   placeholder = { }) { current ->
+                   placeholder = {
+                       ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                           settings.marginTop, settings.marginBottom, motion)
+                   }) { current ->
                     DisposableEffect(current) {
                         sessionRef = current
                         onDispose { if (sessionRef === current) { narrator.stop(); sessionRef = null } }
@@ -255,7 +271,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     LaunchedEffect(current) {
                         current.location.collectLatest { position ->
                             anchor = position
-                            if (position != null) { delay(120); latestOnAnchor(position.encode()) }
+                            if (position != null) {
+                                if (navVeil) { delay(180); navVeil = false }
+                                delay(120); latestOnAnchor(position.encode())
+                            }
                         }
                     }
                     LaunchedEffect(current) {
@@ -307,24 +326,24 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     current.Content(Modifier.fillMaxSize())
                 }
                 EnginePageTurnOverlay(turn, background)
-                // Every format is covered while it opens. The page the reader left is painted at once,
-                // so returning to a book costs no waiting animation; the live page replaces it with a
-                // crossfade once it has reported a position and had frames to compose. Waiting those
-                // frames is what keeps the swap from fading to an empty, not-yet-painted WebView.
-                var livePainted by remember(identity) { mutableStateOf(false) }
-                LaunchedEffect(anchor, passwordNeeded, openFailed, identity) {
-                    // The error text and the password prompt belong to the host under this layer; it must
-                    // step aside for them instead of holding a page image over the message.
-                    if (passwordNeeded || openFailed) { livePainted = true; return@LaunchedEffect }
-                    if (anchor == null) { livePainted = false; return@LaunchedEffect }
+                // The loading animation stays up until the live page truly exists: the session must
+                // have reported a position AND had frames to paint it. Session-open alone is not
+                // enough — between the navigator being created and the first layout, the rendition
+                // is honest blank paper, and showing that reads as a frozen white screen. Unlike the
+                // removed snapshot layer this cover is a real loading state: no bitmap, no disk IO,
+                // no stale page, and gestures landing during it are queued and replayed below.
+                var firstPainted by remember(identity) { mutableStateOf(false) }
+                LaunchedEffect(anchor != null, passwordNeeded, openFailed, identity) {
+                    if (passwordNeeded || openFailed) {
+                        // Error text and the password prompt belong under this layer; step aside.
+                        firstPainted = true
+                        return@LaunchedEffect
+                    }
+                    if (anchor == null) { firstPainted = false; return@LaunchedEffect }
                     withFrameNanos { }
                     withFrameNanos { }
-                    delay(60)
-                    livePainted = true
-                }
-                LaunchedEffect(livePainted, identity) {
-                    if (!livePainted || passwordNeeded || openFailed) return@LaunchedEffect
-                    delay(240)
+                    delay(40)
+                    firstPainted = true
                     val direction = pendingTurn
                     if (direction == 0) return@LaunchedEffect
                     pendingTurn = 0
@@ -333,15 +352,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             settings.readingMode == ReadingMode.VERTICAL_PAGED, motion)
                     }
                 }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = !livePainted,
-                    enter = androidx.compose.animation.EnterTransition.None,
-                    exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
-                ) {
-                    ReaderOpenSnapshot.Placeholder(context, book, settings, visible = true, paper = background) {
-                        ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
-                            settings.marginTop, settings.marginBottom, motion)
-                    }
+                if (!firstPainted) {
+                    ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                        settings.marginTop, settings.marginBottom, motion)
                 }
             }
             if (!chrome && panel == null) {
@@ -354,7 +367,16 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 ::openPanel, { if (speechActive) pauseSpeech() else startSpeech() }, ::pauseSpeech, ::stopSpeech, onSpeechSettings,
                 { navigate(session?.metadata?.readingOrder?.getOrNull(entry - 1)?.anchor) },
                 { navigate(session?.metadata?.readingOrder?.getOrNull(entry + 1)?.anchor) },
-                { fraction -> chrome = false; if (speechActive) narrator.pause(); operation { sessionRef?.seek(fraction.toDouble()) } }, onSettings)
+                { fraction ->
+                    chrome = false; if (speechActive) narrator.pause()
+                    previewEntry = null
+                    navVeil = true
+                    operation { sessionRef?.seek(fraction.toDouble()) }
+                }, onSettings,
+                previewChapter = previewEntry?.let { session?.metadata?.readingOrder?.getOrNull(it)?.title },
+                previewLabel = previewEntry?.let { "第 ${it + 1} 章" },
+                onPreview = { fraction -> previewEntry = sessionRef?.progressEntry(fraction.toDouble()) })
+            ReaderNavVeil(navVeil, background, foreground)
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = if (chrome) 210.dp else 24.dp))
         }
     }

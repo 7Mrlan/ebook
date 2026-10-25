@@ -85,7 +85,9 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             isDebuggable = false
-            signingConfig = signingConfigs.findByName("production")
+            // Without production signing material, fall back to the debug key: an unsigned APK
+            // (signingConfig = null) fails to install on-device with "packageInfo is null".
+            signingConfig = signingConfigs.findByName("production") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

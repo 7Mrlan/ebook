@@ -68,6 +68,12 @@ interface ReaderSession : AutoCloseable {
         if (entries.isNotEmpty()) navigate(entries[(progression.coerceIn(0.0, 1.0) * (entries.size - 1)).toInt()].anchor)
     }
     fun applyStyle(style: ReaderStyle)
+    /**
+     * Best-effort synchronous lookup of the reading-order entry at [progression], so the progress
+     * slider can show which chapter a drag would land on BEFORE the user releases it. Null while
+     * the position index is still building (or when the engine has no such index).
+     */
+    fun progressEntry(progression: Double): Int? = null
     suspend fun selection(): ReaderSelection?
     fun decorate(decorations: List<ReaderDecoration>)
     suspend fun search(query: String, limit: Int = 200): List<ReaderSearchMatch>

@@ -110,3 +110,15 @@ F4/F6/F7 完成按章朗读、完成状态索引与规划结果复用。三个 `
 ## 翻页手势与 EPUB 秒进
 
 2.0.4-rc.1 用户实测：EPUB 翻页不灵敏（切「灵敏」档无效）、滑动时左边缘滑走露白闪屏、每次进入要几秒加载动画且切入瞬间卡顿。根因：灵敏度档位只接在原生排版阅读器上，EPUB 引擎固定要求 18% 屏宽或 1.6 屏/秒；翻页动画先播完再等新位置，动画层底部是不透明纸色因此露出空白；EPUB 被排除在「上次页面快照」之外。本轮删除灵敏度设置（一次滑动即一页），翻页改成「抓旧页 → 导航 → 等两帧 → 播动画」，移除外层纸色遮罩，所有格式都先画上次页面并交叉淡入实况页，目录树移出主线程。按用户要求未运行构建与测试，仅做源码与注释审查；真机帧时间、闪屏与开书耗时待用户验收。见[本轮记录](2026-10-24-page-turn-instant-open.md)。
+
+## 开书模糊、滑动冻结与快速翻页（先补丁、后回滚）
+
+rc.3 用户实测开书字体模糊、滑动无响应、无法快速翻页。第一阶段针对症状打补丁（截图 12MP、翻页无条件跟手、手势队列），用户实测更差并明确批评：该删 feat 而不是打补丁，根因要参考 liseur 这类纯 Readium 客户端「引擎不添堵」的做法。第二阶段按用户要求回滚两次 feat：翻页样式替换（94f5498）与整书页码表接线（e706405），回到 rc.2 基线；仅保留开书截图 2.5→6 MP（WEBP q100）这一与 feat 无关的清晰度修复。补丁原稿废弃于 stash。完整根因链与下一轮方向见[本轮记录](2026-10-24-open-blur-and-swipe.md)。
+
+## 开书路径重设计：删快照层 + 预热 + 手势根治 + 默认字体换思源黑体
+
+rc.2 基线用户实测仍有：进书卡在"文字完全卡死、滑不动"的假页、加载动画尾段巨卡、字体糊。根因核实：开书快照遮罩在位置信号不交接时把静态截图当成页面（结构性失败模式）；加载动画每帧主线程做约 4048 次三角函数积分与 WebView 冷启动抢线程；字体糊来自截图压缩链 + 翻页截图 2.5MP 降采样 + 默认楷体（文楷）笔画细软。本轮整体删除开书快照层（ReaderOpenSnapshot 文件删除、退出截图删除、livePainted 门控删除），开书路径改为加载动画 → 会话就绪 → 实况 WebView；加载动画 mesh 预计算 96 关键帧；翻页手势无条件跟手 + depth-1 手势队列 + 结算 400ms + 截图 buffer 6MP；新增 EReadApplication 启动预热常驻 WebView 并清扫遗留快照文件；新增内置"思源黑体"（Noto Sans SC wght=400 实例化，10.6MB，OFL）并设为默认。独立对抗性审查修复 5 项（drag target 回跳阻断级、字体 revision 字节不符、e-ink 队列重放乱序、TRIM 后重暖失效、abandon 键缺 identity）。见[本轮记录](2026-10-25-open-path-redesign.md)。
+
+## 模拟器实测：开书计时、缓存实验撤销与 Chromium 崩溃根因修复
+
+在 API 36 模拟器上对 1415 章 27.6MB EPUB 实测：冷开约 11.6s（parse 占 90%，`onCreatePublication` 被 toolkit 执行两次各约 2s），热开约 4.5-5.2s。进程内缓存 Publication 可把重开 parse 降到 9ms，但 rendition 销毁会关闭共享容器导致挂死与原生崩溃，实验撤销并留注释；正路是 manifest 级缓存或 session-keep-alive。用户报告的崩溃根因抓到：关书与 WebView 在途章节预取竞态时，`CancellationException`（字体 session 关闭）与 `IllegalStateException: zip file closed`（EPUB 容器关闭）从 Resource 回调穿出进入 Chromium JNI 边界，被 `JniAndroid.handleException` 当未捕获异常杀进程——与 GPU/缓存/预热均无关。修复为在 PublicationFonts 所有对外资源上加 JNI 屏障（任何 Throwable 转 `Try.failure(ReadError)`），五轮快开快关 + 四轮中途退出竞态循环 0 崩溃，功能回归（位置恢复、竖滚、图片预览、思源黑体渲染）通过；OpenTiming 调试打点已清理。见[本轮记录](2026-10-25-open-path-redesign.md)。

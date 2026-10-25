@@ -3,9 +3,11 @@ package com.eyue.reader.data
 import com.eyue.reader.R
 
 object ReaderTypographyDefaults {
-    const val FONT_NAME = "霞鹜文楷屏幕版"
+    // Zhuque Fangsong: the user-picked default. Kai/hei faces ship no longer — the catalogue is
+    // deliberately tiny (仿宋 / 悠哉 bundled, 跟随系统 for the platform face).
+    const val FONT_NAME = "朱雀仿宋"
     const val FONT_SIZE = 21f
-    const val LETTER_SPACING = 2.2f
+    const val LETTER_SPACING = 1.2f
     const val LINE_HEIGHT = 2f
     const val PARAGRAPH_SPACING = .85f
     const val HORIZONTAL_MARGIN = 30f
@@ -17,18 +19,20 @@ data class BundledReaderFont(val name: String, val label: String, val descriptio
 object ReaderFonts {
     // Revisions identify the actual packaged bytes. Font updates must not reuse a
     // persistent page table measured with an older font, even when its name is unchanged.
+    // Intentionally small: 仿宋 (default), 悠哉. Everything else resolves to the default —
+    // each bundled face costs ~10MB of APK and a full hb-subset pipeline per chapter.
     val bundled: List<BundledReaderFont> = listOf(
-        BundledReaderFont("霞鹜文楷屏幕版", "文楷", "屏幕楷体 · 清晰耐读", R.font.reader_wenkai, "2b65beeb43c44c2e"),
-        BundledReaderFont("霞鹜臻楷", "臻楷", "饱满楷书 · 自然笔触", R.font.reader_zhenkai, "76efad289fe4dbd8"),
         BundledReaderFont("朱雀仿宋", "仿宋", "正文仿宋 · 清雅舒展", R.font.reader_serif, "aecf2c21d1391959"),
-        BundledReaderFont("小赖", "小赖", "圆润手写 · 轻松亲切", R.font.reader_xiaolai, "9ef679e5d6d80c81"),
         BundledReaderFont("悠哉", "悠哉", "自然随笔 · 舒展自在", R.font.reader_yozai, "e8e47d111d2ec691")
     )
     fun resolveName(name: String): String = when (name) {
         "霞鹜文楷" -> "霞鹜文楷屏幕版"
-        "Droid 黑体", "系统宋体", "系统黑体" -> ReaderTypographyDefaults.FONT_NAME
+        // Faces dropped from the bundle fall back to the default instead of leaking a
+        // dangling fontName whose find() would return null and break CSS projection.
+        "思源黑体", "思源宋体", "霞鹜文楷屏幕版", "霞鹜臻楷", "小赖", "Droid 黑体", "系统宋体", "系统黑体" -> ReaderTypographyDefaults.FONT_NAME
         else -> name
     }
+
     fun find(name: String): BundledReaderFont? = bundled.firstOrNull { it.name == resolveName(name) }
 }
 

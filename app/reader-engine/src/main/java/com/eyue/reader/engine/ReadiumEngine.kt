@@ -35,6 +35,10 @@ import androidx.compose.ui.Modifier
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,8 +71,9 @@ import java.io.File
 /** All Toolkit types are confined to this adapter, including the experimental Compose navigator. */
 object ReadiumEngine {
     private suspend fun publication(context: Context, source: File, fonts: List<ReaderFontResource> = emptyList(),
-                                    display: PublicationDisplayBridge? = null): Publication {
+                                    display: PublicationDisplayBridge? = null): Pair<Publication, PublicationFonts?> {
         var acquired: Publication? = null
+        var fontService: PublicationFonts? = null
         return try { withContext(Dispatchers.IO) {
         val http = DefaultHttpClient()
         val retriever = AssetRetriever(context.contentResolver, http)
@@ -99,13 +104,14 @@ object ReadiumEngine {
                 }
                 if (fonts.isNotEmpty()) {
                     val coverage = FontCharacterCoverage(context)
-                    val fontService = PublicationFonts(context, fonts,
+                    val service = PublicationFonts(context, fonts,
                         "${source.absolutePath}:${source.length()}:${source.lastModified()}:${coverage.identity}", coverage::characters)
+                    fontService = service
                     val documents = manifest.readingOrder.associate { it.url() to (it.mediaType ?: MediaType.XHTML) } +
                         manifest.resources.mapNotNull { link -> link.mediaType?.let { link.url() to it } }.toMap()
-                    container = fontService.wrap(container, documents,
+                    container = service.wrap(container, documents,
                         manifest.links.firstWithRel("self")?.href?.resolve() as? AbsoluteUrl)
-                    manifest = manifest.copy(resources = manifest.resources + fontService.links(documents))
+                    manifest = manifest.copy(resources = manifest.resources + service.links(documents))
                 }
             }).getOrElse {
                 throw ReaderEngineException(ReaderEngineException.Kind.CORRUPT, "EPUB 无法解析：${it.message}")
@@ -121,25 +127,25 @@ object ReadiumEngine {
                 acquired = it
             }
         } catch (error: Throwable) { asset.close(); throw error }
-        } } catch (error: Throwable) {
+        }         } catch (error: Throwable) {
             // withContext may cancel while delivering an already opened publication back to Main.
             acquired?.close()
             throw error
-        }
+        }.let { opened -> opened to fontService }
     }
 
     suspend fun inspect(context: Context, source: File): ReaderMetadata {
-        val publication = publication(context, source)
+        val (publication, _) = publication(context, source)
         return try { metadata(publication) } finally { publication.close() }
     }
 
     suspend fun cover(context: Context, source: File): android.graphics.Bitmap? {
-        val publication = publication(context, source)
+        val (publication, _) = publication(context, source)
         return try { publication.cover() } finally { publication.close() }
     }
 
     suspend fun extractText(context: Context, source: File, entry: Int): String {
-        val publication = publication(context, source)
+        val (publication, _) = publication(context, source)
         return try { text(publication, entry) } finally { publication.close() }
     }
 
@@ -148,15 +154,45 @@ object ReadiumEngine {
                      fonts: List<ReaderFontResource> = emptyList()): ReaderSession {
         if (initial?.originalSha256 != null && originalSha256 != null && initial.originalSha256 != originalSha256)
             throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "原文件身份已改变，原定位与批注已保留")
+        // NOTE ON REOPEN SPEED: reusing a parsed Publication across sessions is measurably instant
+        // (parse is ~4s on a serialized novel) but unsafe — the toolkit's rendition teardown closes
+        // container resources shared with the cached publication, and the next open then stalls in
+        // the resource layer and can take Chromium down with it (reproduced on an API 36 emulator).
+        // Real reopen gains need manifest-level caching or a session-keep-alive; see the ledger.
         val display = PublicationDisplayBridge(application, style)
         withContext(Dispatchers.IO) { display.preload(style.chineseConversion) }
-        val publication = publication(application, source, fonts, display)
+        val (publication, fontService) = publication(application, source, fonts, display)
+        var documentTypes: Map<Url, MediaType> = emptyMap()
         try {
             // The rendition state awaits the whole index on Main, so measure the archive on IO once
             // here; the index itself is a directory scan, not a content walk.
             withContext(Dispatchers.IO) { publication.positionsByReadingOrder() }
             val locator = initial?.let { Locator.fromJSON(JSONObject(it.locator)) }
             val fixed = publication.metadata.layout == Layout.FIXED
+            // Warm the opening chapter's font subset so the first layout finds a disk cache instead
+            // of waiting on a native subsetting run (font-display:block would show invisible text
+            // until then). Only the displayed family is warmed: Chromium downloads no other face.
+            // The warm is fire-and-forget, overlapping the rendition startup below instead of
+            // serializing in front of it: the serving path generates the same subset on demand if
+            // the first layout beats it, so this is purely a cache pre-fill. Fully contained —
+            // every failure including session-close cancellation is swallowed here.
+            if (fontService != null) {
+                val documents = (publication.readingOrder.associate { it.url() to (it.mediaType ?: MediaType.XHTML) } +
+                    publication.resources.mapNotNull { link -> link.mediaType?.let { link.url() to it } }.toMap())
+                    .filterValues { it.isHtml }
+                documentTypes = documents
+                val document = locator?.href?.removeFragment()?.takeIf { documents.containsKey(it) }
+                    ?: documents.keys.firstOrNull()
+                val selected = style.fontFamily?.let { family -> fonts.firstOrNull { it.name == family } }
+                val service = fontService
+                if (document != null && selected != null) @OptIn(DelicateCoroutinesApi::class) {
+                    GlobalScope.launch(Dispatchers.IO) {
+                        try { service.warm(document, publication.container, documents, selected) }
+                        catch (cancelled: CancellationException) { /* session closed mid-warm */ }
+                        catch (_: Exception) { /* best-effort by contract; serving path still degrades */ }
+                    }
+                }
+            }
             // The contents tree serializes one locator per entry (thousands on a serialized novel). It
             // used to be built by the session constructor on Main, inside the frame the reader is
             // already opening on; measure it here while the navigator is still being created.
@@ -174,7 +210,7 @@ object ReadiumEngine {
                     .createRenditionState(FixedWebPreferences(), locator?.let(::FixedWebGoLocation)).getOrElse {
                         throw ReaderEngineException(ReaderEngineException.Kind.DECODE, it.message)
                     } else null
-                ReadiumSession(publication, reflowable, fixedState, originalSha256, display, style, contents)
+                ReadiumSession(publication, reflowable, fixedState, originalSha256, display, style, contents, fontService, documentTypes)
             }
         } catch (error: Throwable) { publication.close(); throw error }
     }
@@ -212,6 +248,8 @@ object ReadiumEngine {
         private val display: PublicationDisplayBridge,
         initialStyle: ReaderStyle,
         override val metadata: ReaderMetadata,
+        private val fontService: PublicationFonts?,
+        private val documentTypes: Map<Url, MediaType>,
     ) : ReaderSession {
         private val position = MutableStateFlow<ReaderAnchor?>(null)
         override val location = position.asStateFlow()
@@ -228,6 +266,69 @@ object ReadiumEngine {
         private var pendingRestoration: Pair<Long, ReaderAnchor.Publication>? = null
         private var navigationGeneration = 0L
         private fun cancelRestoration() { navigationGeneration++; pendingRestoration = null }
+
+        private fun currentDocument(): Url? = (position.value as? ReaderAnchor.Publication)?.let {
+            runCatching { Locator.fromJSON(JSONObject(it.locator)) }.getOrNull()?.href?.removeFragment()
+        }
+
+        /**
+         * Fills [document]'s font-subset cache for [fontName] while the CURRENT page is still on
+         * screen. This is the whole trick behind instant font switches and instant seeks: both
+         * reflow the WebView immediately, and font-display:block keeps reflowed text invisible
+         * until the subset arrives — on a cold family that is a seconds-long blank page. Waiting
+         * here instead means the reader keeps seeing the old page for the same duration, then the
+         * new content appears with its real face from the first paint.
+         */
+        private suspend fun warmFontDocument(document: Url?, fontName: String?) {
+            val service = fontService ?: return
+            val target: Url = document ?: currentDocument() ?: return
+            withContext(Dispatchers.IO) {
+                try { service.warmNamed(target, publication.container, documentTypes, fontName) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { /* serving path still generates on demand */ }
+            }
+        }
+
+        private var lastPrefetch: Url? = null
+        /** Background-warms the next chapter for the displayed family as the reader progresses. */
+        private fun prefetchAround(document: Url) {
+            if (document == lastPrefetch || fontService == null) return
+            lastPrefetch = document
+            val index = publication.readingOrder.indexOfFirst { it.url() == document }
+            if (index < 0) return
+            val next = publication.readingOrder.getOrNull(index + 1)?.url() ?: return
+            val family = display.style.fontFamily
+            @OptIn(DelicateCoroutinesApi::class)
+            GlobalScope.launch(Dispatchers.IO) {
+                try { fontService.warmNamed(next, publication.container, documentTypes, family) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { /* session closed */ }
+                catch (_: Exception) { /* best-effort */ }
+            }
+        }
+
+        /**
+         * The whole-publication position index, built once. toolkit's locateProgression() re-walks
+         * per-document positions on every call — on a 1415-chapter serialized novel that is a
+         * multi-second main-stall per seek, which is exactly what made long slider drags feel dead.
+         * With the index resident, a seek is one list lookup; the build overlaps opening and the
+         * first read, when nothing is waiting on it yet.
+         */
+        private val positionIndex = sessionScope.async(Dispatchers.IO) {
+            runCatching { publication.positionsByReadingOrder().flatten() }.getOrNull()?.also { resolvedPositions = it }
+        }
+        @Volatile private var resolvedPositions: List<Locator>? = null
+        private val chapterIndexByHref: Map<String, Int> by lazy {
+            publication.readingOrder.mapIndexed { index, link -> link.url().toString() to index }.toMap()
+        }
+
+        /** Instant once the resident index exists: slider drags preview their target chapter. */
+        override fun progressEntry(progression: Double): Int? {
+            val positions = resolvedPositions ?: return null
+            if (positions.isEmpty()) return null
+            val locator = positions.getOrNull((progression.coerceIn(0.0, 0.999) * positions.size).toInt()) ?: return null
+            // A map lookup, not an indexOfFirst over 1415 entries building Url objects per frame.
+            return chapterIndexByHref[locator.href.removeFragment().toString()]
+        }
 
         @Composable override fun Content(modifier: Modifier) {
             if (closed) return
@@ -322,6 +423,7 @@ object ReadiumEngine {
                     queuedNavigation?.let { queuedNavigation = null; navigate(it) }
                     snapshotFlow { controller.location.toLocator() }.collect {
                         position.value = ReaderAnchor.Publication(it.toJSON().toString(), originalSha256)
+                        it.href?.removeFragment()?.let(::prefetchAround)
                     }
                 }
                 ReflowableWebRendition(reflowable, contentModifier, inputListener = input, hyperlinkListener = hyperlink,
@@ -367,8 +469,14 @@ object ReadiumEngine {
         }
         override suspend fun seek(progression: Double) {
             require(progression.isFinite())
-            val locator = withContext(Dispatchers.IO) { publication.locateProgression(progression.coerceIn(0.0, 1.0)) }
+            val index = positionIndex.await()
                 ?: throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "此出版物无法定位到指定进度")
+            val locator = index.getOrNull((progression.coerceIn(0.0, 0.999) * index.size).toInt())
+                ?: throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "此出版物无法定位到指定进度")
+            // Same rule as applyStyle: fill the target document's subset while the current page is
+            // still showing, so the cross-document load only costs the HTML itself. Without this a
+            // long-range slider drag reads as a long blank page before the target chapter appears.
+            if (reflowable != null) warmFontDocument(locator.href.removeFragment(), display.style.fontFamily)
             navigate(ReaderAnchor.Publication(locator.toJSON().toString(), originalSha256))
         }
         override suspend fun next() { cancelRestoration(); reflowable?.controller?.moveForward(); fixed?.controller?.moveForward() }
@@ -383,6 +491,12 @@ object ReadiumEngine {
             styleJob?.cancel()
             styleJob = sessionScope.launch {
                 try {
+                // The incoming family's subset must exist BEFORE the preferences update reflows the
+                // WebView: font-display:block would otherwise hide every reflowed character until
+                // the subset downloads. The old page stays live during the warm, so this wait is
+                // invisible to the reader instead of a blank screen.
+                if (style.fontFamily != display.style.fontFamily)
+                    warmFontDocument(null, style.fontFamily)
                 withContext(Dispatchers.IO) { display.preload(style.chineseConversion) }
                 display.style = style
                 // The document acknowledges its actual CSS/text reflow. A user gesture or explicit

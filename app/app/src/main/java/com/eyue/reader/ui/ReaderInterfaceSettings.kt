@@ -171,7 +171,7 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                 }
             }
             if (settings.readingMode == ReadingMode.PAGED) ReaderSettingOptions("效果") {
-                listOf(PageTurnStyle.COVER to "覆盖", PageTurnStyle.SLIDE to "滑动", PageTurnStyle.CURL to "仿真").forEach { (style, label) ->
+                listOf(PageTurnStyle.DIRECT to "直位移", PageTurnStyle.PARALLAX to "纸叠视差", PageTurnStyle.FOLD to "轻折").forEach { (style, label) ->
                     ReaderSettingChoice(label, settings.pageTurnStyle == style, { onSettings(settings.copy(pageTurnStyle = style)) },
                         Modifier.weight(1f).testTag("reader_turn_${style.name.lowercase()}"))
                 }

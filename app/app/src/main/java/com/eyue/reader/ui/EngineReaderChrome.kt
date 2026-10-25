@@ -32,6 +32,9 @@ internal fun BoxScope.EngineReaderChrome(
     onPanel: (String) -> Unit, onSpeech: () -> Unit, onPauseSpeech: () -> Unit, onStopSpeech: () -> Unit,
     onSpeechSettings: () -> Unit, onPreviousChapter: () -> Unit, onNextChapter: () -> Unit,
     onSeek: (Float) -> Unit, onSettings: (ReaderSettings) -> Unit,
+    // While the slider is being dragged, the chrome shows where it WOULD land, not where the
+    // reader currently is: previewLabel/previewChapter come from the engine's position index.
+    previewChapter: String? = null, previewLabel: String? = null, onPreview: (Float) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val skin = LocalAppSkin.current
@@ -60,13 +63,14 @@ internal fun BoxScope.EngineReaderChrome(
             modifier = Modifier.fillMaxWidth().then(if (skin == AppSkin.PIXEL) Modifier.border(1.dp, colors.outlineVariant) else Modifier)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(chapter, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(if (draft != null) previewChapter ?: chapter else chapter, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontSize = 11.sp, color = colors.onSurfaceVariant)
-                    Text("${((draft ?: progress) * 100).toInt()}%  $pageLabel", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                    Text("${((draft ?: progress) * 100).toInt()}%  ${if (draft != null) previewLabel ?: pageLabel else pageLabel}",
+                        fontSize = 11.sp, color = colors.onSurfaceVariant)
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPreviousChapter) { Icon(Icons.Outlined.SkipPrevious, "上一章或页") }
-                    ReaderProgressSlider(draft ?: progress, { draft = it }, {
+                    ReaderProgressSlider(draft ?: progress, { draft = it; onPreview(it) }, {
                         draft?.let(onSeek); draft = null
                     }, modifier = Modifier.weight(1f).height(52.dp).testTag("reader_engine_progress"))
                     IconButton(onClick = onNextChapter) { Icon(Icons.Outlined.SkipNext, "下一章或页") }

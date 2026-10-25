@@ -71,7 +71,30 @@ internal fun ReaderLoadingSkeleton(
             label = "loadingBookPage",
         )
     } else remember { mutableFloatStateOf(.28f) }
+    // The bent-page mesh integrates 23x11 vertices over 16 steps each — thousands of trig calls.
+    // Computing that per draw stole the main thread from the WebView that is simultaneously cold
+    // starting, which is what made the loading animation itself stutter. The cycle is periodic, so
+    // the meshes are computed once and each frame replays the nearest precomputed keyframe.
+    val meshKeyframes: Array<FloatArray> = remember(motion) {
+        if (motion) precomputedLoadingMeshes() else arrayOf(loadingBookMesh(.28f))
+    }
     val paint: Paint = remember { Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG) }
+    // One paint and one path for the whole animation: drawLoadingBook used to allocate a Paint,
+    // a Path and two gradients every frame, and that garbage showed as periodic frame drops.
+    val framePaint: Paint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val outline: Path = remember { Path() }
+    // Everything static (drop shadow, stacked paper edges, both page prints) is baked into one
+    // base bitmap at composition time. Repainting those every frame — the shadow layer in
+    // particular — kept the main thread busy in exactly the window where the reader's WebView
+    // cold-starts, so the animation stuttered even with the per-frame allocations gone.
+    val base: Bitmap = remember(background, foreground, density) {
+        createLoadingBookBase(background.toArgb(), foreground.toArgb(), maxOf(2f, density))
+    }
+    val meshBounds: RectF = remember { RectF() }
+    // The base bitmap is density-scaled pixels, but the draw space is the 340x280 design space:
+    // without an explicit destination rect it painted at 2-3x the intended size (the "weird giant
+    // page" regression). Scale it back to the design rect, same as every other element.
+    val baseRect: RectF = remember { RectF(0f, 0f, 340f, 280f) }
     Canvas(Modifier.fillMaxSize().background(background).testTag("reader_loading_skeleton")
         .semantics {
             contentDescription = "正在打开书籍"
@@ -85,7 +108,10 @@ internal fun ReaderLoadingSkeleton(
             val saved: Int = canvas.save()
             canvas.translate((size.width - 340f * scale) / 2f, (size.height - 280f * scale) / 2f)
             canvas.scale(scale, scale)
-            drawLoadingBook(canvas, texture, background.toArgb(), foreground.toArgb(), phase.value, paint)
+            val mesh: FloatArray = if (meshKeyframes.size == 1) meshKeyframes[0]
+                else meshKeyframes[(phase.value * meshKeyframes.size).toInt().coerceIn(0, meshKeyframes.size - 1)]
+            drawLoadingBook(canvas, base, baseRect, texture, background.toArgb(), foreground.toArgb(), phase.value, mesh,
+                paint, framePaint, outline, meshBounds)
             canvas.restoreToCount(saved)
         }
     }
@@ -131,11 +157,6 @@ private fun createLoadingBookTexture(paper: Int, ink: Int, density: Float): Bitm
     return bitmap
 }
 
-/**
- * Integrates a flexible surface instead of rotating a rigid rectangle: the spine stays fixed while
- * the free edge bends and its corners lag. At phase 0/1 it lies on the matching base. Coordinates use
- * the approved 340 by 280 design space and row-major 22 by 10 bitmap-mesh cells.
- */
 private fun loadingBookMesh(phase: Float): FloatArray {
     require(phase.isFinite() && phase in 0f..1f) { "Loading page phase must be in 0..1: $phase" }
     val progress: Double = phase - .36 * sin(2.0 * PI * phase) / (2.0 * PI)
@@ -166,52 +187,110 @@ private fun loadingBookMesh(phase: Float): FloatArray {
     return vertices
 }
 
-/** Native bitmap-mesh drawing preserves the approved UV/mirror contract without adding a WebView. */
-private fun drawLoadingBook(canvas: AndroidCanvas, texture: Bitmap, paper: Int, ink: Int, phase: Float, bitmapPaint: Paint): Unit {
+/**
+ * Integrates a flexible surface instead of rotating a rigid rectangle: the spine stays fixed while
+ * the free edge bends and its corners lag. At phase 0/1 it lies on the matching base. Coordinates use
+ * the approved 340 by 280 design space and row-major 22 by 10 bitmap-mesh cells.
+ * Keyframed at [LOADING_MESH_FRAMES] samples: the drawing loop only indexes, never integrates.
+ */
+private const val LOADING_MESH_FRAMES = 132
+
+private fun precomputedLoadingMeshes(): Array<FloatArray> =
+    Array(LOADING_MESH_FRAMES) { frame -> loadingBookMesh(frame / LOADING_MESH_FRAMES.toFloat()) }
+
+/** The static underlay: drop shadow, stacked paper edges and both page prints, baked once. */
+private fun createLoadingBookBase(paper: Int, ink: Int, density: Float): Bitmap {
+    require(density > 0f && density.isFinite()) { "Loading page density must be positive and finite: $density" }
+    val bitmap: Bitmap = Bitmap.createBitmap((340f * density).roundToInt(), (280f * density).roundToInt(), Bitmap.Config.ARGB_8888)
+    val canvas: AndroidCanvas = AndroidCanvas(bitmap)
+    canvas.scale(density, density)
     val paint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.style = Paint.Style.FILL
     paint.color = paper
     paint.setShadowLayer(12f, 0f, 6f, loadingInk(ink, .07f))
     canvas.drawRect(38f, 45f, 302f, 235f, paint)
     paint.clearShadowLayer()
     for (offset: Int in 8 downTo 4 step 4) {
-        paint.style = Paint.Style.FILL
         paint.color = paper
         canvas.drawRect(170f + offset, 45f + offset, 302f + offset, 235f + offset, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = .65f
         paint.color = loadingInk(ink, .19f)
         canvas.drawRect(170f + offset, 45f + offset, 302f + offset, 235f + offset, paint)
+        paint.style = Paint.Style.FILL
     }
+    val texture: Bitmap = createLoadingBookTexture(paper, ink, density)
     val saved: Int = canvas.save()
     canvas.translate(170f, 45f)
     canvas.scale(-1f, 1f)
-    canvas.drawBitmap(texture, null, RectF(0f, 0f, 132f, 190f), bitmapPaint)
+    canvas.drawBitmap(texture, null, RectF(0f, 0f, 132f, 190f), paint)
     canvas.restoreToCount(saved)
-    canvas.drawBitmap(texture, null, RectF(170f, 45f, 302f, 235f), bitmapPaint)
+    canvas.drawBitmap(texture, null, RectF(170f, 45f, 302f, 235f), paint)
+    texture.recycle()
+    return bitmap
+}
+
+/** Per-frame work only: the baked base, the spine shade, the turning mesh and its crease. */
+private fun drawLoadingBook(canvas: AndroidCanvas, base: Bitmap, baseRect: RectF, texture: Bitmap, paper: Int, ink: Int, phase: Float, mesh: FloatArray,
+                            bitmapPaint: Paint, framePaint: Paint, outline: Path, bounds: RectF): Unit {
+    bitmapPaint.style = Paint.Style.FILL
+    canvas.drawBitmap(base, null, baseRect, bitmapPaint)
     val envelope: Float = sin(PI * phase).toFloat().let { it * it }
-    paint.style = Paint.Style.FILL
-    paint.shader = LinearGradient(38f, 0f, 170f, 0f, intArrayOf(loadingInk(ink, 0f), loadingInk(ink, .055f * envelope)), null, Shader.TileMode.CLAMP)
-    canvas.drawRect(38f, 45f, 170f, 235f, paint)
-    paint.shader = null
-    val mesh: FloatArray = loadingBookMesh(phase)
+    framePaint.style = Paint.Style.FILL
+    // Constant-color shaders modulated by paint alpha: rebuilding a LinearGradient per frame
+    // allocated on every draw pass, and per-frame allocation is exactly what read as stutter.
+    framePaint.shader = spineShade(ink)
+    framePaint.alpha = (.055f * envelope * 255f).roundToInt().coerceIn(0, 255)
+    canvas.drawRect(38f, 45f, 170f, 235f, framePaint)
+    framePaint.shader = null
+    framePaint.alpha = 255
     canvas.drawBitmapMesh(texture, 22, 10, mesh, 0, null, 0, bitmapPaint)
-    val outline: Path = loadingBookOutline(mesh)
-    val bounds: RectF = RectF()
+    outline.reset()
+    loadingBookOutline(mesh, outline)
     outline.computeBounds(bounds, true)
     if (bounds.width() > .1f) {
         val clipped: Int = canvas.save()
         canvas.clipPath(outline)
-        val strength: Float = .11f * envelope
-        paint.shader = LinearGradient(bounds.left, 0f, bounds.right, 0f,
-            intArrayOf(loadingInk(ink, 0f), loadingInk(ink, strength * .12f), loadingInk(ink, strength), loadingInk(ink, 0f)),
-            floatArrayOf(0f, .32f, .68f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRect(bounds, paint)
+        framePaint.shader = creaseShade(ink)
+        // The crease follows the folded edge, so the cached unit-space shader is mapped onto the
+        // current bounds through one reused matrix instead of a fresh gradient per frame.
+        shadeMatrix.reset()
+        shadeMatrix.setTranslate(bounds.left, 0f)
+        shadeMatrix.postScale(bounds.width(), 1f, bounds.left, 0f)
+        framePaint.shader.setLocalMatrix(shadeMatrix)
+        framePaint.alpha = (.11f * envelope * 255f).roundToInt().coerceIn(0, 255)
+        canvas.drawRect(bounds, framePaint)
+        framePaint.alpha = 255
+        framePaint.shader = null
         canvas.restoreToCount(clipped)
     }
 }
 
+private var cachedSpineShade: Pair<Int, LinearGradient>? = null
+private var cachedCreaseShade: Pair<Int, LinearGradient>? = null
+private val shadeMatrix = android.graphics.Matrix()
+
+/** Shaders depend only on the ink color, so one instance per palette is reused across frames. */
+private fun spineShade(ink: Int): LinearGradient {
+    cachedSpineShade?.takeIf { it.first == ink }?.let { return it.second }
+    val gradient = LinearGradient(38f, 0f, 170f, 0f,
+        intArrayOf(loadingInk(ink, 0f), loadingInk(ink, 1f)), null, Shader.TileMode.CLAMP)
+    cachedSpineShade = ink to gradient
+    return gradient
+}
+
+private fun creaseShade(ink: Int): LinearGradient {
+    cachedCreaseShade?.takeIf { it.first == ink }?.let { return it.second }
+    // Unit space (0..1): the draw site maps it onto the live fold bounds via shadeMatrix.
+    val gradient = LinearGradient(0f, 0f, 1f, 0f,
+        intArrayOf(loadingInk(ink, 0f), loadingInk(ink, .12f), loadingInk(ink, 1f), loadingInk(ink, 0f)),
+        floatArrayOf(0f, .32f, .68f, 1f), Shader.TileMode.CLAMP)
+    cachedCreaseShade = ink to gradient
+    return gradient
+}
+
 /** The mesh also defines the light boundary, so shading cannot spill outside the bent paper. */
-private fun loadingBookOutline(mesh: FloatArray): Path = Path().apply {
+private fun loadingBookOutline(mesh: FloatArray, path: Path): Unit = path.run {
     moveTo(mesh[0], mesh[1])
     for (column: Int in 1..22) lineTo(mesh[column * 2], mesh[column * 2 + 1])
     for (row: Int in 1..10) {

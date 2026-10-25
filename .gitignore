@@ -30,3 +30,7 @@ artifacts/
 
 # Local design explorations and previews are not application assets.
 /design/
+
+# Local tooling state and macOS noise
+.workbuddy/
+.DS_Store
