@@ -9,13 +9,125 @@ const send = (type, payload) => {
 }
 
 const view = document.createElement('foliate-view')
-view.style.cssText = 'display:block;width:100%;height:100%;background:transparent'
 document.body.append(view)
 
+// 视口尺寸用像素写死：WebView 里 100vh / 百分比高度会算成 0，foliate 随即按 0 分栏出空白页。
+function sizeHost() {
+  view.style.cssText = 'display:block;position:fixed;left:0;top:0;background:transparent;' +
+    `width:${window.innerWidth}px;height:${window.innerHeight}px;`
+}
+sizeHost()
+window.addEventListener('resize', sizeHost)
+
 let styleCss = ''
+let conversion = 'ORIGINAL'
+let dictionary = null
 let decorations = []
 const attached = new WeakSet()
 const painted = new Set()
+
+// ---- 简繁转换 ------------------------------------------------------------
+
+// 词表由 Kotlin 从 assets/opencc 编译成「首字 → [[词组, 替换], …]」，只包含等长映射，
+// 因此替换后字符偏移不变，CFI 与批注位置在两种字形之间通用。
+async function loadDictionary(mode) {
+  if (mode === 'ORIGINAL') { dictionary = null; return }
+  try {
+    const response = await fetch('/opencc/' + (mode === 'SIMPLIFIED' ? 'TS' : 'ST'), { cache: 'force-cache' })
+    dictionary = response.ok ? await response.json() : null
+  } catch (_) { dictionary = null }
+}
+
+function convertText(value) {
+  if (!dictionary) return value
+  let result = ''
+  for (let i = 0; i < value.length;) {
+    const bucket = dictionary[value.charAt(i)]
+    let replacement = null
+    let consumed = 1
+    if (bucket) {
+      for (const pair of bucket) {
+        if (value.startsWith(pair[0], i)) { replacement = pair[1]; consumed = pair[0].length; break }
+      }
+    }
+    result += replacement === null ? value.charAt(i) : replacement
+    i += consumed
+  }
+  return result
+}
+
+/**
+ * 在 HTML 字符串阶段转换，而不是入库后改 DOM：foliate 的分页发生在资源加载之后，
+ * 只有在这之前换掉文本，第一次排版用的就是目标字形，不会出现「先按原文分页再跳一下」。
+ * 整段（而非单个文本节点）转换是为了保住「头发 → 頭髮」这类跨内联标签的词组匹配。
+ */
+function convertHtml(html) {
+  let doc
+  try {
+    doc = new DOMParser().parseFromString(html, 'application/xhtml+xml')
+    if (doc.querySelector('parsererror')) doc = null
+  } catch (_) { doc = null }
+  if (!doc) {
+    try { doc = new DOMParser().parseFromString(html, 'text/html') } catch (_) { return html }
+  }
+  const root = doc.body ?? doc.documentElement
+  if (!root) return html
+
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const groups = []
+  let node
+  while ((node = walker.nextNode())) {
+    const parent = node.parentElement
+    if (!parent || parent.closest('script,style,head,title')) continue
+    const block = parent.closest('p,h1,h2,h3,h4,h5,h6,li,blockquote,figcaption,dt,dd,div,section,article,body')
+    const last = groups[groups.length - 1]
+    if (!last || last.block !== block) groups.push({ block, nodes: [node] })
+    else last.nodes.push(node)
+  }
+  for (const group of groups) {
+    const source = group.nodes.map(textNode => textNode.nodeValue).join('')
+    const converted = convertText(source)
+    if (converted === source) continue
+    let offset = 0
+    for (const textNode of group.nodes) {
+      const length = textNode.nodeValue.length
+      textNode.nodeValue = converted.slice(offset, offset + length)
+      offset += length
+    }
+  }
+  return new XMLSerializer().serializeToString(doc)
+}
+
+function installTransform() {
+  const target = view.book?.transformTarget
+  if (!target) return
+  target.addEventListener('data', event => {
+    if (conversion === 'ORIGINAL' || !dictionary) return
+    const detail = event.detail
+    if (!/xhtml|html/i.test(String(detail.type ?? ''))) return
+    detail.data = Promise.resolve(detail.data)
+      .then(data => (typeof data === 'string' ? convertHtml(data) : data))
+      .catch(() => detail.data)
+  })
+}
+
+// 已生成的 blob 里是转换前的文本，改字形只能让 foliate 重新走一遍加载。
+async function switchConversion(mode) {
+  conversion = mode
+  await loadDictionary(mode)
+  const book = view.book
+  if (!book) return
+  const cfi = view.lastLocation?.cfi
+  try {
+    view.close()
+    await view.open(book)
+    installTransform()
+    if (cfi) await view.goTo(cfi)
+    else await view.goToTextStart()
+  } catch (error) {
+    send('error', { message: String(error?.message ?? error) })
+  }
+}
 
 // ---- 样式 ----------------------------------------------------------------
 
@@ -201,6 +313,7 @@ window.eread = {
   async open(url) {
     try {
       await view.open(url)
+      installTransform()
       // view.open 只解析并建渲染器，真正的第一次排版发生在 init/goTo；不调这一步页面会一直空着。
       await view.init({ showTextStart: true })
       for (const content of view.renderer?.getContents?.() ?? []) attach(content.doc, content.index)
@@ -216,17 +329,27 @@ window.eread = {
   next() { view.next() },
   prev() { view.prev() },
 
-  // 兼容旧定位：cfi 优先，退化为「章节 + 章节内比例」。
+  /**
+   * 兼容旧定位：cfi 优先，退化为「章节 + 章节内比例」。
+   * foliate 的 view.goTo 只认 number / {fraction} / CFI / href，不认 {index, anchor}，
+   * 而 SectionProgress 是私有的，所以这里按各章字节量自己折算成全书比例。
+   */
   async goTo(json) {
     const target = JSON.parse(json)
     if (target.cfi) {
       try { await view.goTo(target.cfi); return } catch (_) { /* 旧 CFI 可能已失效，退回按章节恢复 */ }
     }
     const sections = view.book?.sections ?? []
-    let index = target.index
+    // Kotlin 侧可能传 -1 表示「没有章节下标」，这里必须当缺省处理，否则会直接 return 掉。
+    let index = (typeof target.index === 'number' && target.index >= 0) ? target.index : null
     if (index == null && target.href) index = sections.findIndex(section => section.id === target.href)
     if (index == null || index < 0 || index >= sections.length) return
-    await view.goTo({ index, anchor: Math.min(0.999, Math.max(0, target.fraction ?? 0)) })
+    const total = sections.reduce((sum, section) => sum + (section.size || 0), 0)
+    if (!total) { await view.goTo(index); return }
+    let before = 0
+    for (let i = 0; i < index; i++) before += sections[i].size || 0
+    const within = Math.min(0.999, Math.max(0, target.fraction ?? 0))
+    await view.goTo({ fraction: (before + within * (sections[index].size || 0)) / total })
   },
 
   async goToFraction(fraction) {
@@ -235,6 +358,8 @@ window.eread = {
 
   setStyle(json) {
     const style = JSON.parse(json)
+    const target = style.conversion ?? 'ORIGINAL'
+    if (target !== conversion) void switchConversion(target)
     styleCss = style.css ?? ''
     if (typeof style.background === 'string') document.documentElement.style.background = style.background
     if (typeof style.scroll === 'boolean') {

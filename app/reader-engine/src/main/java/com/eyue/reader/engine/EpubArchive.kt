@@ -43,8 +43,10 @@ internal class EpubArchive(file: File) : Closeable {
             ?: throw ReaderEngineException(ReaderEngineException.Kind.CORRUPT, "EPUB 包文件无法解析")
 
         val metadata = opf.selectFirst("metadata")
-        title = metadata?.selectFirst("title")?.text().orEmpty()
-        author = metadata?.select("creator").orEmpty().joinToString { it.text() }
+        // XML 解析后是 dc:title / dc:creator，按本地名匹配才不会漏。
+        fun local(name: String) = metadata?.children()?.filter { it.tagName().substringAfter(':') == name }.orEmpty()
+        title = local("title").firstOrNull()?.text().orEmpty()
+        author = local("creator").joinToString { it.text() }
         fixedLayout = opf.selectFirst("meta[property=rendition:layout]")?.text()
             ?.equals("pre-paginated", ignoreCase = true) == true
 
@@ -58,20 +60,21 @@ internal class EpubArchive(file: File) : Closeable {
     }
 
     fun metadata(sha256: String?): ReaderMetadata = ReaderMetadata(
-        title, author, toc.ifEmpty { spine.map { ReaderEntry(it.title.orEmpty(), anchor(it, sha256)) } },
-        fixedLayout, spine.map { ReaderEntry(it.title.orEmpty(), anchor(it, sha256)) })
+        title, author, toc.ifEmpty { spine.mapIndexed { index, item -> ReaderEntry(item.title.orEmpty(), anchor(index, item, 0.0, sha256)) } },
+        fixedLayout, spine.mapIndexed { index, item -> ReaderEntry(item.title.orEmpty(), anchor(index, item, 0.0, sha256)) })
 
-    private fun anchor(item: SpineItem, sha256: String?): ReaderAnchor.Publication =
+    /** 定位 JSON 一律带章节下标：只给 href 时，跨引擎恢复要靠字符串比对，容易落空。 */
+    private fun anchor(index: Int, item: SpineItem, progression: Double, sha256: String?): ReaderAnchor.Publication =
         ReaderAnchor.Publication(
-            """{"href":"${item.href}","type":"${item.mediaType}","locations":{"progression":0.0}}""", sha256)
+            org.json.JSONObject()
+                .put("href", item.href)
+                .put("type", item.mediaType)
+                .put("index", index)
+                .put("locations", org.json.JSONObject().put("progression", progression.coerceIn(0.0, 1.0)))
+                .toString(), sha256)
 
-    fun anchorAt(index: Int, progression: Double, sha256: String?): ReaderAnchor.Publication? {
-        val item = spine.getOrNull(index) ?: return null
-        val value = progression.coerceIn(0.0, 1.0)
-        return ReaderAnchor.Publication(
-            """{"href":"${item.href}","type":"${item.mediaType}","locations":{"progression":$value,"totalProgression":0.0}}""",
-            sha256)
-    }
+    fun anchorAt(index: Int, progression: Double, sha256: String?): ReaderAnchor.Publication? =
+        spine.getOrNull(index)?.let { anchor(index, it, progression, sha256) }
 
     /** 朗读与搜索用的纯文本；与渲染无关，因此不依赖 WebView 是否已就绪。 */
     fun text(index: Int): String {
@@ -126,10 +129,9 @@ internal class EpubArchive(file: File) : Closeable {
 
     private fun anchorFor(href: String): ReaderAnchor.Publication {
         val target = href.substringBefore('#')
-        val item = spine.firstOrNull { it.href == target || it.path == resolve(target) }
-            ?: spine.firstOrNull()
-        return ReaderAnchor.Publication(
-            """{"href":"${item?.href.orEmpty()}","type":"${item?.mediaType ?: "application/xhtml+xml"}"}""", null)
+        val index = spine.indexOfFirst { it.href == target || it.path == resolve(target) }.coerceAtLeast(0)
+        val item = spine.getOrNull(index) ?: return ReaderAnchor.Publication("{}", null)
+        return anchor(index, item, 0.0, null)
     }
 
     // --- zip 访问 ---------------------------------------------------------

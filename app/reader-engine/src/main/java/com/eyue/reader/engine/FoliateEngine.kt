@@ -101,8 +101,8 @@ object FoliateEngine {
             append("body,body p,body div,body li,body h1,body h2,body h3{font-family:\"ERead\" !important;}")
         }
         if (style.overridePublisherStyle) {
-            // 用户明确关掉「原书 CSS」时才全量覆盖，这一段与旧行为等价。
-            append("body,body :not(img):not(svg){background-color:transparent !important;}")
+            // 只归一标题层级与缩进。**不要**再把所有元素背景置透明：出版方的色块、
+            // 底纹、卡片都靠 background-color 实现，一条 !important 就能把它们全抹掉。
             append("h1,h2,h3,h4{font-size:1.25em !important;letter-spacing:0 !important;}")
             append("p{text-indent:2em !important;}")
         }
@@ -111,6 +111,7 @@ object FoliateEngine {
     private fun hex(argb: Int): String = String.format("#%06X", 0xFFFFFF and argb)
 
     private val NO_STORE = mapOf("Cache-Control" to "no-store")
+    private val CACHEABLE = mapOf("Cache-Control" to "max-age=86400, immutable")
 
     private class FoliateSession(
         private val application: Application,
@@ -128,7 +129,12 @@ object FoliateEngine {
         private val events = MutableSharedFlow<ReaderInteraction>(extraBufferCapacity = 16)
         override val interactions = events.asSharedFlow()
 
+        private val openCc = OpenCc(application)
         private val ready = CompletableDeferred<Unit>()
+        @Volatile private var pageLoaded = false
+        @Volatile private var hostLoaded = false
+        @Volatile private var sized = false
+        @Volatile private var started = false
         @Volatile private var closed = false
         @Volatile private var style = initialStyle
         @Volatile private var lastSelection: ReaderSelection? = null
@@ -146,9 +152,9 @@ object FoliateEngine {
             settings.textZoom = 100
             setBackgroundColor(initialStyle.backgroundColor)
             onHighlight = { emitSelection() }
+            onSized = { sized = true; start() }
             addJavascriptInterface(Bridge(), "EreadBridge")
             webViewClient = Client()
-            loadUrl("$ORIGIN/host.html")
         }
 
         private inner class Bridge {
@@ -159,7 +165,7 @@ object FoliateEngine {
                 when (type) {
                     // 页面已经在加载 host.html；这里只触发打开书，不能再 loadUrl，否则会自循环重载。
                     // 不能走 evaluate()：它会等 ready，而 ready 要等这行 open 的结果，会自己卡死 4 秒。
-                    "hostReady" -> webView.post { webView.evaluateJavascript("window.eread.open('/book.epub')", null) }
+                    "hostReady" -> { hostLoaded = true; start() }
                     "ready" -> {
                         ready.complete(Unit)
                         pushStyle()
@@ -188,6 +194,7 @@ object FoliateEngine {
                     path == "/host.html" -> asset("foliate/host.html", "text/html")
                     path.startsWith("/foliate/") -> asset("foliate/" + path.removePrefix("/foliate/"), mime(path))
                     path == "/book.epub" -> stream("application/epub+zip", FileInputStream(source))
+                    path.startsWith("/opencc/") -> dictionary(path.removePrefix("/opencc/"))
                     path.startsWith("/font/") -> font(path.removePrefix("/font/").toIntOrNull() ?: 0)
                     else -> WebResourceResponse("text/plain", "utf-8", 404, "Not Found", NO_STORE,
                         ByteArrayInputStream(ByteArray(0)))
@@ -196,12 +203,19 @@ object FoliateEngine {
         }
 
         private fun asset(name: String, mime: String): WebResourceResponse? = runCatching {
-            WebResourceResponse(mime, null, 200, "OK", NO_STORE,
+            // 一定要带 charset：省略时 WebView 会按平台默认解码，中文注释足以破坏整段 CSS。
+            val encoding = if (mime.startsWith("text/") || mime.contains("json")) "utf-8" else null
+            WebResourceResponse(mime, encoding, 200, "OK", NO_STORE,
                 ByteArrayInputStream(application.assets.open(name).use { it.readBytes() }))
         }.getOrNull()
 
         private fun stream(mime: String, input: InputStream) =
             WebResourceResponse(mime, null, 200, "OK", NO_STORE, input)
+
+        private fun dictionary(prefix: String): WebResourceResponse {
+            val body = openCc.json(prefix).toByteArray(Charsets.UTF_8)
+            return WebResourceResponse("application/json", "utf-8", 200, "OK", CACHEABLE, ByteArrayInputStream(body))
+        }
 
         private fun font(index: Int): WebResourceResponse? {
             val resource = fonts.getOrNull(index) ?: return null
@@ -223,6 +237,25 @@ object FoliateEngine {
             "png" -> "image/png"
             "jpg", "jpeg" -> "image/jpeg"
             else -> "application/octet-stream"
+        }
+
+        /**
+         * 三步都必须等 WebView 量出非零尺寸：
+         * 1. 加载宿主页面（早于布局会让 100vh / 100% 全部算成 0，且不会自己恢复）；
+         * 2. 宿主脚本就绪；
+         * 3. 打开书（foliate 按视口分栏，0 高度会分出一片空白）。
+         * 这三条在桌面 Chromium 里都复现不到，是 Android WebView 专有的时序。
+         */
+        private fun start() {
+            if (closed || !sized) return
+            if (!pageLoaded) {
+                pageLoaded = true
+                webView.post { webView.loadUrl("$ORIGIN/host.html") }
+                return
+            }
+            if (started || !hostLoaded) return
+            started = true
+            webView.post { webView.evaluateJavascript("window.eread.open('/book.epub')", null) }
         }
 
         private fun publish(json: JSONObject) {
@@ -297,7 +330,10 @@ object FoliateEngine {
             // 字体按名字在资源列表里的真实下标取，不能假定用户选的那支就是第 0 个。
             val fontIndex = style.fontFamily?.let { name -> fonts.indexOfFirst { it.name == name } }?.takeIf { it >= 0 }
             val css = styleCss(style, fontIndex)
-            val payload = JSONObject().put("css", css).put("scroll", style.scroll)
+            val payload = JSONObject()
+                .put("css", css)
+                .put("scroll", style.scroll)
+                .put("conversion", style.chineseConversion.name)
             scope.launch { evaluate("window.eread.setStyle(${JSONObject.quote(payload.toString())})") }
             webView.post { webView.setBackgroundColor(style.backgroundColor) }
         }

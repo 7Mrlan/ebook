@@ -14,6 +14,14 @@ import android.webkit.WebView
 internal class ReaderWebView(context: Context) : WebView(context) {
     var onHighlight: (() -> Unit)? = null
 
+    /** 首次拿到非零尺寸时通知宿主：foliate 的分栏必须知道视口大小，0×0 分出来是空页。 */
+    var onSized: (() -> Unit)? = null
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0 && (oldw == 0 || oldh == 0)) onSized?.invoke()
+    }
+
     override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
         if (callback == null) return super.startActionMode(null, type)
         return super.startActionMode(Wrapped(callback), type)
