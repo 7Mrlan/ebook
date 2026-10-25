@@ -38,7 +38,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -130,36 +134,62 @@ import java.util.Locale
     }
 }
 
-/**
- * 书架列表行。与宫格同一套交互（单击阅读、长按操作面板），封面比例与宫格一致（0.72），
- * 不再挂上传钮与行尾 ⋯，最新章节作为第三行信息保留。
- */
 @Composable private fun ListDivider(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(1.dp).background(Line))
 }
 
+/**
+ * 书架列表行（P1 · 滑杆式）。
+ * 对齐规则：标题顶部 = 封面顶部；进度条底部 = 封面底部；作者紧跟标题自然流。
+ * 「最新章节」不再展示；书名最多两行，超出省略号。
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable private fun ShelfListRow(book: Book, onOpen: () -> Unit, onLongClick: () -> Unit,
     cloudInProgress: Boolean = false, cloudTaskLabel: String = "", cloudFraction: Float? = null,
     onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false) {
     Row(Modifier.fillMaxWidth().combinedClickable(enabled = !book.cloudOnly, onClick = onOpen, onLongClick = onLongClick)
-        .testTag("shelf_list_row_${book.id}"), verticalAlignment = Alignment.CenterVertically) {
-        BookCover(book, Modifier.width(62.dp).height(86.dp), null, cloudInProgress, cloudInProgress,
+        .testTag("shelf_list_row_${book.id}")) {
+        BookCover(book, Modifier.width(56.dp).height(78.dp), null, cloudInProgress, cloudInProgress,
             cloudTaskLabel, cloudFraction, onCancelCloud, cloudCanCancel, cloudDirty)
-        Column(Modifier.weight(1f).padding(start = 15.dp)) {
-            Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, color = if (book.cloudOnly) Muted else Ink)
-            if (book.author.isNotBlank()) Text(book.author, color = Muted, fontSize = 11.sp,
+        Column(Modifier.weight(1f).height(78.dp).padding(start = 14.dp)) {
+            Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 21.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = if (book.cloudOnly) Muted else Ink,
+                modifier = Modifier.testTag("shelf_list_title_${book.id}"))
+            val info = listOf(book.author.takeIf { it.isNotBlank() }, chapterLabel(book).takeIf { it.isNotBlank() })
+                .filterNotNull().joinToString(" · ")
+            if (info.isNotBlank()) Text(info, color = Muted, fontSize = 11.5.sp, lineHeight = 17.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-            Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.Bottom) {
-                Text("${(book.progress * 100).toInt()}%", fontSize = 11.sp, color = Olive, fontWeight = FontWeight.Medium)
-                Text(chapterLabel(book), fontSize = 11.sp, color = Muted, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                SliderProgress(book.progress, Modifier.weight(1f))
+                Text("${(book.progress * 100).toInt()}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    color = Olive, modifier = Modifier.padding(start = 12.dp))
+                Text("%", fontSize = 9.5.sp, color = Muted, modifier = Modifier.padding(start = 1.dp, bottom = 2.dp))
             }
-            if (book.chapters.lastOrNull()?.title?.isNotBlank() == true) Text(
-                "最新 · ${book.chapters.lastOrNull()?.title.orEmpty()}", fontSize = 10.5.sp, color = Muted,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
         }
-        if (book.cloudOnly) Text("待下载", color = Muted, fontSize = 10.sp)
+    }
+}
+
+/** 滑杆式阅读进度（P1）：6dp 圆角轨道，白色圆钮骑在进度尖端；0% 时只有空轨道。 */
+@Composable private fun SliderProgress(progress: Float, modifier: Modifier = Modifier) {
+    val surface = MaterialTheme.colorScheme.surface
+    val olive = Olive                                   // Composable 颜色在绘制前取好
+    val line = Line
+    val p = progress.coerceIn(0f, 1f)
+    Canvas(modifier.height(14.dp)) {
+        val th = 6.dp.toPx()
+        val y = size.height - th                     // 轨道底部 = 画布底部 = 封面底部
+        val r = th / 2
+        drawRoundRect(line, Offset(0f, y), Size(size.width, th), CornerRadius(r, r))
+        if (p > 0f) {
+            val fw = size.width * p
+            drawRoundRect(olive, Offset(0f, y), Size(fw, th), CornerRadius(r, r))
+            val knob = 6.dp.toPx()
+            val cx = fw.coerceIn(knob, size.width - knob)
+            drawCircle(surface, knob, Offset(cx, y + r))
+            drawCircle(olive, knob, Offset(cx, y + r), style = Stroke(2.dp.toPx()))
+        }
     }
 }
 
@@ -353,7 +383,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 }
             }
         } else {
-            LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)) {
+            LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
                 itemsIndexed(pendingImports, key = { _, item -> "import-${item.id}" }) { index, item ->
                     PendingShelfBook(item, grid = false)
                     if (index < pendingImports.size - 1 || displayed.isNotEmpty()) ListDivider(Modifier.padding(top = 12.dp))
@@ -374,7 +404,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                             onCancelCloud = onCancelCloud?.let { { it(book) } }, cloudCanCancel = transfer(book)?.cancellable == true,
                             cloudDirty = book.id in cloudDirtyBookIds)
                         if (index < displayed.size - 1 || pendingImports.isNotEmpty())
-                            ListDivider(Modifier.padding(start = 101.dp, top = 14.dp))
+                            ListDivider(Modifier.padding(start = 86.dp, top = 14.dp))
                         else Modifier.padding(bottom = 4.dp)
                     }
                 }
@@ -616,7 +646,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
     val fraction = pending.progress?.fraction?.coerceIn(0f, 1f)
     val stage = if (pending.queued) "等待导入" else pending.progress?.stage ?: "准备导入"
     val cover: @Composable () -> Unit = {
-        Box((if (grid) Modifier.fillMaxWidth().aspectRatio(.83f) else Modifier.width(44.dp).height(66.dp))
+        Box((if (grid) Modifier.fillMaxWidth().aspectRatio(.80f) else Modifier.width(56.dp).height(78.dp))
             .clip(appShape(8.dp))
             .testTag("pending_import_cover"), contentAlignment = Alignment.Center) {
             ImportLoadingCover(pending, Modifier.fillMaxSize())

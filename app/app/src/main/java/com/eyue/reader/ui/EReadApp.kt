@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -442,20 +444,16 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
     Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 6.dp).fillMaxWidth().height(52.dp).testTag("mode_tabs"),
         verticalAlignment = Alignment.CenterVertically) {
         LibraryModeSwitch(mode, onMode, Modifier.weight(1f))
+        // 顶栏三枚图标按设计稿用 Canvas 绘制：月牙+星 / 实心书签 / 浅蓝底加号
         IconButton(onClick = onToggleNight, modifier = Modifier.size(40.dp).testTag("top_night_mode")) {
-            Icon(if (nightMode) appIcon(AppIcon.SUN) else appIcon(AppIcon.MOON),
-                if (nightMode) "切换到日间模式" else "切换到夜间模式",
-                Modifier.size(22.dp), tint = Color(0xFFA78BFA))
+            NightModeGlyph(nightMode, 24.dp, Modifier.semantics {
+                contentDescription = if (nightMode) "切换到日间模式" else "切换到夜间模式" })
         }
         IconButton(onClick = onNotes, modifier = Modifier.size(40.dp).testTag("notebook_entry")) {
-            Icon(appIcon(AppIcon.BOOKMARK), "书签与笔记", Modifier.size(22.dp), tint = Color(0xFFFF8B7B))
+            NotesGlyph(24.dp, Modifier.semantics { contentDescription = "书签与笔记" })
         }
         IconButton(onClick = onImport, enabled = importEnabled, modifier = Modifier.size(40.dp).testTag("top_import")) {
-            Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(11.dp)),
-                contentAlignment = Alignment.Center) {
-                Icon(appIcon(AppIcon.ADD), "导入书籍", Modifier.size(20.dp),
-                    tint = if (importEnabled) Olive else Muted)
-            }
+            ImportGlyph(importEnabled, modifier = Modifier.semantics { contentDescription = "导入书籍" })
         }
     }
 }
