@@ -3,7 +3,6 @@ package com.eyue.reader.engine
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 简繁字典，按 OpenCC 的词表编译成 JS 侧可以按首字索引的 JSON。
@@ -12,12 +11,9 @@ import java.util.concurrent.ConcurrentHashMap
  * 牺牲「一个词换成一个更长的词」这类条目，换来的偏移稳定比多认几个词重要。
  */
 internal class OpenCc(private val context: Context) {
-    private val cache = ConcurrentHashMap<String, String>()
-
-    fun json(prefix: String): String = cache.getOrPut(prefix) {
+    fun json(prefix: String): String = synchronized(cache) { cache.getOrPut(prefix) {
         val entries = HashMap<String, String>()
         listOf("Characters", "Phrases").forEach { suffix ->
-            runCatching {
                 context.assets.open("opencc/$prefix$suffix.txt").bufferedReader().useLines { lines ->
                     lines.filter { it.isNotBlank() && !it.startsWith('#') }.forEach { line ->
                         val parts = line.split('\t', limit = 2)
@@ -27,7 +23,6 @@ internal class OpenCc(private val context: Context) {
                         if (source.isNotEmpty() && source.length == replacement.length) entries[source] = replacement
                     }
                 }
-            }
         }
         val grouped = entries.entries.groupBy({ it.key.first() }, { it.key to it.value })
         JSONObject().also { json ->
@@ -40,5 +35,11 @@ internal class OpenCc(private val context: Context) {
                 })
             }
         }.toString()
+    } }
+
+    companion object {
+        // Dictionaries depend only on APK assets. Share compiled strings across sessions, and
+        // serialize the first compilation so IO warm-up and WebView requests do not do it twice.
+        private val cache = mutableMapOf<String, String>()
     }
 }

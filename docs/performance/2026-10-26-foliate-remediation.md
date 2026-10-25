@@ -24,6 +24,14 @@
 
 ## 问题映射
 
+### 用户实机反馈 U-FOLIATE-01（2026-10-26，待验证）
+
+用户原始反馈：最开始选择滚动，实际却是翻页效果，而且很卡、不流畅；即使切换翻页模式，翻页逻辑也很奇怪。用户本次只要求记录，没有授权现在启动设备测试。
+
+证据类别：用户实机观察。未给出受测 APK 版本、具体书籍、完整操作序列与录屏；本轮不据此推断根因，也不要求用户现在补充。可能与 F2/F3 的初始 flow/重建 flow 有关；分页手势与滚动状态是否还有其他冲突，需后续针对实际代码与用户统一设备验收确认。不得用已修某处 flow 等同于该反馈已解决。
+
+验收保持开放：初次开书为滚动模式时必须连续滚动；滚动↔分页切换后的实际输入行为与设置一致；分页前后方向、单次手势页数和跨章行为正常；流畅度由用户统一真机验收。Mac 模拟器仍等后续指令。
+
 - F1：section 预取引用无释放、旧字形 Blob、无在途去重。
 - F2：简繁异步过期、flow 丢失、转换监听累积。
 - F3：先书首后恢复/设置，临时位置过早显示和保存。
@@ -38,7 +46,7 @@
 ## 修改路径与批次
 
 - [x] B1 / 源码与增量验证完成：重做 `EpubArchive.kt` 的不可变结构、canonical 路径、目录/fragment、linear 权重与兼容定位；独立 ZipFile 生命周期；`FoliateEngine.kt` 复用结构，UI 按可靠 index/href 定位。覆盖 F5/F6/F7。先验证路径/fragment/linear 反例，再做增量审查。
-- [ ] B2：Kotlin 按条目资源端点 + `EPUB(loader)`，字体内容身份 URL、OpenCC single-flight；JS Loader 预取/在途引用保护；章节转换按版本清缓存且监听只装一次；脚本阻断。覆盖 F1/F2/F8/F10，绕开 Range 与整包 Blob。
+- [x] B2 / 源码与增量验证完成：Kotlin 按条目资源端点 + `EPUB(loader)`，字体内容身份 URL、OpenCC single-flight；JS Loader 预取/在途引用保护；章节转换按版本清缓存且监听只装一次；脚本阻断。覆盖 F1/F2/F8/F10，绕开 Range 与整包 Blob。
 - [ ] B3：`host.js` / `FoliateEngine.kt` 请求序号、generation、串行合并、完成/失败；初始 anchor/style/conversion 一次提交；指定 Web Font 与布局完成；UI Loading/Ready/Failed 与导航遮罩按状态撤下。覆盖 F3/F4/F9。
 - [ ] B4：EPUB 字体选择准备器、定位兼容和邻近交互收口；校正交接过时结论；记录维护补丁；增量复审、最终构建与用户验收清单。
 
@@ -79,3 +87,19 @@ B1 第三轮：将已 canonical 的 OPF/nav base 按 URI 路径组件重新编�
 B1 实际 JVM 探针首轮：四个路径/fragment 断言与 archive canonical 断言通过；嵌套 span 分组的章节标题断言失败，原因是父组标题先占用同章标题。已改为子目录标题优先，正在重编译并重跑剩余断言。临时样章与 Java 源已由临时目录上下文清理。reviewer 对取消、UI/index、canonical/base 四处收口复查已无新增重要发现。
 
 B1 收口验证：最终源码 `:app:compileDebugKotlin --console=plain` 通过；对编译后真实 EpubArchive JVM 类执行 11 项断言全部通过，覆盖特殊字符 base、百分号文件名、relative fragment、嵌套 span/nav、多 token properties、linear 权重、旧 index、canonical 往返、结构复用与独立 ZIP 关闭。临时 Java/EPUB 已清理。reviewer 指出的重要问题均收口；仅最终子标题优先的一行修正由主 Agent 检查并由真实类探针验证。B1 设备验收仍待用户，F6 剩余 JS 比例/失败回退并入 B3。下一步 B2。
+
+### B2 / 第一轮修改，待语法、编译与增量复审
+
+B1 基线提交 `5c6ad6a`。新增 `native-loader.js`，通过会话专属 ordinary-200 条目端点读取资源，保留 EPUB parser；预取改成最多两章且单章不超过 512KiB 的原文字节，不再调用 section.load 增引用。Kotlin 端拒绝跨 origin/过期会话资源，并将 ZIP 错误转为响应；字体 URL 使用内置 revision 或导入字体 SHA-256，导入摘要在 IO 计算并检查取消。OpenCC 编译改进程复用并 single-flight，预热归属会话 scope。
+
+上游维护补丁：EPUB 缓存可显式清空、manifest href Map、去除书内可执行节点/属性；Paginator CSS 处理器可解绑，字体异步回调检查当前文档归属。宿主加 CSP、转换器按 book 只装一次、转换重开清旧缓存并重放 flow。简繁 generation 与完整导航协议仍留 B3；当前中间状态不代表整条切换链路完成。
+
+下一步先检查 native 预取取消/在途去重边界，跑 JS 语法与 Kotlin 编译，然后仅审 B2 差异。
+
+B2 第二轮：原文预取淘汰/清理/关闭会取消无正式消费者的请求，正式加载接管在途请求后不被预取淘汰误杀。四个 JS 文件语法与 diff 检查通过；Kotlin 编译通过（随后又补字体 InputStream 的延迟读取 JNI 屏障，须后续重编译）。Node 临时探针已验证 raw-prefetch single-flight、消费者所有权、淘汰取消、512KiB 限制、缺失资源与 dispose。reviewer 正在只审 B2 差异。
+
+B2 reviewer 反馈收口：取消的 speculative pending 在 abort 前同步移出索引，防正式加载误接已取消 Promise；CSP 显式允许包内 blob 音视频。撤销开书时全目录字体 SHA 读取（它会读取未选字体并让无关坏文件阻断开书）；当前导入字体先按会话隔离 URL，B3 仅在准备当前选中字体时解析实际内容身份。下一步复查这几处增量并重新编译。
+
+B2 关闭补充：宿主 close/pagehide 释放 renderer、原文预取与 book Blob；原生销毁前发 best-effort close，再卸页/销毁，不再写“立刻回收”的未经测量注释。B3 还需让在途异步工作在关闭后不能重建或发布。
+
+B2 收口：最终 Kotlin 编译通过，JS 语法与 diff 检查通过；独立 reviewer 对预取取消、CSP媒体、字体准备回归的修正复查无新增 P1/P2，附加纯逻辑反例也通过。B2 只完成资源/生命周期基础；选中字体身份、异步 generation、真实完成状态在 B3，设备验收均未执行。用户 U-FOLIATE-01 原始反馈已单独记录，未标解决。下一步 B3。

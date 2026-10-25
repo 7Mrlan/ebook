@@ -2,6 +2,7 @@
 // 约定：默认不注入任何覆盖样式，出版方 CSS 原样生效；只有用户在设置里改了字号/主题，
 // Kotlin 才会把一段 CSS 传进来（setStyle），并且这段 CSS 只在显式覆盖时才包含 !important。
 import './view.js'
+import { makeNativeBook } from './native-loader.js'
 
 const bridge = window.EreadBridge
 const send = (type, payload) => {
@@ -23,6 +24,8 @@ let styleCss = ''
 let conversion = 'ORIGINAL'
 let dictionary = null
 let decorations = []
+let archiveLoader = null
+const transformedBooks = new WeakSet()
 const attached = new WeakSet()
 const painted = new Set()
 
@@ -100,7 +103,8 @@ function convertHtml(html) {
 
 function installTransform() {
   const target = view.book?.transformTarget
-  if (!target) return
+  if (!target || transformedBooks.has(target)) return
+  transformedBooks.add(target)
   target.addEventListener('data', event => {
     if (conversion === 'ORIGINAL' || !dictionary) return
     const detail = event.detail
@@ -120,8 +124,10 @@ async function switchConversion(mode) {
   const cfi = view.lastLocation?.cfi
   try {
     view.close()
+    book.clearCache?.()
     await view.open(book)
     installTransform()
+    if (typeof currentScroll === 'boolean') view.renderer?.setAttribute('flow', currentScroll ? 'scrolled' : 'paginated')
     if (cfi) await view.goTo(cfi)
     else await view.goToTextStart()
   } catch (error) {
@@ -291,14 +297,12 @@ view.addEventListener('load', () => {
   paintDecorations()
 })
 
-const prefetched = new WeakSet()
+let currentScroll = false
 
 /** 跨章翻页的 ~200ms 主要是「现加载现排版」；提前把下一章解出成 blob，翻过去时直接用。 */
 function prefetchAround(index) {
-  const next = view.book?.sections?.[index + 1]
-  if (!next || prefetched.has(next)) return
-  prefetched.add(next)
-  try { Promise.resolve(next.load?.()).catch(() => {}) } catch (_) { /* 预取失败不影响正常加载 */ }
+  const next = view.book?.sections?.slice(index + 1).find(section => section.linear !== 'no')
+  archiveLoader?.prefetch(next?.id)
 }
 
 view.addEventListener('relocate', event => {
@@ -321,9 +325,13 @@ view.addEventListener('error', event => {
 // ---- 宿主 API ------------------------------------------------------------
 
 window.eread = {
+  close() {
+    try { view.close() } finally { archiveLoader?.dispose(); archiveLoader = null }
+  },
   async open(url) {
     try {
-      await view.open(url)
+      archiveLoader = await makeNativeBook(url)
+      await view.open(archiveLoader.book)
       installTransform()
       // view.open 只解析并建渲染器，真正的第一次排版发生在 init/goTo；不调这一步页面会一直空着。
       await view.init({ showTextStart: true })
@@ -374,6 +382,7 @@ window.eread = {
     styleCss = style.css ?? ''
     if (typeof style.background === 'string') document.documentElement.style.background = style.background
     if (typeof style.scroll === 'boolean') {
+      currentScroll = style.scroll
       try { view.renderer?.setAttribute('flow', style.scroll ? 'scrolled' : 'paginated') } catch (_) { /* 旧版本无此属性 */ }
     }
     applyStyles()
@@ -401,3 +410,4 @@ window.eread = {
 }
 
 send('hostReady')
+window.addEventListener('pagehide', () => window.eread.close(), { once: true })

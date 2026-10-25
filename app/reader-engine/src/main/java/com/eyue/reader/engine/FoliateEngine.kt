@@ -34,6 +34,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.util.UUID
 
 /**
  * EPUB 渲染引擎：解析在 [EpubArchive]（Kotlin），排版在 WebView 里的 foliate-js。
@@ -76,12 +77,20 @@ object FoliateEngine {
         try {
             // Register ownership inside the dispatched block: cancellation can discard its return
             // value before the caller resumes, but must never discard an unclosed ZIP or WebView.
-            val (archive, metadata) = withContext(Dispatchers.IO) {
+            val prepared = withContext(Dispatchers.IO) {
                 val archive = EpubArchive(source).also { ownedArchive = it }
-                archive to archive.metadata(originalSha256)
+                Triple(archive, archive.metadata(originalSha256), fonts.map { font ->
+                    when (val origin = font.source) {
+                        is ReaderFontSource.Bundled -> "bundled-${origin.revision}"
+                        // Unselected files are not part of the open critical path. A session-scoped
+                        // URL cannot reuse bytes from another import/session; B3 resolves only the
+                        // selected font's content identity when preparing that style operation.
+                        is ReaderFontSource.LocalFile -> "local-" + UUID.randomUUID().toString()
+                    }
+                })
             }
             return withContext(Dispatchers.Main.immediate) {
-                FoliateSession(application, source, archive, metadata, initial, style, originalSha256, fonts)
+                FoliateSession(application, source, prepared.first, prepared.second, initial, style, originalSha256, fonts, prepared.third)
                     .also { ownedSession = it }
             }
         } catch (error: Throwable) {
@@ -96,7 +105,7 @@ object FoliateEngine {
      * 用根字号缩放而不是逐元素写死 px：出版方基于 em 的层级（标题比正文大多少）原样保留。
      * 颜色只在深色主题下覆盖——浅色主题让出版方自己的配色生效，这是「细节都在」的前提。
      */
-    internal fun styleCss(style: ReaderStyle, fontIndex: Int?): String = buildString {
+    internal fun styleCss(style: ReaderStyle, fontIndex: Int?, fontKey: String? = null): String = buildString {
         append("html{font-size:${style.fontSize.coerceIn(12.0, 40.0)}px !important;}")
         append("body{line-height:${style.lineHeight.coerceIn(1.0, 3.0)} !important;")
         if (style.letterSpacing > 0.001) append("letter-spacing:${style.letterSpacing}em !important;")
@@ -111,7 +120,7 @@ object FoliateEngine {
             append("body,body :not(img):not(svg):not(image){color:${hex(style.textColor)} !important;}")
         }
         if (fontIndex != null) {
-            append("@font-face{font-family:\"ERead\";src:url(\"$ORIGIN/font/$fontIndex\");font-display:swap;}")
+            append("@font-face{font-family:\"ERead\";src:url(\"$ORIGIN/font/${fontKey ?: fontIndex}\");font-display:swap;}")
             append("body,body p,body div,body li,body h1,body h2,body h3{font-family:\"ERead\" !important;}")
         }
         if (style.overridePublisherStyle) {
@@ -136,6 +145,7 @@ object FoliateEngine {
         initialStyle: ReaderStyle,
         private val originalSha256: String?,
         private val fonts: List<ReaderFontResource>,
+        private val fontKeys: List<String>,
     ) : ReaderSession, Closeable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val position = MutableStateFlow<ReaderAnchor?>(null)
@@ -144,11 +154,12 @@ object FoliateEngine {
         override val interactions = events.asSharedFlow()
 
         private val openCc = OpenCc(application)
+        private val resourceBase = "/session/" + UUID.randomUUID().toString()
 
         init {
             // 词表现在编译约百毫秒且在 WebView 的取线程上发生；提前到会话建立时在 IO 预热当前字形。
             if (initialStyle.chineseConversion != ReaderChineseConversion.ORIGINAL) {
-                CoroutineScope(Dispatchers.IO).launch {
+                scope.launch(Dispatchers.IO) {
                     runCatching { openCc.json(if (initialStyle.chineseConversion == ReaderChineseConversion.SIMPLIFIED) "TS" else "ST") }
                 }
             }
@@ -225,19 +236,29 @@ object FoliateEngine {
         private inner class Client : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url
-                if (!url.host.equals(HOST, ignoreCase = true)) return null
+                if (closed || !url.host.equals(HOST, ignoreCase = true) || url.scheme != "https") return missing()
                 val path = url.path.orEmpty()
-                return when {
+                // Everything handed to Chromium is detached bytes or an APK font stream. A closed
+                // ZIP, corrupt entry or cancelled dictionary never throws across its JNI boundary.
+                return runCatching { when {
                     path == "/host.html" -> asset("foliate/host.html", "text/html")
-                    path.startsWith("/foliate/") -> asset("foliate/" + path.removePrefix("/foliate/"), mime(path))
-                    path == "/book.epub" -> stream("application/epub+zip", FileInputStream(source))
+                    path.startsWith("/foliate/") && !path.contains("..") -> asset("foliate/" + path.removePrefix("/foliate/"), mime(path))
+                    path == "$resourceBase/archive.json" -> bytes("application/json", JSONObject(archive.entrySizes).toString().toByteArray())
+                    path == "$resourceBase/entry" -> {
+                        val name = url.getQueryParameter("name") ?: return missing()
+                        if (!archive.entrySizes.containsKey(name)) return missing()
+                        archive.read(name)?.let { bytes("application/octet-stream", it) } ?: missing()
+                    }
                     path.startsWith("/opencc/") -> dictionary(path.removePrefix("/opencc/"))
-                    path.startsWith("/font/") -> font(path.removePrefix("/font/").toIntOrNull() ?: 0)
-                    else -> WebResourceResponse("text/plain", "utf-8", 404, "Not Found", NO_STORE,
-                        ByteArrayInputStream(ByteArray(0)))
-                }
+                    path.startsWith("/font/") -> font(fontKeys.indexOf(path.removePrefix("/font/"))) ?: missing()
+                    else -> missing()
+                } }.getOrElse { missing() }
             }
         }
+
+        private fun missing() = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", NO_STORE, ByteArrayInputStream(ByteArray(0)))
+        private fun bytes(type: String, body: ByteArray) = WebResourceResponse(type,
+            if (type.contains("json")) "utf-8" else null, 200, "OK", NO_STORE, ByteArrayInputStream(body))
 
         private fun asset(name: String, mime: String): WebResourceResponse? = runCatching {
             // 一定要带 charset：省略时 WebView 会按平台默认解码，中文注释足以破坏整段 CSS。
@@ -250,6 +271,7 @@ object FoliateEngine {
             WebResourceResponse(mime, null, 200, "OK", NO_STORE, input)
 
         private fun dictionary(prefix: String): WebResourceResponse {
+            require(prefix == "TS" || prefix == "ST")
             val body = openCc.json(prefix).toByteArray(Charsets.UTF_8)
             return WebResourceResponse("application/json", "utf-8", 200, "OK", CACHEABLE, ByteArrayInputStream(body))
         }
@@ -262,8 +284,19 @@ object FoliateEngine {
                     is ReaderFontSource.LocalFile -> FileInputStream(File(origin.path))
                 }
                 // 字体不走 no-store：每个章节都是新 iframe，no-store 意味着每次翻章都重拉整份 TTF。
-                WebResourceResponse("font/ttf", null, 200, "OK", CACHEABLE, input)
+                WebResourceResponse("font/ttf", null, 200, "OK", CACHEABLE, ChromiumStream(input))
             }.getOrNull()
+        }
+
+        private class ChromiumStream(private val input: InputStream) : InputStream() {
+            // Chromium reads after shouldInterceptRequest has returned. Failures must remain EOF
+            // here too; catching only response construction would leave the JNI boundary exposed.
+            override fun read(): Int = runCatching { input.read() }.getOrDefault(-1)
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                runCatching { input.read(buffer, offset, length) }.getOrDefault(-1)
+            override fun available(): Int = runCatching { input.available() }.getOrDefault(0)
+            override fun skip(count: Long): Long = runCatching { input.skip(count) }.getOrDefault(0L)
+            override fun close() { runCatching { input.close() } }
         }
 
         private fun mime(path: String): String = when (path.substringAfterLast('.', "")) {
@@ -294,7 +327,7 @@ object FoliateEngine {
             }
             if (started || !hostLoaded) return
             started = true
-            webView.post { webView.evaluateJavascript("window.eread.open('/book.epub')", null) }
+            webView.post { webView.evaluateJavascript("window.eread.open(${JSONObject.quote(resourceBase)})", null) }
         }
 
         private fun publish(json: JSONObject) {
@@ -383,7 +416,7 @@ object FoliateEngine {
         private fun pushStyle() {
             // 字体按名字在资源列表里的真实下标取，不能假定用户选的那支就是第 0 个。
             val fontIndex = style.fontFamily?.let { name -> fonts.indexOfFirst { it.name == name } }?.takeIf { it >= 0 }
-            val css = styleCss(style, fontIndex)
+            val css = styleCss(style, fontIndex, fontIndex?.let { fontKeys.getOrNull(it) })
             val payload = JSONObject()
                 .put("css", css)
                 .put("scroll", style.scroll)
@@ -466,7 +499,9 @@ object FoliateEngine {
             scope.cancel()
             perf("webview destroy")
             webView.post {
-                // 先卸页面再销毁：blob 里的章节文本和 zip.js 的整个 zip 缓存能立刻回收。
+                // Ask the page to release its renderer/raw prefetch before teardown; unloading is
+                // best effort and does not claim immediate browser/Blob memory collection.
+                webView.evaluateJavascript("window.eread?.close()", null)
                 webView.loadUrl("about:blank")
                 webView.removeJavascriptInterface("EreadBridge")
                 webView.destroy()

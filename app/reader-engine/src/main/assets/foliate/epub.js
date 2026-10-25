@@ -712,6 +712,7 @@ class Loader {
         this.loadText = loadText
         this.loadBlob = loadBlob
         this.manifest = resources.manifest
+        this.manifestByHref = new Map(resources.manifest.map(item => [item.href, item]))
         this.assets = resources.manifest
         // needed only when replacing in (X)HTML w/o parsing (see below)
         //.filter(({ mediaType }) => ![MIME.XHTML, MIME.HTML].includes(mediaType))
@@ -786,7 +787,7 @@ class Loader {
     async loadHref(href, base, parents = []) {
         if (isExternal(href)) return href
         const path = resolveURL(href, base)
-        const item = this.manifest.find(item => item.href === path)
+        const item = this.manifestByHref.get(path)
         if (!item) return href
         return this.loadItem(item, parents.concat(base))
     }
@@ -819,6 +820,13 @@ class Loader {
                 console.warn(doc.querySelector('parsererror')?.innerText ?? 'Invalid XHTML')
                 item.mediaType = MIME.HTML
                 doc = new DOMParser().parseFromString(str, item.mediaType)
+            }
+            // Book scripts never share the Android host bridge. CSP is the outer barrier;
+            // stripping executable nodes/attributes also covers inline and SVG event handlers.
+            for (const el of doc.querySelectorAll('script,object,embed,iframe')) el.remove()
+            for (const el of doc.querySelectorAll('*')) for (const attr of Array.from(el.attributes)) {
+                if (/^on/i.test(attr.name) || /^(?:javascript|vbscript):/i.test(attr.value.trim()))
+                    el.removeAttributeNode(attr)
             }
             // replace hrefs in XML processing instructions
             // this is mainly for SVGs that use xml-stylesheet
@@ -905,6 +913,9 @@ class Loader {
     }
     destroy() {
         for (const url of this.#cache.values()) URL.revokeObjectURL(url)
+        this.#cache.clear()
+        this.#refCount.clear()
+        this.#children.clear()
     }
 }
 
@@ -1078,6 +1089,9 @@ ${doc.querySelector('parsererror').innerText}`)
         }
     }
     destroy() {
+        this.#loader?.destroy()
+    }
+    clearCache() {
         this.#loader?.destroy()
     }
 }

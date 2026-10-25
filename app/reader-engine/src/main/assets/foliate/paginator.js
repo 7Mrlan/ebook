@@ -643,10 +643,13 @@ export class Paginator extends HTMLElement {
                 break
         }
     }
+    #transformTarget
+    #transformData
     open(book) {
         this.bookDir = book.dir
         this.sections = book.sections
-        book.transformTarget?.addEventListener('data', ({ detail }) => {
+        this.#transformTarget = book.transformTarget
+        this.#transformData = ({ detail }) => {
             if (detail.type !== 'text/css') return
             const w = innerWidth
             const h = innerHeight
@@ -661,7 +664,8 @@ export class Paginator extends HTMLElement {
                     `-webkit-column-break-${x}:`)
                 .replace(/break-(after|before|inside)\s*:\s*(avoid-)?page/gi, (_, x, y) =>
                     `break-${x}: ${y ?? ''}column`))
-        })
+        }
+        this.#transformTarget?.addEventListener('data', this.#transformData)
     }
     #createView() {
         if (this.#view) {
@@ -1109,18 +1113,21 @@ export class Paginator extends HTMLElement {
         } else $style.textContent = styles
 
         // NOTE: needs `requestAnimationFrame` in Chromium
-        requestAnimationFrame(() =>
-            this.#background.style.background = getBackground(this.#view.document))
+        const current = this.#view
+        requestAnimationFrame(() => {
+            if (current && this.#view === current) this.#background.style.background = getBackground(current.document)
+        })
 
         // needed because the resize observer doesn't work in Firefox
-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
+        current?.document?.fonts?.ready?.then(() => { if (this.#view === current) current.expand() })
     }
     focusView() {
         this.#view.document.defaultView.focus()
     }
     destroy() {
         this.#observer.unobserve(this)
-        this.#view.destroy()
+        this.#transformTarget?.removeEventListener('data', this.#transformData)
+        this.#view?.destroy()
         this.#view = null
         this.sections[this.#index]?.unload?.()
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
