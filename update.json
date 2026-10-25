@@ -1,23 +1,7 @@
 {
-  "versionCode": 46,
-  "versionName": "2.0.3",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.3",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.3/ERead-2.0.3-release.apk",
-  "mirrors": [
-    {
-      "name": "百度网盘",
-      "url": "https://pan.baidu.com/s/1Ra3NehKhPxP38xkFAlxkdA?pwd=READ",
-      "extractionCode": "READ"
-    },
-    {
-      "name": "夸克网盘",
-      "url": "https://pan.quark.cn/s/ec7ea60343d1",
-      "extractionCode": "sQdT"
-    }
-  ],
-  "changelog": [
-    "修复 2.0.2 启动闪退：R8 优化误删了 WorkManager 内部数据库的反射构造函数，现已保留。",
-    "体积与功能与 2.0.2 相同：安装包约 63MB，开书先显示上次页面，滑动翻页跟手。",
-    "旧字体缓存升级后自动清理。"
-  ]
+  "versionCode": 50,
+  "versionName": "2.0.3+build.50",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.3+build.50",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.3+build.50/ERead-2.0.3+build.50-release.apk",
+  "changelog": "本次代码更新：\n\n- docs: 2.0.4 正式版变更日志\n- feat(阅读): 目录定位当前章、当前章标签与按需缓存勾选\n- feat(阅读): 开书链路重设计、崩溃根因修复与翻页体验回归\n- Revert \"feat(阅读): 接入整书页码表并为全书页码建立门槛\"\n- Revert \"feat(阅读): 用直位移/纸叠视差/轻折替换旧翻页样式\"\n- docs: 验收清单基线更新为 f2dc3a8 与 rc.3 预发布包\n- feat(阅读): 用直位移/纸叠视差/轻折替换旧翻页样式\n- feat(阅读): 接入整书页码表并为全书页码建立门槛\n- fix(阅读): 滑动即翻页、翻页不再露白，EPUB 进入直接显示上次页面 (#3)\n- fix(打包): 指定NDK并剥离预发布原生调试符号 (#3)\n- perf(EPUB阅读): 按章加载用户字体并提前启用稳定分页 (#3)\n- Merge fix/reader-speech-incremental history; code superseded by RC2 speech rework, preserved in tag archive/reader-speech-incremental\n- docs: preserve reader speech incremental records; its code is archived, superseded by RC2 speech rework\n- Merge all work lines into main: modern engines RC line, GitHub update pipeline, page turn sensitivity\n- Merge remote-tracking branch 'origin/main' into codex/modern-reader-engines\n- feat: add page turn sensitivity setting with fling-based paging\n- feat: modern reader engines, Readium integration, brand refresh and release pipeline\n- Hotfix R8 startup crash by keeping Room database constructors\n- Publish 2.0.2 update manifests\n- Shrink the APK by half and open books from the last page\n- Turn reading profiles into one compact chip row\n- Ship 2.0.0 with a compact appearance panel and archive-based position index\n- Complete immersive reader flows, themed controls and bounded narration for RC2\n- Document final signed RC1 artifact and designer-owned acceptance\n- Keep reader sessions stable across font changes and record RC verification\n- Upgrade reading adapters and replace launcher artwork for RC1\n- docs: record speech repairs and targeted validation policy\n- perf: load speech by chapter and reuse verified completion plans\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
