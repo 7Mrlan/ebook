@@ -12,7 +12,13 @@ internal fun ReaderAnchor?.publicationHref(): String? = (this as? ReaderAnchor.P
 
 internal fun ReaderSession.entryIndex(anchor: ReaderAnchor? = location.value): Int = when (anchor) {
     is ReaderAnchor.Pdf -> anchor.page
-    is ReaderAnchor.Publication -> metadata.readingOrder.indexOfFirst { it.anchor.publicationHref() == anchor.publicationHref() }.coerceAtLeast(0)
+    is ReaderAnchor.Publication -> {
+        val locator = JSONObject(anchor.locator)
+        val indexed = locator.optInt("index", -1).takeIf { it in metadata.readingOrder.indices }
+        val exact = metadata.readingOrder.indexOfFirst { it.anchor.publicationHref() == anchor.publicationHref() }
+        if (locator.optInt("epubPathVersion") < 2 && indexed != null) indexed
+        else if (exact >= 0) exact else indexed ?: 0
+    }
     is ReaderAnchor.Text -> anchor.chapter
     else -> 0
 }.coerceIn(0, metadata.readingOrder.lastIndex.coerceAtLeast(0))

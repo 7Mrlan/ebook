@@ -1,0 +1,81 @@
+# Foliate 修复目标与持续执行记录
+
+日期：2026-10-26。唯一执行记录：本文件。每批代码修改后立即补充状态、增量对抗性审查、验证、剩余问题和下一步；恢复任务先读本文和 `git status`，不得用聊天记忆替代。
+
+## Goal（已开启）
+
+在 `develop` 修复 Foliate 接入审查 F1–F10，并完成已确定的开书、进度跳转、字体和简繁链路优化，使异步操作只提交有效结果、缓存按内容与转换版本失效、初始目标一次加载，且损坏资源与失败操作有可退出终态。消除不必要的整包 JS ZIP 读取、重复结构解析与错误字体准备，不承诺未经设备测量的提速数字。
+
+用户授权：开始全部修复；每批只做新增差异的代码对抗性审查；每次改完都更新本文；真机由用户集中验收，Mac 模拟器等待用户另行安排。
+
+范围：`app/reader-engine/` 的 EPUB archive、资源服务、Foliate 宿主/必要上游补丁，`app/app/` 的阅读状态/位置/字体接入，以及本性能台账。单一源码 writer 为主 Agent；独立 reviewer 只读增量差异。保留取消、generation、原文件身份、旧定位与原子持久化边界。`design/`、云备份协议、无关书架 UI 不在范围。
+
+完成条件：F1–F10 的源码缺陷有实现与增量审查结论；目标初始化/导航/字形/字体有完成与失败协议；资源驻留有界、关闭后不提交；规范化路径保留 fragment 和旧数据；通过项目指定编译/lint/Release 构建，设备项目明确标待用户验收。不得为了通过而屏蔽错误、放宽断言或改写验收标准。
+
+执行边界：仅本地修改和构建，不推送、不发布、不启动设备、不重建历史测试。低风险局部实现自主决定；如需删除用户数据、改变云端契约或不可逆生产动作，先停在具体可审查结果。回退仅处理本轮自己的改动。
+
+## 基线与恢复入口
+
+- 仓库 `/Users/lanwenxing/Documents/code/ebook`；起点 `test@b526b75`，先前未提交 UI 已被其所属任务提交；本轮启动 `git status --short` 为空。
+- 已 `git switch develop` 并 `git merge --ff-only test`，从 `8dbf4dc` 快进至 `b526b75`，完整保留引擎和 UI 提交，未改写历史。
+- 上游 Foliate 基线 `78914aef4466eb960965702401634c2cb348e9b1`；当前八个核心文件已与固定提交逐字节核对。
+- 原交接 `2026-10-25-foliate-engine-perf.md` 保留历史测量；其完成口径不作为本轮验收。
+- 初始本机探针：默认 PATH 没有可用 Java，`app/local.properties` 不存在；构建前定位现有 JDK/SDK，不安装或下载不必要运行时。
+
+## 问题映射
+
+- F1：section 预取引用无释放、旧字形 Blob、无在途去重。
+- F2：简繁异步过期、flow 丢失、转换监听累积。
+- F3：先书首后恢复/设置，临时位置过早显示和保存。
+- F4：导航只有命令发送，固定延时/任意 relocate 撤罩，字体同位置可能等 12 秒。
+- F5：两端 href 基准不同、目录 fragment/嵌套/相对路径丢失。
+- F6：linear=no 权重不同、章内/全书比例混用、CFI 失败回退不可靠。
+- F7：ReaderMetadata 缓存未消除结构重复解析。
+- F8：Compose 预加载阻塞 Web Font；字体 URL 无字节身份。
+- F9：JS 打开失败没有终态。
+- F10：缺少 EPUB 脚本阻断与桥隔离前置条件。
+
+## 修改路径与批次
+
+- [x] B1 / 源码与增量验证完成：重做 `EpubArchive.kt` 的不可变结构、canonical 路径、目录/fragment、linear 权重与兼容定位；独立 ZipFile 生命周期；`FoliateEngine.kt` 复用结构，UI 按可靠 index/href 定位。覆盖 F5/F6/F7。先验证路径/fragment/linear 反例，再做增量审查。
+- [ ] B2：Kotlin 按条目资源端点 + `EPUB(loader)`，字体内容身份 URL、OpenCC single-flight；JS Loader 预取/在途引用保护；章节转换按版本清缓存且监听只装一次；脚本阻断。覆盖 F1/F2/F8/F10，绕开 Range 与整包 Blob。
+- [ ] B3：`host.js` / `FoliateEngine.kt` 请求序号、generation、串行合并、完成/失败；初始 anchor/style/conversion 一次提交；指定 Web Font 与布局完成；UI Loading/Ready/Failed 与导航遮罩按状态撤下。覆盖 F3/F4/F9。
+- [ ] B4：EPUB 字体选择准备器、定位兼容和邻近交互收口；校正交接过时结论；记录维护补丁；增量复审、最终构建与用户验收清单。
+
+每个批次的实现只改上述直接相关文件；具体增量文件和实证在下节追加。WOFF2、按章字形子集、扩大预排版窗口等依赖设备成本数据的方案不盲目加入；保留为下一轮测量后决策，不影响已发现缺陷的完成条件。
+
+## 验证方式
+
+每次修改运行对应 JS 语法/必要纯逻辑探针、`git diff --check`，不引入持久测试夹具或恢复历史测试体系。reviewer 仅审查当批差异和必要调用上下文；修复 reviewer 的重要问题后更新本文。
+
+源码集成后从 `app/` 执行：
+
+```sh
+./gradlew :app:compileDebugKotlin :app:lintVitalRelease :app:assembleRelease --console=plain
+```
+
+构建通过仅说明编译/静态/打包结果。真机视觉、交互、耗时、帧率和内存均待用户；Mac 模拟器等待用户后续指令。日志不得含凭据或正文隐私；临时验证文件用完删除。
+
+## 逐批记录
+
+### 启动
+
+已开启 Goal、读取 leader 与项目规则、固定基线、完成 develop 快进整合。未开始设备验收。下一步 B1：不可变 EPUB 结构与统一位置契约。
+
+### B1 / 第一轮修改，待编译与增量复审
+
+已修改 `EpubArchive.kt`：缓存只保存不可变结构，以路径和中央目录 CRC/size 指纹失效，每会话独立 ZipFile；生成 canonical href、保留 fragment、多级 nav/NCX 与 span 分组；读取 linear 权重并提供前缀二分。`FoliateEngine.kt` 删除 ReaderMetadata 缓存与同次 open 的第二份 archive，构造失败关闭句柄；`EngineReaderLocations.kt` 在旧 href 不匹配时使用受范围约束的章节 index。F6 的 JS 比例/回退仍待 B3，不能标全部完成。
+
+已定位现有 Android Studio JBR 21.0.6 与 SDK/NDK/CMake；SDK platform 的实际目录需进一步确认。下一步：编译、路径逻辑验证和仅 B1 差异的对抗性审查。
+
+第一次 `:app:compileDebugKotlin --console=plain` 已通过（JBR 21.0.6，SDK platform 为 `android-37.0`）；不代表后续增量已编译。B1 增量 reviewer 指出取消可能丢弃 IO 返回的 archive、URI 二次解码会破坏百分号文件名；已修为在分派块内登记资源所有权、精确 ZIP 路径不二次解码。朗读 XHTML 的纯文本读取使用 HTML parser，避免 XML 模式缺失 body 容器导致空文。等待 reviewer 完整结论与反例验证。
+
+B1 第二轮修正：旧 OPF-relative 路径恰好等于另一章新 canonical 路径时，以旧记录有效 index 消歧；canonical 路径不重复 URI 解码，输入中的字面百分号容错编码。reviewer 关于空白正则的候选发现正在核对，未经确认不计入缺陷。下一步完成 B1 反例验证及复审，然后固定该批提交作为后续增量基线。
+
+B1 reviewer 已撤回空白正则候选（工具转义误读，实际源码正确）。另采纳增量建议：metadata/全目录锚点仍在 IO 构造，目录按 href→index Map 查询，避免本批引入主线程分配及 O(n²) 查询。后续只需验证本轮收口增量，不重新全量审查。
+
+B1 第三轮：将已 canonical 的 OPF/nav base 按 URI 路径组件重新编码后解析新的 raw href，防止 `OPS%20/`、`OPS[1]/` 目录被二次解释或拒绝；这与对 raw href 的首次 decode 分离。准备对编译后的真实 JVM 类验证这些边界，临时样章与探针用完删除。
+
+B1 实际 JVM 探针首轮：四个路径/fragment 断言与 archive canonical 断言通过；嵌套 span 分组的章节标题断言失败，原因是父组标题先占用同章标题。已改为子目录标题优先，正在重编译并重跑剩余断言。临时样章与 Java 源已由临时目录上下文清理。reviewer 对取消、UI/index、canonical/base 四处收口复查已无新增重要发现。
+
+B1 收口验证：最终源码 `:app:compileDebugKotlin --console=plain` 通过；对编译后真实 EpubArchive JVM 类执行 11 项断言全部通过，覆盖特殊字符 base、百分号文件名、relative fragment、嵌套 span/nav、多 token properties、linear 权重、旧 index、canonical 往返、结构复用与独立 ZIP 关闭。临时 Java/EPUB 已清理。reviewer 指出的重要问题均收口；仅最终子标题优先的一行修正由主 Agent 检查并由真实类探针验证。B1 设备验收仍待用户，F6 剩余 JS 比例/失败回退并入 B3。下一步 B2。

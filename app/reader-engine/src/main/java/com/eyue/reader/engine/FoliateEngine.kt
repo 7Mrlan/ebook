@@ -51,24 +51,8 @@ object FoliateEngine {
     private const val ORIGIN = "https://$HOST"
     private const val HIGHLIGHT_ACTION = 0x0EAD + 1
 
-    // manifest 解析结果按「路径+大小+修改时间」缓存，导入期的 inspect 和打开期的 open 共用一份。
-    private val metadataCache = object : LinkedHashMap<String, ReaderMetadata>(4, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ReaderMetadata>) = size > 4
-    }
-    private val cacheLock = Any()
-
-    private fun cachedMetadata(source: File, build: (EpubArchive) -> ReaderMetadata): ReaderMetadata {
-        val key = "${source.absolutePath}:${source.length()}:${source.lastModified()}"
-        synchronized(cacheLock) { metadataCache[key] }?.let { return it }
-        return EpubArchive(source).use { archive ->
-            val metadata = build(archive)
-            synchronized(cacheLock) { metadataCache[key] = metadata }
-            metadata
-        }
-    }
-
     suspend fun inspect(context: Context, source: File): ReaderMetadata =
-        withContext(Dispatchers.IO) { cachedMetadata(source) { it.metadata(null) } }
+        withContext(Dispatchers.IO) { EpubArchive(source).use { it.metadata(null) } }
 
     suspend fun cover(context: Context, source: File): Bitmap? =
         withContext(Dispatchers.IO) { EpubArchive(source).use { it.cover() } }
@@ -87,10 +71,22 @@ object FoliateEngine {
         if (initial?.originalSha256 != null && originalSha256 != null && initial.originalSha256 != originalSha256) {
             throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "原文件身份已改变，原定位与批注已保留")
         }
-        val metadata = withContext(Dispatchers.IO) { cachedMetadata(source) { it.metadata(originalSha256) } }
-        val archive = withContext(Dispatchers.IO) { EpubArchive(source) }
-        return withContext(Dispatchers.Main.immediate) {
-            FoliateSession(application, source, archive, metadata, initial, style, originalSha256, fonts)
+        var ownedArchive: EpubArchive? = null
+        var ownedSession: ReaderSession? = null
+        try {
+            // Register ownership inside the dispatched block: cancellation can discard its return
+            // value before the caller resumes, but must never discard an unclosed ZIP or WebView.
+            val (archive, metadata) = withContext(Dispatchers.IO) {
+                val archive = EpubArchive(source).also { ownedArchive = it }
+                archive to archive.metadata(originalSha256)
+            }
+            return withContext(Dispatchers.Main.immediate) {
+                FoliateSession(application, source, archive, metadata, initial, style, originalSha256, fonts)
+                    .also { ownedSession = it }
+            }
+        } catch (error: Throwable) {
+            runCatching { ownedSession?.close() ?: ownedArchive?.close() }
+            throw error
         }
     }
 
@@ -353,7 +349,8 @@ object FoliateEngine {
             seekStartedAt = android.os.SystemClock.uptimeMillis(); seekLabel = "navigate"
             val locator = runCatching { JSONObject(publication.locator) }.getOrNull() ?: return
             val target = JSONObject()
-                .put("href", locator.optString("href"))
+                .put("href", archive.canonicalHref(locator.optString("href"), locator.optInt("epubPathVersion") >= 2,
+                    locator.optInt("index", -1)).orEmpty())
                 .put("index", locator.optInt("index", -1))
                 .put("cfi", locator.optString("cfi"))
                 .put("fraction", locator.optJSONObject("locations")?.optDouble("progression", 0.0) ?: 0.0)
@@ -365,16 +362,7 @@ object FoliateEngine {
          * 所以预览的章节和实际落点一致（边界处误差不大于一章）。
          */
         override fun progressEntry(progression: Double): Int? {
-            if (archive.spine.isEmpty()) return null
-            val total = archive.sizes.sumOf { it }
-            if (total <= 0L) return null
-            var accumulated = 0L
-            val target = (progression.coerceIn(0.0, 0.999) * total).toLong()
-            for (index in archive.spine.indices) {
-                accumulated += archive.sizes[index]
-                if (accumulated > target) return index
-            }
-            return archive.spine.size - 1
+            return archive.progressEntry(progression)
         }
 
         override suspend fun seek(progression: Double) {
