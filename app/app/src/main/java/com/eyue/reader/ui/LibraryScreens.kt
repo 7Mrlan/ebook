@@ -9,7 +9,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -34,6 +38,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -59,6 +64,8 @@ import java.util.Locale
         CloudTransferProgress(cloudTaskLabel, cloudFraction, cloudCanCancel) else null
     val history = books.filter { it.lastReadAt > 0 }.sortedByDescending { it.lastReadAt }
     val featured = history.firstOrNull() ?: books.firstOrNull()
+    // 续读卡已经展示这一本，最近阅读不再重复；没有其它记录时整块不出现。
+    val recent = history.filter { it.id != featured?.id }
     LazyColumn(Modifier.fillMaxSize().testTag("reading_home"), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { if (featured != null) FeaturedBook(featured, history.isNotEmpty(), { onOpen(featured) },
@@ -74,24 +81,17 @@ import java.util.Locale
                 StatCell("${books.count { it.progress >= .999f }}", "已读完", Modifier.weight(1f))
             }
         }
-        item {
+        if (recent.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("最近阅读", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("  ${history.size}", fontSize = 13.sp, color = Muted)
+                Text("  ${recent.size}", fontSize = 13.sp, color = Muted)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onShelf, contentPadding = PaddingValues(0.dp)) {
                     Text("查看书架", fontSize = 12.sp); Icon(Icons.Outlined.ChevronRight, null, Modifier.size(15.dp))
                 }
             }
         }
-        if (history.isEmpty()) item {
-            Column(Modifier.fillMaxWidth().clip(appShape(16.dp)).background(MaterialTheme.colorScheme.surface).padding(22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Outlined.History, null, tint = Muted, modifier = Modifier.size(30.dp))
-                Text("暂无阅读记录", fontSize = 14.sp, modifier = Modifier.padding(top = 11.dp))
-            }
-        }
-        items(history.take(6), key = { it.id }) { book -> HistoryRow(book, { onOpen(book) },
+        if (recent.isNotEmpty()) items(recent.take(6), key = { it.id }) { book -> HistoryRow(book, { onOpen(book) },
             onCloud?.let { { it(book) } }, cloudBusy || transfer(book) != null, transfer(book) != null,
             transfer(book)?.stage.orEmpty(), transfer(book)?.fraction,
             onCancelCloud?.let { { it(book) } }, transfer(book)?.cancellable == true, book.id in cloudDirtyBookIds) }
@@ -106,38 +106,42 @@ import java.util.Locale
     val motion = LocalAppMotionEnabled.current
     val scale by animateFloatAsState(if (pressed) .98f else 1f,
         if (motion) spring(dampingRatio = .75f, stiffness = 700f) else snap(), label = "featured-cover")
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 20.dp), contentAlignment = Alignment.Center) {
-            BookCover(book, Modifier.width(154.dp).height(216.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+    val pct = (book.progress.coerceIn(0f, 1f) * 100).toInt()
+    Column(Modifier.fillMaxWidth().clip(appShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(16.dp)) {
+        Row(Modifier.fillMaxWidth()) {
+            BookCover(book, Modifier.width(72.dp).height(108.dp).graphicsLayer { scaleX = scale; scaleY = scale }
                 .clickable(interactionSource = interaction, indication = null, enabled = !book.cloudOnly) { onOpen() },
                 onCloud, cloudBusy, cloudInProgress, cloudTaskLabel, cloudFraction,
                 onCancelCloud, cloudCanCancel, cloudDirty)
-        }
-        Text(book.title, fontSize = 20.sp, fontFamily = FontFamily.Serif,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        if (book.author.isNotBlank()) Text(book.author, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-        Row(Modifier.fillMaxWidth().padding(top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (resume) chapterLabel(book) else "${book.format.name} · ${book.chapters.size} 章",
-                fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text("${(book.progress.coerceIn(0f, 1f) * 100).toInt()}%", fontSize = 15.sp, color = Olive)
-        }
-        BookProgressTrack(book.progress, Modifier.padding(top = 7.dp, bottom = 13.dp).height(24.dp), detailed = true)
-        val shape = appShape(9.dp)
-        Button(onClick = { if (book.cloudOnly) onCloud?.invoke() else onOpen() },
-            enabled = !book.cloudOnly || onCloud != null && !cloudBusy,
-            modifier = Modifier.fillMaxWidth().height(48.dp), shape = shape,
-            contentPadding = PaddingValues(horizontal = 18.dp)) {
-            Text(if (book.cloudOnly) "下载书籍" else if (resume) "继续阅读" else "开始阅读", fontSize = 14.sp)
-            Spacer(Modifier.weight(1f))
-            Icon(appIcon(AppIcon.ARROW), null, Modifier.size(20.dp))
+            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                Text(if (book.cloudOnly) "云端待下载" else if (resume) "上次读到这里" else "从这里开始",
+                    fontSize = 12.sp, color = Muted, maxLines = 1)
+                Text(book.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                if (book.author.isNotBlank()) Text(book.author, color = Muted, fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BookProgressTrack(book.progress, Modifier.weight(1f))
+                    Text("$pct%", fontSize = 12.sp, color = Olive, modifier = Modifier.padding(start = 8.dp))
+                }
+                Text(if (resume) chapterLabel(book) else "${book.format.name} · ${book.chapters.size} 章",
+                    fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp))
+                Button(onClick = { if (book.cloudOnly) onCloud?.invoke() else onOpen() },
+                    enabled = !book.cloudOnly || onCloud != null && !cloudBusy,
+                    modifier = Modifier.padding(top = 10.dp).height(38.dp).widthIn(min = 100.dp),
+                    shape = appShape(13.dp), contentPadding = PaddingValues(horizontal = 18.dp)) {
+                    Text(if (book.cloudOnly) "下载书籍" else if (resume) "继续阅读" else "开始阅读", fontSize = 14.sp)
+                }
+            }
         }
     }
 }
 
 @Composable private fun StatCell(value: String, label: String, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontSize = 18.sp, fontFamily = FontFamily.Serif, color = Olive)
-        Text(label, fontSize = 10.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+        Text(value, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+        Text(label, fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
@@ -145,7 +149,7 @@ import java.util.Locale
     cloudInProgress: Boolean = false, cloudTaskLabel: String = "", cloudFraction: Float? = null,
     onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false) {
     Row(Modifier.fillMaxWidth().clickable(enabled = !book.cloudOnly, onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
-        BookCover(book, Modifier.width(53.dp).height(74.dp), onCloud, cloudBusy, cloudInProgress, cloudTaskLabel, cloudFraction,
+        BookCover(book, Modifier.width(44.dp).height(66.dp), onCloud, cloudBusy, cloudInProgress, cloudTaskLabel, cloudFraction,
             onCancelCloud, cloudCanCancel, cloudDirty)
         Column(Modifier.weight(1f).padding(start = 15.dp)) {
             Text(book.title, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -161,6 +165,7 @@ import java.util.Locale
 
 private const val UNGROUPED_FILTER = "@ungrouped"
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable fun Bookshelf(books: List<Book>, query: String, onQuery: (String) -> Unit, onOpen: (Book) -> Unit,
     onDelete: (Book) -> Unit, onImport: () -> Unit, groups: List<ShelfGroup> = emptyList(),
     onCreateGroup: (String) -> Unit = {}, onRenameGroup: (String, String) -> Unit = { _, _ -> },
@@ -191,6 +196,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
     var deletingCloud by remember { mutableStateOf<Book?>(null) }
     var clearingAiSpeech by remember { mutableStateOf<Book?>(null) }
     var details by remember { mutableStateOf<Book?>(null) }
+    var sheetBook by remember { mutableStateOf<Book?>(null) }
     var groupFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var managingGroups by remember { mutableStateOf(false) }
     var groupEditor by remember { mutableStateOf(false) }
@@ -261,28 +267,36 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 Icon(if (grid) Icons.Outlined.ViewList else Icons.Outlined.GridView, "切换书架布局", Modifier.size(20.dp), tint = Muted)
             }
         }
-        if (selectingBackup) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("shelf_backup_actions"), verticalAlignment = Alignment.CenterVertically) {
+        if (selectingBackup) {
             val available = displayed.map { it.id }.toSet()
             val selected = books.filter { it.id in backupSelection }
-            Checkbox(available.isNotEmpty() && backupSelection.containsAll(available), { checked ->
-                backupSelection = if (checked) backupSelection + available else backupSelection - available
-            }, modifier = Modifier.size(36.dp).testTag("shelf_backup_select_all"))
-            Column(Modifier.weight(1f)) {
-                Text("全选", fontSize = 11.sp)
-                Text("已选 ${selected.size} 本", fontSize = 10.sp, color = Muted, maxLines = 1)
-            }
-            FilledTonalButton(enabled = selected.isNotEmpty() && !cloudBusy && onCloudBatch != null, onClick = {
-                onCloudBatch?.invoke(selected); selectingBackup = false; backupSelection = emptySet()
-            }, modifier = Modifier.height(34.dp).testTag("shelf_batch_transfer"), contentPadding = PaddingValues(horizontal = 9.dp)) {
-                Text("上传或下载", fontSize = 11.sp, maxLines = 1)
-            }
-            Spacer(Modifier.width(5.dp))
-            FilledTonalButton(enabled = selected.isNotEmpty() && onRemoveBatch != null, onClick = { deletingBatch = selected },
-                modifier = Modifier.height(34.dp).testTag("shelf_batch_delete"), contentPadding = PaddingValues(horizontal = 9.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除", fontSize = 11.sp) }
-            TextButton(onClick = { selectingBackup = false; backupSelection = emptySet() },
-                modifier = Modifier.widthIn(min = 44.dp).height(34.dp).testTag("shelf_batch_cancel"), contentPadding = PaddingValues(horizontal = 5.dp)) {
-                Text("取消", fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp).testTag("shelf_backup_actions"),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("取消", fontSize = 13.sp, color = Olive, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(appShape(8.dp)).clickable {
+                        selectingBackup = false; backupSelection = emptySet()
+                    }.padding(horizontal = 8.dp, vertical = 8.dp).testTag("shelf_batch_cancel"))
+                Text("已选 ${selected.size} 本", fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 10.dp))
+                Spacer(Modifier.weight(1f))
+                Text("全选", fontSize = 12.sp, color = Muted,
+                    modifier = Modifier.clip(appShape(8.dp)).clickable {
+                        backupSelection = if (available.isNotEmpty() && backupSelection.containsAll(available))
+                            backupSelection - available else backupSelection + available
+                    }.padding(horizontal = 8.dp, vertical = 8.dp).testTag("shelf_backup_select_all"))
+                IconButton(enabled = selected.isNotEmpty() && !cloudBusy && onCloudBatch != null,
+                    onClick = { onCloudBatch?.invoke(selected); selectingBackup = false; backupSelection = emptySet() },
+                    modifier = Modifier.size(36.dp).testTag("shelf_batch_transfer")) {
+                    Icon(appIcon(AppIcon.UPLOAD), "上传或下载所选", Modifier.size(20.dp),
+                        tint = if (selected.isNotEmpty() && !cloudBusy && onCloudBatch != null) Olive else Muted)
+                }
+                IconButton(enabled = selected.isNotEmpty() && onRemoveBatch != null,
+                    onClick = { deletingBatch = selected },
+                    modifier = Modifier.size(36.dp).testTag("shelf_batch_delete")) {
+                    Icon(appIcon(AppIcon.TRASH), "删除所选", Modifier.size(20.dp),
+                        tint = if (selected.isNotEmpty() && onRemoveBatch != null) Color(0xFFFF8B7B) else Muted)
+                }
             }
         }
         if (displayed.isEmpty() && pendingImports.isEmpty()) {
@@ -294,41 +308,47 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 }
             }
         } else if (grid) {
-            LazyVerticalGrid(GridCells.Fixed(2), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            LazyVerticalGrid(GridCells.Fixed(3), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 items(pendingImports, key = { "import-${it.id}" }) { PendingShelfBook(it, grid = true) }
                 items(displayed, key = { it.id }) { book ->
+                    val pending = transfer(book)
                     Column {
                         Box {
-                            BookCover(book, Modifier.fillMaxWidth().aspectRatio(.72f).clickable(enabled = selectingBackup || !book.cloudOnly) { if (selectingBackup) selectBackup(book) else onOpen(book) },
-                                onCloud?.let { { it(book) } }, cloudBusy || transfer(book) != null, transfer(book) != null,
-                                transfer(book)?.stage.orEmpty(), transfer(book)?.fraction,
-                                onCancelCloud?.let { { it(book) } }, transfer(book)?.cancellable == true, book.id in cloudDirtyBookIds)
-                            Surface(Modifier.align(Alignment.TopStart).padding(8.dp), shape = appShape(5.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .9f)) {
-                                if (selectingBackup) Checkbox(book.id in backupSelection, { selectBackup(book) },
-                                    modifier = Modifier.testTag("backup_select_${book.id}"))
-                                else Text(if (book.isDemo) "示例" else book.format.name, fontSize = 9.sp, color = Olive, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                            // 封面不再挂 ⋯ 与上传钮：单击阅读，长按弹操作面板。
+                            BookCover(book, Modifier.fillMaxWidth().aspectRatio(.80f)
+                                .combinedClickable(enabled = selectingBackup || !book.cloudOnly,
+                                    onClick = { if (selectingBackup) selectBackup(book) else onOpen(book) },
+                                    onLongClick = { if (!selectingBackup) sheetBook = book }),
+                                null, pending != null, pending != null, pending?.stage.orEmpty(), pending?.fraction,
+                                onCancelCloud?.let { { it(book) } }, pending?.cancellable == true, book.id in cloudDirtyBookIds)
+                            if (selectingBackup) {
+                                val picked = book.id in backupSelection
+                                Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp)
+                                    .background(if (picked) Olive else MaterialTheme.colorScheme.surface, CircleShape)
+                                    .border(1.dp, if (picked) Olive else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                    .clickable { selectBackup(book) }.testTag("backup_select_${book.id}"),
+                                    contentAlignment = Alignment.Center) {
+                                    if (picked) Icon(Icons.Outlined.Check, "已选择《${book.title}》", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                                }
+                            } else if (book.isDemo) Surface(Modifier.align(Alignment.TopStart).padding(6.dp), shape = appShape(5.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = .9f)) {
+                                Text("示例", fontSize = 9.sp, color = Olive, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
                             }
-                            ShelfBookMenu(book, Modifier.align(Alignment.TopEnd).padding(8.dp)
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = .9f), CircleShape),
-                                onDetails = { details = book }, onMove = { moving = book }, onDelete = { deleting = book },
-                                onDeleteCloud = onDeleteCloud?.let { { deletingCloud = book } }, cloudBusy = cloudBusy || transfer(book) != null,
-                                onClearAiSpeechCache = if (onClearAiSpeechCache != null || onClearSpeechWithCloud != null) { { clearingAiSpeech = book } } else null,
-                                onGenerateSpeech = onGenerateSpeech?.let { { it(book.id) } },
-                                onVoiceRoles = onVoiceRoles?.let { { it(book.id) } })
                         }
-                        Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 11.dp).testTag("shelf_book_title_${book.id}").clickable(enabled = selectingBackup || !book.cloudOnly) {
-                                if (selectingBackup) selectBackup(book) else onOpen(book)
-                            })
-                        if (book.author.isNotEmpty()) Text(book.author, fontSize = 10.sp, color = Muted,
+                        Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, lineHeight = 19.sp,
+                            modifier = Modifier.padding(top = 8.dp).testTag("shelf_book_title_${book.id}")
+                                .combinedClickable(enabled = selectingBackup || !book.cloudOnly,
+                                    onClick = { if (selectingBackup) selectBackup(book) else onOpen(book) },
+                                    onLongClick = { if (!selectingBackup) sheetBook = book }))
+                        if (book.author.isNotEmpty()) Text(book.author, fontSize = 11.sp, color = Muted,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        Text("第 ${book.chapterIndex + 1} / ${book.chapters.size} 章 · ${(book.progress * 100).toInt()}%", fontSize = 10.sp,
-                            color = Olive, modifier = Modifier.padding(top = 9.dp))
-                        BookProgressTrack(book.progress, Modifier.fillMaxWidth().padding(top = 5.dp))
-                        Text("最新 · ${book.chapters.lastOrNull()?.title.orEmpty()}", fontSize = 9.sp, color = Muted,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp))
-                        if (book.cloudOnly) Text("云端书籍 · 点击云图标下载", fontSize = 9.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
+                            Text("${(book.progress * 100).toInt()}%", fontSize = 10.5.sp, color = Olive, fontWeight = FontWeight.Medium)
+                            Text(chapterLabel(book), fontSize = 10.5.sp, color = Muted, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+                        }
                     }
                 }
             }
@@ -358,6 +378,20 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 }
             }
         }
+    }
+    sheetBook?.let { b ->
+        val pending = transfer(b)
+        BookActionSheet(b, pending, cloudConfigured,
+            onDismiss = { sheetBook = null },
+            onDetails = { details = b; sheetBook = null },
+            onMove = { moving = b; sheetBook = null },
+            onSpeech = if (b.hasSpeechText() && onGenerateSpeech != null) { { onGenerateSpeech.invoke(b.id); sheetBook = null } } else null,
+            onRoles = if (b.mode == LibraryMode.NOVEL && onVoiceRoles != null) { { onVoiceRoles.invoke(b.id); sheetBook = null } } else null,
+            onCloud = onCloud?.let { back -> { back(b); sheetBook = null } },
+            onDeleteCloud = if (b.cloudEnabled && onDeleteCloud != null) { { deletingCloud = b; sheetBook = null } } else null,
+            onClearCache = if (b.mode == LibraryMode.NOVEL && !b.cloudOnly &&
+                (onClearAiSpeechCache != null || onClearSpeechWithCloud != null)) { { clearingAiSpeech = b; sheetBook = null } } else null,
+            onDelete = { deleting = b; sheetBook = null })
     }
     deletingBatch?.let { selected ->
         BatchRemoveBooksDialog(selected, speechCacheRevision, cloudConfigured && onRemoveBatch != null, meteredNetwork,
@@ -580,8 +614,8 @@ private const val UNGROUPED_FILTER = "@ungrouped"
     val fraction = pending.progress?.fraction?.coerceIn(0f, 1f)
     val stage = if (pending.queued) "等待导入" else pending.progress?.stage ?: "准备导入"
     val cover: @Composable () -> Unit = {
-        Box((if (grid) Modifier.fillMaxWidth().aspectRatio(.72f) else Modifier.width(53.dp).height(74.dp))
-            .clip(appShape(7.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        Box((if (grid) Modifier.fillMaxWidth().aspectRatio(.83f) else Modifier.width(44.dp).height(66.dp))
+            .clip(appShape(8.dp))
             .testTag("pending_import_cover"), contentAlignment = Alignment.Center) {
             ImportLoadingCover(pending, Modifier.fillMaxSize())
         }
@@ -675,6 +709,7 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
     }
 }
 
+/** 无封面时的几何封面配色（底色 / 山色 / 天体色），按书名稳定选取。 */
 @Composable fun BookCover(book: Book, modifier: Modifier = Modifier, onCloud: (() -> Unit)? = null,
     cloudBusy: Boolean = false, cloudInProgress: Boolean = false, cloudTaskLabel: String = "", cloudFraction: Float? = null,
     onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false) {
@@ -690,41 +725,61 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
         }
         image
     }
-    val colors = listOf(Color(0xFF63705D), Color(0xFF7F8972), Color(0xFF6E8290), Color(0xFF9A816A))
-    val base = colors[(book.title.hashCode() and Int.MAX_VALUE) % colors.size]
-    val coverShape = appShape(4.dp)
+    // 没有封面文件时用纸色竖排：书名竖写、细线内框，靠排版而不是插画。
+    val (paper, ink) = coverPaper(book.title)
+    val base = Color(paper)
+    val inkColor = Color(ink)
+    val coverShape = appShape(8.dp)
     Box(modifier.appPanel(coverShape, base).clip(coverShape)) {
         if (bitmap != null) Image(bitmap!!.asImageBitmap(), "《${book.title}》封面", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else {
+        else BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cw = maxWidth.value
+            val ch = maxHeight.value
             Canvas(Modifier.fillMaxSize()) {
-                drawCircle(Color.White.copy(alpha = .12f), size.width * .25f, androidx.compose.ui.geometry.Offset(size.width * .75f, size.height * .35f))
-                val path = Path().apply { moveTo(0f, size.height * .85f); lineTo(size.width * .35f, size.height * .6f); lineTo(size.width * .65f, size.height * .82f); lineTo(size.width, size.height * .5f); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
-                drawPath(path, Color.White.copy(alpha = .1f))
-                drawLine(Color.White.copy(alpha = .2f), androidx.compose.ui.geometry.Offset(size.width * .11f, size.height * .12f), androidx.compose.ui.geometry.Offset(size.width * .11f, size.height * .87f), 1.dp.toPx())
+                val inset = size.width * .08f
+                drawRoundRect(inkColor.copy(alpha = .15f),
+                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                    size = androidx.compose.ui.geometry.Size(size.width - inset * 2, size.height - inset * 2),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
+                drawLine(inkColor.copy(alpha = .25f),
+                    androidx.compose.ui.geometry.Offset(size.width * .30f, size.height * .30f),
+                    androidx.compose.ui.geometry.Offset(size.width * .30f, size.height * .70f), 1f)
             }
-            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Text("E READ  /  ${book.format.name}", color = Color.White.copy(alpha = .55f), fontSize = 7.sp, letterSpacing = 1.sp)
-                Text(book.title, color = Color.White, fontFamily = FontFamily.Serif, fontSize = 19.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, lineHeight = 27.sp)
-                Text(book.author, color = Color.White.copy(alpha = .65f), fontSize = 8.sp)
+            val chars = book.title.take(8).toList()
+            val (typeSize, lineGap, startY) = verticalType(cw, ch, chars.size)
+            Column(Modifier.offset(x = (cw * .62f - typeSize * .8f).dp, y = startY.dp)) {
+                chars.forEach { ch0 ->
+                    Box(Modifier.height(lineGap.dp).width((typeSize * 1.7f).dp), contentAlignment = Alignment.CenterStart) {
+                        Text(ch0.toString(), fontSize = typeSize.sp, color = inkColor,
+                            fontWeight = FontWeight.Medium, lineHeight = (typeSize * 1.1f).sp)
+                    }
+                }
             }
+            if (book.author.isNotBlank()) Text(book.author, fontSize = (cw * .052f).coerceAtLeast(7f).sp,
+                color = Color(0xFF6B6A66), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = (cw * .08f).dp, bottom = 10.dp).width((cw * .55f).dp))
         }
         if (book.cloudOnly) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .22f))
             .testTag("cloud_book_cover_${book.id}"))
         if (cloudInProgress) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .75f)), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                        val indicator = Modifier.size(28.dp).testTag("cloud_book_progress_${book.id}")
-                        if (cloudFraction == null) CircularProgressIndicator(indicator, color = Olive, strokeWidth = 2.dp)
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .82f))) {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                        val indicator = Modifier.size(34.dp).testTag("cloud_book_progress_${book.id}")
+                        if (cloudFraction == null) CircularProgressIndicator(indicator, color = Olive, trackColor = Line, strokeWidth = 3.dp)
                         else CircularProgressIndicator(progress = { cloudFraction.coerceIn(0f, 1f) }, modifier = indicator,
-                            color = Olive, trackColor = Line, strokeWidth = 2.dp)
-                        if (cloudCanCancel && onCancelCloud != null) IconButton(onClick = onCancelCloud,
-                            modifier = Modifier.matchParentSize().testTag("cloud_book_cancel_${book.id}")) {
-                            Icon(Icons.Outlined.Close, "取消上传《${book.title}》", Modifier.size(16.dp), tint = Ink)
-                        }
+                            color = Olive, trackColor = Line, strokeWidth = 3.dp)
+                        if (cloudFraction != null) Text("${(cloudFraction.coerceIn(0f, 1f) * 100).toInt()}%",
+                            fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Olive)
                     }
                     Text(cloudTaskLabel, fontSize = 9.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 5.dp, start = 3.dp, end = 3.dp))
+                        modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp))
+                }
+                if (cloudCanCancel && onCancelCloud != null) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                    .clickable(onClick = onCancelCloud).testTag("cloud_book_cancel_${book.id}"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Close, "取消上传《${book.title}》", Modifier.size(14.dp), tint = Ink)
                 }
             }
         }
@@ -758,4 +813,103 @@ private fun relativeTime(time: Long): String {
     if (time == 0L) return "尚未阅读"
     val minutes = (System.currentTimeMillis() - time).coerceAtLeast(0) / 60000
     return when { minutes < 1 -> "刚刚"; minutes < 60 -> "${minutes} 分钟前"; minutes < 1440 -> "${minutes / 60} 小时前"; else -> "${minutes / 1440} 天前" }
+}
+
+/* ---------------- 长按操作面板 ---------------- */
+
+private val SheetSky = Color(0xFF5FA8F0)
+private val SheetAmber = Color(0xFFFFC24B)
+private val SheetMint = Color(0xFF5FD0A0)
+private val SheetViolet = Color(0xFFA78BFA)
+private val SheetDanger = Color(0xFFD95B46)
+
+private data class SheetAction(val icon: ImageVector, val title: String, val value: String = "", val onClick: () -> Unit)
+
+/**
+ * 长按书架卡片弹出的操作面板。动作与原来的 ShelfBookMenu 一一对应，
+ * 只是从下拉菜单换成带状态值、分组与危险区的底部面板。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun BookActionSheet(book: Book, pending: CloudTransferProgress?, cloudConfigured: Boolean,
+    onDismiss: () -> Unit, onDetails: () -> Unit, onMove: () -> Unit, onSpeech: (() -> Unit)?,
+    onRoles: (() -> Unit)?, onCloud: (() -> Unit)?, onDeleteCloud: (() -> Unit)?, onClearCache: (() -> Unit)?,
+    onDelete: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        modifier = Modifier.testTag("book_action_sheet")) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.Top) {
+                BookCover(book, Modifier.width(52.dp).height(72.dp))
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text(book.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(book.author.ifBlank { book.format.name }, fontSize = 12.sp, color = Muted,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    Text("${chapterLabel(book)} · ${(book.progress * 100).toInt()}%", fontSize = 11.5.sp,
+                        color = Olive, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+            HorizontalDivider(Modifier.padding(top = 14.dp), color = Line)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp)) {
+                SheetQuick(Icons.Outlined.Info, "书籍信息", SheetSky, Modifier.weight(1f), onDetails)
+                SheetQuick(Icons.Outlined.FolderOpen, "移动分组", SheetAmber, Modifier.weight(1f), onMove)
+                onSpeech?.let { SheetQuick(Icons.Outlined.GraphicEq, "AI 语音", SheetMint, Modifier.weight(1f), it) }
+                onRoles?.let { SheetQuick(Icons.Outlined.Mic, "角色音色", SheetViolet, Modifier.weight(1f), it) }
+            }
+            HorizontalDivider(color = Line)
+
+            val rows = buildList {
+                onCloud?.let {
+                    add(SheetAction(Icons.Outlined.CloudUpload, if (book.cloudOnly) "下载到本机" else "备份到云端",
+                        pending?.stage ?: if (book.cloudOnly) "" else if (cloudConfigured) "已连接" else "未配置", it))
+                }
+                onDeleteCloud?.let { add(SheetAction(Icons.Outlined.CloudOff, "删除云端文件", "", it)) }
+                onClearCache?.let { add(SheetAction(Icons.Outlined.AutoAwesome, "清理 AI 语音缓存", "", it)) }
+            }
+            if (rows.isNotEmpty()) {
+                Text("存储与云端", fontSize = 11.5.sp, color = Muted,
+                    modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 8.dp))
+                Column(Modifier.padding(horizontal = 16.dp).clip(appShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    rows.forEachIndexed { i, action ->
+                        if (i > 0) HorizontalDivider(Modifier.padding(start = 52.dp, end = 14.dp), color = Line)
+                        SheetRow(action)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
+                .clip(appShape(14.dp)).background(Color(0xFFFFF2F0)).clickable(onClick = onDelete)
+                .padding(horizontal = 14.dp, vertical = 15.dp).testTag("sheet_remove_book"),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(20.dp), tint = SheetDanger)
+                Text("移出书架", color = SheetDanger, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 12.dp))
+            }
+        }
+    }
+}
+
+@Composable private fun SheetQuick(icon: ImageVector, label: String, color: Color, modifier: Modifier = Modifier,
+    onClick: () -> Unit) {
+    Column(modifier.clip(appShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(44.dp).background(color, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(22.dp), tint = Color.White)
+        }
+        Text(label, fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+@Composable private fun SheetRow(action: SheetAction) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = action.onClick)
+        .padding(start = 14.dp, end = 12.dp, top = 15.dp, bottom = 15.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(action.icon, null, Modifier.size(20.dp), tint = Muted)
+        Text(action.title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 13.5.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (action.value.isNotEmpty()) Text(action.value, fontSize = 11.5.sp, color = Muted,
+            modifier = Modifier.padding(end = 4.dp))
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Muted)
+    }
 }

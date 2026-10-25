@@ -30,7 +30,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
-import com.eyue.reader.data.AppSkin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -69,7 +68,6 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
     private var job: Job? = null
     private var pendingApply: (() -> Unit)? = null
     private val reveal = Animatable(1f)
-    private var style by mutableStateOf(AppSkin.EDITORIAL)
     private var origin by mutableStateOf(Offset.Zero)
     private var touch: Offset? = null
     private var touchTime = 0L
@@ -99,7 +97,7 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
         apply?.invoke()
     }
 
-    fun change(view: View, skin: AppSkin, enabled: Boolean, apply: () -> Unit) {
+    fun change(view: View, enabled: Boolean, apply: () -> Unit) {
         val owner = ++generation
         job?.cancel()
         pendingApply = apply
@@ -115,15 +113,13 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
                 val bitmap = unpresented
                 if (bitmap == null) { frame = null; applyPending(); return@launch }
                 reveal.snapTo(0f)
-                style = skin
                 origin = touch?.takeIf { SystemClock.uptimeMillis() - touchTime < 1_000L }
                     ?: Offset(view.width / 2f, view.height / 3f)
                 frame = ThemeFrame(bitmap)
                 unpresented = null
                 applyPending()
                 withFrameNanos { }
-                val duration = when (skin) { AppSkin.EDITORIAL -> 520; AppSkin.TOON -> 610; AppSkin.PIXEL -> 630 }
-                reveal.animateTo(1f, tween(duration, easing = FastOutSlowInEasing))
+                reveal.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
             } finally {
                 // This bitmap never reached a draw node and can be recycled. Presented frames
                 // instead lose their reference: the render thread may still hold their pixels.
@@ -137,20 +133,8 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
 
     @Composable internal fun Overlay() {
         val current = frame ?: return
-        val selected = style
         val point = origin
         val path = remember(current) { Path() }
-        // Pixel style is spatial, not a low frame rate. A bounded staircase opens
-        // continuously; row delays are calculated once and the bitmap is drawn only once.
-        val rowDelays = remember(current, point, selected) {
-            if (selected != AppSkin.PIXEL) FloatArray(0) else {
-                val centerY = (point.y / max(1f, viewportHeight)).coerceIn(0f, 1f)
-                val far = max(centerY, 1f - centerY).coerceAtLeast(.001f)
-                FloatArray(32) { row ->
-                    abs((row + .5f) / 32 - centerY) / far * .28f + (row * 7 % 5) * .008f
-                }
-            }
-        }
         Canvas(Modifier.fillMaxSize()) {
             val p = reveal.value
             if (p >= 1f) return@Canvas
@@ -159,37 +143,16 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
             val center = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
             val radius = maxOf(center.getDistance(), (center - Offset(size.width, 0f)).getDistance(),
                 (center - Offset(0f, size.height)).getDistance(), (center - Offset(size.width, size.height)).getDistance()) * 1.2f
-            when (selected) {
-                AppSkin.EDITORIAL -> {
-                    path.reset()
-                    val rotation = (1f - p) * PI.toFloat() / 8
-                    repeat(8) { i ->
-                        val angle = i * PI.toFloat() / 4 + rotation
-                        val x = center.x + cos(angle) * radius * p
-                        val y = center.y + sin(angle) * radius * p
-                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                    }
-                    path.close()
-                }
-                AppSkin.TOON -> {
-                    path.reset()
-                    val rx = radius * min(1f, p * 1.18f)
-                    val ry = radius * (p * p * (3 - 2 * p))
-                    path.addOval(Rect(center.x - rx, center.y - ry, center.x + rx, center.y + ry))
-                }
-                AppSkin.PIXEL -> {
-                    path.reset()
-                    val reach = max(center.x, size.width - center.x)
-                    val rowHeight = size.height / rowDelays.size
-                    rowDelays.forEachIndexed { row, delay ->
-                        val t = ((p - delay) / (1f - delay)).coerceIn(0f, 1f)
-                        val extent = reach * t * t * (3 - 2 * t)
-                        if (extent > 0f) path.addRect(Rect(
-                            (center.x - extent).coerceAtLeast(0f), row * rowHeight,
-                            (center.x + extent).coerceAtMost(size.width), (row + 1) * rowHeight))
-                    }
-                }
+            // 八边形光圈：从触摸点向外推开旧主题帧。
+            path.reset()
+            val rotation = (1f - p) * PI.toFloat() / 8
+            repeat(8) { i ->
+                val angle = i * PI.toFloat() / 4 + rotation
+                val x = center.x + cos(angle) * radius * p
+                val y = center.y + sin(angle) * radius * p
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
+            path.close()
             clipPath(path, ClipOp.Difference) { drawImage(current.image, dstSize = destination) }
         }
     }

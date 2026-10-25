@@ -723,10 +723,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         changed(state.copy(themeMode = theme).withResolvedTheme(systemDark))
     }
 
-    fun setAppSkin(skin: AppSkin) {
-        if (storageReady && state.appSkin != skin) changed(state.copy(appSkin = skin))
-    }
-
     fun setEinkMode(enabled: Boolean) {
         if (storageReady) changed(state.copy(einkMode = enabled))
     }

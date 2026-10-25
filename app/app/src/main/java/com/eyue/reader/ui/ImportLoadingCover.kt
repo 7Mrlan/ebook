@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.eyue.reader.data.PendingImport
+import com.eyue.reader.data.coverPaper
 
 /** Deceleration settles each sheet into the stack while the next sheet is already arriving. */
 private val ImportPaperEasing: Easing = CubicBezierEasing(.24f, .52f, .43f, 1f)
@@ -59,11 +60,14 @@ internal fun ImportLoadingCover(pending: PendingImport, modifier: Modifier): Uni
         )
     } else remember { mutableFloatStateOf(.76f) }
     val fraction: Float? = pending.progress?.fraction?.coerceIn(0f, 1f)
+    val (paper, _) = coverPaper(pending.title)
     Canvas(modifier.testTag("pending_import_progress").semantics {
         contentDescription = if (pending.queued) "等待导入" else "正在导入图书"
         progressBarRangeInfo = fraction?.let { value: Float -> ProgressBarRangeInfo(value, 0f..1f) }
             ?: ProgressBarRangeInfo.Indeterminate
     }) {
+        // 与成书封面同一张纸：翻纸只发生在这张纸上，不再另画插画。
+        drawRect(Color(paper))
         val factor: Float = minOf(size.width * .92f / 220f, size.height * .94f / 270f)
         withTransform({
             translate((size.width - 220f * factor) / 2f, (size.height - 270f * factor) / 2f)

@@ -131,7 +131,7 @@ private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, edit
     val shape = appShape(6.dp)
     val background = profile.appearance.background
     val einkMode = LocalAppEinkMode.current
-    val previewColors = appColors(LocalAppSkin.current, dark = false, eink = einkMode)
+    val previewColors = appColors(dark = false, eink = einkMode)
     val palette = readerPalette(background, background == ReaderBackground.DARK, previewColors, einkMode)
     val paper = if (background == ReaderBackground.IMAGE) colors.surfaceVariant else palette.background
     Surface(color = if (selected) colors.primaryContainer else Color.Transparent, shape = shape,

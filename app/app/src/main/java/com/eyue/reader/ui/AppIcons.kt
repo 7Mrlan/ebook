@@ -9,7 +9,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
-import com.eyue.reader.data.AppSkin
 import java.util.concurrent.ConcurrentHashMap
 
 internal enum class AppIcon { CLOUD_RESTORE, GRID, SEARCH, LIST, CHEVRON, SECTION, ARROW, CHAPTER, SPARK, DUAL_PAGE, SIGNAL, CLOUD_PENDING, RENAME, SETTINGS, DOWNLOAD, NOTE, VOLUME, READ, NARRATOR, STOP, EXTERNAL, ADD, CHECK, AUDIO_CACHED, WIFI, INFO, CLOSE, PREV, DRAFT, REFRESH, IMAGE, SAVE, BACK, LIBRARY, PLAY, MORE, TRASH, EDIT, NEXT, FOOTNOTE, CLOCK, EYE, HEADPHONES, SORT, UNDO, CLOUD, CHARACTER, UPLOAD, PAUSE, REPLACE, BOOKMARK, BRIGHTNESS, HISTORY, FOLDER, AUDIO_OTHER, MOON, HEART, NOVEL, COMIC, SUN, BOOKMARK_FILLED }
@@ -80,49 +79,18 @@ private val paths = mapOf(
     AppIcon.COMIC to IconPath("M3 4 H21 V20 H3 Z M3 11 H21 M11 4 V11 M15 11 V20", false),
 )
 
-private val pixelPaths = mapOf(
-    AppIcon.SUN to "M10 7 H14 V9 H17 V13 H15 V16 H11 V14 H8 V10 H10 Z M11 1 H13 V5 H11 Z M11 19 H13 V23 H11 Z M1 11 H5 V13 H1 Z M19 11 H23 V13 H19 Z M4 3 H6 V5 H4 Z M18 3 H20 V5 H18 Z M4 19 H6 V21 H4 Z M18 19 H20 V21 H18 Z",
-    AppIcon.READ to "M2 5 H4 V4 H9 V5 H11 V6 H13 V5 H15 V4 H20 V5 H22 V20 H19 V19 H15 V20 H13 V22 H11 V20 H9 V19 H5 V20 H2 Z M5 7 H9 V16 H5 Z M15 7 H19 V16 H15 Z",
-    AppIcon.LIBRARY to "M3 4 H7 V19 H3 Z M10 7 H14 V19 H10 Z M17 3 H21 V8 H22 V19 H18 V14 H17 Z M2 21 H22 V23 H2 Z",
-    AppIcon.SETTINGS to "M3 5 H7 V3 H11 V5 H21 V7 H11 V9 H7 V7 H3 Z M3 17 H14 V15 H18 V17 H21 V19 H18 V21 H14 V19 H3 Z",
-    AppIcon.MOON to "M10 2 H14 V4 H11 V8 H13 V11 H17 V10 H20 V14 H18 V18 H14 V21 H8 V19 H4 V15 H2 V9 H4 V5 H8 V3 H10 Z",
-    AppIcon.BOOKMARK to "M5 3 H19 V22 H16 V20 H13 V18 H11 V20 H8 V22 H5 Z",
-    AppIcon.ADD to "M11 3 H13 V11 H21 V13 H13 V21 H11 V13 H3 V11 H11 Z",
-    AppIcon.COMIC to "M3 3 H21 V21 H3 Z M5 5 V10 H10 V5 Z M12 5 V10 H19 V5 Z M5 12 V19 H14 V12 Z M16 12 V19 H19 V12 Z",
-    AppIcon.SEARCH to "M7 3 H15 V5 H18 V8 H20 V14 H18 V17 H16 V19 H8 V17 H5 V14 H3 V8 H5 V5 H7 Z M17 16 H20 V19 H23 V22 H20 V20 H17 Z",
-    AppIcon.UPLOAD to "M11 3 H13 V5 H15 V7 H17 V9 H14 V16 H10 V9 H7 V7 H9 V5 H11 Z M3 18 H5 V21 H19 V18 H21 V23 H3 Z",
-    AppIcon.DOWNLOAD to "M10 3 H14 V12 H17 V14 H15 V16 H13 V18 H11 V16 H9 V14 H7 V12 H10 Z M3 19 H5 V22 H19 V19 H21 V24 H3 Z",
-    AppIcon.CLOUD to "M8 4 H16 V6 H19 V9 H22 V17 H19 V19 H5 V17 H2 V11 H5 V7 H8 Z",
-    AppIcon.CHECK to "M3 11 H6 V14 H9 V17 H12 V14 H15 V11 H18 V8 H21 V5 H23 V10 H20 V13 H17 V16 H14 V19 H11 V22 H8 V19 H5 V16 H3 Z",
-    AppIcon.FOLDER to "M3 5 H10 V7 H21 V21 H3 Z M5 9 V19 H19 V9 Z",
-    AppIcon.BACK to "M10 3 H13 V6 H10 V9 H7 V11 H22 V14 H7 V16 H10 V19 H13 V22 H10 V20 H7 V17 H4 V14 H2 V11 H4 V8 H7 V5 H10 Z",
-    AppIcon.NOVEL to "M2 5 H4 V4 H9 V5 H11 V6 H13 V5 H15 V4 H20 V5 H22 V20 H19 V19 H15 V20 H13 V22 H11 V20 H9 V19 H5 V20 H2 Z M5 7 H9 V16 H5 Z M15 7 H19 V16 H15 Z",
-)
-
-private val toonPaths = mapOf(
-    AppIcon.READ to "M3 6 Q7 3 12 6 Q17 3 21 6 V19 Q17 17 12 20 Q7 17 3 19 Z M12 6 V20 M6 10 H8 M16 10 H18",
-    AppIcon.LIBRARY to "M3 5 Q5 3 7 5 V19 H3 Z M10 8 Q12 6 14 8 V19 H10 Z M16 5 L20 4 L22 18 L18 19 Z M2 22 Q12 21 23 22",
-    AppIcon.SETTINGS to "M3 6 Q12 4 21 6 M3 18 Q12 20 21 18 M9 3 A3 3 0 1 1 9 9 A3 3 0 0 1 9 3 M16 15 A3 3 0 1 1 16 21 A3 3 0 0 1 16 15",
-    AppIcon.NOVEL to "M3 6 Q7 3 12 6 Q17 3 21 6 V19 Q17 17 12 20 Q7 17 3 19 Z M12 6 V20 M6 10 H8 M16 10 H18",
-)
-
-private val iconCache = ConcurrentHashMap<Pair<AppIcon, AppSkin>, ImageVector>()
+private val iconCache = ConcurrentHashMap<AppIcon, ImageVector>()
 
 /** Parse each glyph once. Theme/navigation recompositions only look up a stable vector. */
-@Composable internal fun appIcon(icon: AppIcon): ImageVector {
-    val skin = LocalAppSkin.current
-    return iconCache.getOrPut(icon to skin) {
-        val base = paths.getValue(icon)
-        val custom = when (skin) { AppSkin.PIXEL -> pixelPaths[icon]; AppSkin.TOON -> toonPaths[icon]; else -> null }
-        val filled = if (custom != null) skin == AppSkin.PIXEL else base.filled
-        ImageVector.Builder("ERead.${skin.name}.${icon.name}", 24.dp, 24.dp, 24f, 24f).apply {
-            addPath(PathParser().parsePathString(custom ?: base.path).toNodes(),
-                pathFillType = if (skin == AppSkin.PIXEL && icon in setOf(AppIcon.READ, AppIcon.NOVEL)) PathFillType.EvenOdd else PathFillType.NonZero,
-                fill = if (filled) SolidColor(Color.Black) else null,
-                stroke = if (filled) null else SolidColor(Color.Black),
-                strokeLineWidth = if (skin == AppSkin.TOON) 1.8f else 1.5f,
-                strokeLineCap = if (skin == AppSkin.PIXEL) StrokeCap.Square else StrokeCap.Round,
-                strokeLineJoin = if (skin == AppSkin.PIXEL) StrokeJoin.Miter else StrokeJoin.Round)
-        }.build()
-    }
+@Composable internal fun appIcon(icon: AppIcon): ImageVector = iconCache.getOrPut(icon) {
+    val base = paths.getValue(icon)
+    ImageVector.Builder("ERead.${icon.name}", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(PathParser().parsePathString(base.path).toNodes(),
+            pathFillType = PathFillType.NonZero,
+            fill = if (base.filled) SolidColor(Color.Black) else null,
+            stroke = if (base.filled) null else SolidColor(Color.Black),
+            strokeLineWidth = 1.5f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round)
+    }.build()
 }

@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.eyue.reader.data.AppSkin
 import com.eyue.reader.data.ReaderSettings
 
 /** All skins share actions and hit targets; typography, shapes and progress come from the app theme. */
@@ -37,13 +36,12 @@ internal fun BoxScope.EngineReaderChrome(
     previewChapter: String? = null, previewLabel: String? = null, onPreview: (Float) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val skin = LocalAppSkin.current
     val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     val enterTop = if (motion) fadeIn() + slideInVertically { -it } else fadeIn(animationSpec = androidx.compose.animation.core.snap())
     val exitTop = if (motion) fadeOut() + slideOutVertically { -it } else fadeOut(animationSpec = androidx.compose.animation.core.snap())
     var draft by remember { mutableStateOf<Float?>(null) }
     AnimatedVisibility(visible, modifier = Modifier.align(Alignment.TopCenter), enter = enterTop, exit = exitTop) {
-        Surface(color = colors.surface.copy(alpha = .98f), tonalElevation = if (skin == AppSkin.EDITORIAL) 0.dp else 3.dp) {
+        Surface(color = colors.surface.copy(alpha = .98f), tonalElevation = 0.dp) {
             Column(Modifier.fillMaxWidth().statusBarsPadding()) {
                 Row(Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回书架") }
@@ -52,15 +50,15 @@ internal fun BoxScope.EngineReaderChrome(
                     IconButton(onClick = onTheme) { Icon(if (settings.nightMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, "切换夜间模式") }
                     IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "搜索正文") }
                 }
-                HorizontalDivider(color = colors.outlineVariant, thickness = if (skin == AppSkin.PIXEL) 2.dp else .5.dp)
+                HorizontalDivider(color = colors.outlineVariant, thickness = .5.dp)
             }
         }
     }
     AnimatedVisibility(visible, modifier = Modifier.align(Alignment.BottomCenter),
         enter = if (motion) fadeIn() + slideInVertically { it } else fadeIn(animationSpec = androidx.compose.animation.core.snap()),
         exit = if (motion) fadeOut() + slideOutVertically { it } else fadeOut(animationSpec = androidx.compose.animation.core.snap())) {
-        Surface(color = colors.surface.copy(alpha = .98f), shape = appShape(if (skin == AppSkin.TOON) 24.dp else 0.dp),
-            modifier = Modifier.fillMaxWidth().then(if (skin == AppSkin.PIXEL) Modifier.border(1.dp, colors.outlineVariant) else Modifier)) {
+        Surface(color = colors.surface.copy(alpha = .98f), shape = appShape(0.dp),
+            modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(if (draft != null) previewChapter ?: chapter else chapter, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -86,7 +84,7 @@ internal fun BoxScope.EngineReaderChrome(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     ReaderToolbarAction("目录", Icons.AutoMirrored.Outlined.MenuBook) { onPanel("contents") }
                     ReaderToolbarAction("朗读", Icons.Outlined.Headphones,
-                        tint = if (activeSpeech && skin == AppSkin.TOON) Color(0xFFFFB7CB) else if (activeSpeech) colors.primary else colors.onSurface, onClick = onSpeech)
+                        tint = if (activeSpeech) colors.primary else colors.onSurface, onClick = onSpeech)
                     ReaderToolbarAction("书签", Icons.Outlined.BookmarkBorder) { onPanel("annotations") }
                     ReaderToolbarAction("界面设置", Icons.Outlined.Palette, "界面") { onPanel("interface") }
                     ReaderToolbarAction("阅读设置", Icons.Outlined.Settings, "设置") { onPanel("preferences") }

@@ -86,7 +86,7 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
     layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val einkMode = LocalAppEinkMode.current
-    val previewColors = appColors(LocalAppSkin.current, dark = false, eink = einkMode)
+    val previewColors = appColors(dark = false, eink = einkMode)
     if (!raster) ReaderSettingSection("文字与排版") {
         ReaderAdjustableSlider("字号", "阅读字号", settings.fontSize, 12f..36f, 1f,
             { onSettings(settings.copy(fontSize = it)) }, { it.roundToInt().toString() })

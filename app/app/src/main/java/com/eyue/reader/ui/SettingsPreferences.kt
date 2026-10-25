@@ -5,11 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,10 +22,13 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +69,7 @@ private enum class SettingsPage(val title: String) {
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
     onCheckUpdate: (suspend () -> AppUpdateResult)? = null,
-    onAppSkin: (AppSkin) -> Unit = {}, onNavigate: () -> Unit = {}) {
+    onNavigate: () -> Unit = {}) {
     // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
     var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
         save = { stack -> stack.map { it.name } },
@@ -93,40 +99,41 @@ private enum class SettingsPage(val title: String) {
         // Each destination owns its scroll anchor. Reusing the home offset can hide
         // the first actions on a shorter child page after adding appearance choices.
         pageStates.SaveableStateProvider(page?.name ?: "settings_home") {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
             when (page) {
                 null -> {
-                    Text("设置", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
                     SettingsCard {
-                        AppSkinSelector(state.appSkin, state.settings.nightMode, onAppSkin)
+                        AppSkinSelector()
                         SettingsSeparator()
-                        Column(Modifier.fillMaxWidth().padding(16.dp).testTag("settings_theme")) {
-                            Text("夜间模式", style = MaterialTheme.typography.titleSmall)
-                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(ThemeMode.LIGHT to "浅色", ThemeMode.DARK to "深色", ThemeMode.SYSTEM to "系统").forEach { (value, label) ->
-                                    FilterChip(selected = state.themeMode == value, onClick = { onThemeMode(value) },
-                                        label = { Text(label, maxLines = 1) }, modifier = Modifier.weight(1f).testTag("settings_theme_${value.name.lowercase()}"))
-                                }
-                            }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("settings_theme"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("夜间模式", Modifier.weight(1f), fontSize = 14.sp)
+                            NightModeSegment(state.themeMode, onThemeMode)
                         }
+                    }
+                    SettingsCard {
+                        SettingsToggle("墨水屏模式", "高对比度显示，关闭翻页动画", state.einkMode, onEinkMode, "settings_eink_mode",
+                            Icons.Outlined.Contrast, TagAmber)
                         SettingsSeparator()
-                        SettingsToggle("墨水屏模式", "高对比度显示，关闭翻页动画", state.einkMode, onEinkMode, "settings_eink_mode")
-                        SettingsSeparator()
-                        SettingsToggle("平板横屏双页", "宽屏横向翻页时并排显示两页", state.tabletDualPage, onTabletDualPage, "settings_tablet_dual_page")
+                        SettingsToggle("平板横屏双页", "宽屏横向翻页时并排显示两页", state.tabletDualPage, onTabletDualPage, "settings_tablet_dual_page",
+                            Icons.AutoMirrored.Outlined.MenuBook, TagSoft)
                         SettingsSeparator()
                         SettingsLink(Icons.Outlined.Headphones, "朗读引擎", if (state.speechEngine == SpeechEngine.AI) "AI 语音" else "系统语音",
-                            "settings_speech", { open(SettingsPage.SPEECH) })
-                        SettingsSeparator()
-                        SettingsLink(Icons.Outlined.Cloud, "WebDAV 备份与还原", "", "settings_cloud", { open(SettingsPage.CLOUD) })
-                        SettingsSeparator()
-                        SettingsLink(Icons.Outlined.CleaningServices, "清理缓存", "", "settings_cache", { open(SettingsPage.CACHE) })
+                            "settings_speech", { open(SettingsPage.SPEECH) }, TagMint)
                     }
                     SettingsCard {
-                        SettingsLink(Icons.Outlined.Feedback, "问题反馈", "", "settings_feedback", { open(SettingsPage.FEEDBACK) })
+                        SettingsLink(Icons.Outlined.Cloud, "WebDAV 备份与还原", if (cloudConfigured) "已连接" else "未配置",
+                            "settings_cloud", { open(SettingsPage.CLOUD) }, TagSky)
                         SettingsSeparator()
-                        SettingsLink(Icons.Outlined.Info, "关于", "", "settings_about", { open(SettingsPage.ABOUT) })
+                        SettingsLink(Icons.Outlined.CleaningServices, "清理缓存", "", "settings_cache", { open(SettingsPage.CACHE) }, TagCoral)
+                        SettingsSeparator()
+                        SettingsLink(Icons.Outlined.Feedback, "问题反馈", "", "settings_feedback", { open(SettingsPage.FEEDBACK) }, TagViolet)
+                        SettingsSeparator()
+                        SettingsLink(Icons.Outlined.Info, "关于", "", "settings_about", { open(SettingsPage.ABOUT) }, TagAmber)
                     }
+                    Text("全部数据与网络操作均为演示", Modifier.fillMaxWidth().padding(top = 4.dp),
+                        fontSize = 11.sp, color = Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
                 SettingsPage.SPEECH -> {
                     SpeechEngineSettings(state.speechEngine, aiSpeechConfig, onSpeechEngine, onSaveAiSpeech,
@@ -208,13 +215,49 @@ private enum class SettingsPage(val title: String) {
     }
 }
 
-@Composable private fun SettingsToggle(title: String, summary: String, checked: Boolean, onChecked: (Boolean) -> Unit, tag: String) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium)
-            Text(summary, color = Muted, style = MaterialTheme.typography.bodySmall)
+private val TagAmber = Color(0xFFFFC24B)
+private val TagSoft = Color(0xFF7FA9F0)
+private val TagMint = Color(0xFF5FD0A0)
+private val TagSky = Color(0xFF5FA8F0)
+private val TagCoral = Color(0xFFFF8B7B)
+private val TagViolet = Color(0xFFA78BFA)
+
+/** 30dp 圆角纸签：统一的不对称圆角与白色内图形。 */
+@Composable private fun SettingTag(icon: ImageVector, color: Color) {
+    Box(Modifier.size(30.dp).background(color, RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp, bottomEnd = 9.dp, bottomStart = 4.dp)),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(18.dp), tint = Color.White)
+    }
+}
+
+@Composable private fun SettingsToggle(title: String, summary: String, checked: Boolean, onChecked: (Boolean) -> Unit, tag: String,
+    icon: ImageVector = Icons.Outlined.Info, color: Color = TagSoft) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        SettingTag(icon, color)
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 14.sp)
+            Text(summary, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
         Switch(checked, onChecked, modifier = Modifier.testTag(tag))
+    }
+}
+
+/** 夜间模式三段：浅色 / 深色 / 系统。 */
+@Composable private fun NightModeSegment(value: ThemeMode, onChange: (ThemeMode) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.width(168.dp).height(32.dp).clip(RoundedCornerShape(10.dp))
+        .background(colors.primaryContainer).padding(3.dp).selectableGroup()) {
+        listOf(ThemeMode.LIGHT to "浅色", ThemeMode.DARK to "深色", ThemeMode.SYSTEM to "系统").forEach { (mode, label) ->
+            val on = value == mode
+            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))
+                .background(if (on) colors.surface else Color.Transparent)
+                .selectable(on, role = Role.RadioButton, onClick = { onChange(mode) })
+                .testTag("settings_theme_${mode.name.lowercase()}"), contentAlignment = Alignment.Center) {
+                Text(label, fontSize = 12.sp, maxLines = 1,
+                    color = if (on) colors.primary else colors.onSurfaceVariant,
+                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
+            }
+        }
     }
 }
 
@@ -231,16 +274,17 @@ private fun cleanupTag(kind: LibraryCleanupKind) = "settings_clear_" + when (kin
 }
 
 @Composable private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    val shape = appShape(12.dp)
+    val shape = appShape(18.dp)
     Column(Modifier.fillMaxWidth().appPanel(shape, MaterialTheme.colorScheme.surface).clip(shape), content = content)
 }
 
 @Composable private fun SettingsSeparator() = HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 16.dp))
 
-@Composable private fun SettingsLink(icon: ImageVector, title: String, value: String, tag: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).testTag(tag).padding(horizontal = 16.dp, vertical = 14.dp),
+@Composable private fun SettingsLink(icon: ImageVector, title: String, value: String, tag: String, onClick: () -> Unit,
+    color: Color = TagSoft) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).testTag(tag).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(20.dp), tint = Olive)
+        SettingTag(icon, color)
         Text(title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 14.sp)
         if (value.isNotBlank()) Text(value, Modifier.widthIn(max = 100.dp).padding(start = 8.dp), color = Muted, fontSize = 12.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)

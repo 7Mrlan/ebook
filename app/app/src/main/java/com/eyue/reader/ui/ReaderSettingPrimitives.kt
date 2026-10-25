@@ -18,7 +18,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.eyue.reader.data.AppSkin
 
 @Composable
 internal fun ReaderSettingsHeading(title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
@@ -31,12 +30,7 @@ internal fun ReaderSettingsHeading(title: String, subtitle: String? = null, modi
 /** The surface a settings group sits on. Shared so scrolled edges can fade into the same colour. */
 @Composable
 internal fun readerSectionFill(): Color {
-    val colors = MaterialTheme.colorScheme
-    return when (LocalAppSkin.current) {
-        AppSkin.EDITORIAL -> colors.surface
-        AppSkin.TOON -> colors.surfaceContainerLow
-        AppSkin.PIXEL -> colors.surface
-    }
+    return MaterialTheme.colorScheme.surface
 }
 
 /**
@@ -47,23 +41,15 @@ internal fun readerSectionFill(): Color {
 @Composable
 internal fun ReaderSettingSection(title: String, subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val skin = LocalAppSkin.current
     val colors = MaterialTheme.colorScheme
-    val inset = if (skin == AppSkin.EDITORIAL) 0.dp else 12.dp
-    val fill = if (skin == AppSkin.EDITORIAL) Color.Transparent else readerSectionFill()
-    Surface(color = fill, shape = appShape(if (skin == AppSkin.TOON) 18.dp else 4.dp),
-        border = if (skin == AppSkin.PIXEL) BorderStroke(1.dp, colors.outlineVariant) else null,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = inset, vertical = if (skin == AppSkin.EDITORIAL) 0.dp else 10.dp)) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (skin == AppSkin.PIXEL) Box(Modifier.padding(end = 8.dp).size(6.dp).background(colors.primary))
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                trailing?.invoke()
-            }
-            subtitle?.let { Text(it, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
-            content()
-            if (skin == AppSkin.EDITORIAL) HorizontalDivider(Modifier.padding(top = 12.dp), color = colors.outlineVariant)
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            trailing?.invoke()
         }
+        subtitle?.let { Text(it, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+        content()
+        HorizontalDivider(Modifier.padding(top = 12.dp), color = colors.outlineVariant)
     }
 }
 
@@ -71,7 +57,7 @@ internal fun ReaderSettingSection(title: String, subtitle: String? = null,
 internal fun ReaderSettingChoice(label: String, selected: Boolean, onClick: () -> Unit,
     modifier: Modifier = Modifier, role: Role = Role.RadioButton, leading: (@Composable () -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
-    val shape = appShape(if (LocalAppSkin.current == AppSkin.TOON) 12.dp else 6.dp)
+    val shape = appShape(6.dp)
     Surface(color = if (selected) colors.primaryContainer else colors.surface,
         contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
         shape = shape, border = BorderStroke(if (selected) 1.5.dp else .5.dp, if (selected) colors.primary else colors.outlineVariant),

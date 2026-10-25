@@ -31,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.eyue.reader.data.AppSkin
 import kotlin.math.roundToInt
 
 internal fun readerSliderValue(value: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float =
@@ -51,7 +50,6 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
     val latestCommit by rememberUpdatedState(onCommit)
     val color = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.outlineVariant
-    val skin = LocalAppSkin.current
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(40.dp), fontSize = 12.sp, maxLines = 1,
             color = MaterialTheme.colorScheme.onSurface)
@@ -81,13 +79,10 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
             val inset = 10.dp.toPx()
             val fraction = ((draft - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
             val thumb = inset + (size.width - inset * 2).coerceAtLeast(0f) * fraction
-            val thickness = if (skin == AppSkin.PIXEL) 4.dp.toPx() else 3.dp.toPx()
+            val thickness = 3.dp.toPx()
             drawLine(trackColor, Offset(inset, center.y), Offset(size.width - inset, center.y), thickness)
             drawLine(color, Offset(inset, center.y), Offset(thumb, center.y), thickness)
-            if (skin == AppSkin.PIXEL) {
-                val half = 6.dp.toPx()
-                drawRect(color, Offset(thumb - half, center.y - half), Size(half * 2, half * 2))
-            } else drawCircle(color, (if (skin == AppSkin.TOON) 8.dp else 7.dp).toPx(), Offset(thumb, center.y))
+            drawCircle(color, 7.dp.toPx(), Offset(thumb, center.y))
         }
         ReaderSliderStep("+", "$description 增大", draft < range.endInclusive) {
             onCommit(readerSliderValue(value + step, range, step))

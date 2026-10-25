@@ -2,6 +2,7 @@ package com.eyue.reader.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -65,7 +66,6 @@ class LibraryRepository(private val context: Context) {
                 cloudIdentity = json.nullableString("cloudIdentity"),
                 speechEngine = enumValue(json.optString("speechEngine"), SpeechEngine.SYSTEM),
                 themeMode = enumValue(json.optString("themeMode"), if (settings.nightMode) ThemeMode.DARK else ThemeMode.LIGHT),
-                appSkin = enumValue(json.optString("appSkin"), AppSkin.EDITORIAL),
                 aiSpeechFallback = json.optBoolean("aiSpeechFallback", false),
                 einkMode = json.optBoolean("einkMode", false),
                 tabletDualPage = json.optBoolean("tabletDualPage", false),
@@ -151,7 +151,6 @@ class LibraryRepository(private val context: Context) {
             .put("readingSeconds", state.readingSeconds).put("cloudAutoBackup", state.cloudAutoBackup)
             .put("cloudAutoBackupMetered", state.cloudAutoBackupMetered).put("cloudIdentity", state.cloudIdentity)
             .put("speechEngine", state.speechEngine.name).put("themeMode", state.themeMode.name)
-            .put("appSkin", state.appSkin.name)
             .put("aiSpeechFallback", state.aiSpeechFallback)
             .put("einkMode", state.einkMode).put("tabletDualPage", state.tabletDualPage)
             .put("commonVoiceRoles", JSONArray(state.commonVoiceRoles.map { it.toJson() }))
@@ -493,22 +492,23 @@ class LibraryRepository(private val context: Context) {
             Chapter(title = title, textPath = file.absolutePath)
         }
         val cover = File(directory, "cover.png")
-        val bitmap = Bitmap.createBitmap(600, 840, Bitmap.Config.ARGB_8888)
+        // 示例封面用内置艺术封面（assets/demo-cover.webp，600×750 与卡片 0.80 比例一致）。
+        // 美术素材缺失时退回纸色底，避免示例书没有封面。
+        val coverW = 600
+        val coverH = 750
+        val art = runCatching { context.assets.open("demo-cover.webp").use { BitmapFactory.decodeStream(it) } }.getOrNull()
+        val bitmap = Bitmap.createBitmap(coverW, coverH, Bitmap.Config.ARGB_8888)
         Canvas(bitmap).apply {
-            drawColor(Color.rgb(33, 55, 70))
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            paint.color = Color.rgb(230, 204, 152)
-            drawCircle(440f, 166f, 73f, paint)
-            paint.color = Color.rgb(70, 90, 96)
-            drawRoundRect(RectF(80f, 430f, 520f, 730f), 12f, 12f, paint)
-            paint.color = Color.rgb(224, 182, 119)
-            drawRect(122f, 480f, 478f, 660f, paint)
-            paint.color = Color.rgb(245, 237, 219)
-            paint.textSize = 52f
-            paint.typeface = Typeface.create("serif", Typeface.NORMAL)
-            drawText("雨后的旧书店", 70f, 325f, paint)
-            paint.textSize = 24f
-            drawText("E 阅 · 原创示例", 74f, 374f, paint)
+            val scaled = art?.let {
+                // 居中裁切到 0.80 再缩放，避免原图比例被拉伸
+                val scale = maxOf(coverW / it.width.toFloat(), coverH / it.height.toFloat())
+                val srcW = (coverW / scale).toInt().coerceAtLeast(1)
+                val srcH = (coverH / scale).toInt().coerceAtLeast(1)
+                val cropped = Bitmap.createBitmap(it, (it.width - srcW) / 2, (it.height - srcH) / 2, srcW, srcH)
+                Bitmap.createScaledBitmap(cropped, coverW, coverH, true)
+            }
+            if (scaled != null) drawBitmap(scaled, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+            else drawColor(0xFFF4EFE4.toInt())
         }
         cover.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()

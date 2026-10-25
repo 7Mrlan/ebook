@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -58,22 +59,18 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
     val themeView = LocalView.current
     WarmReaderFont(vm.readerSettings)
     val changeNight: (ThemeMode) -> Unit = { value ->
-        if (vm.state.themeMode != value) appearanceMotion.change(themeView, vm.state.appSkin, motionEnabled) { vm.setThemeMode(value) }
+        if (vm.state.themeMode != value) appearanceMotion.change(themeView, motionEnabled) { vm.setThemeMode(value) }
         else if (appearanceMotion.hasPendingChange) appearanceMotion.cancel()
     }
     val toggleNight = { changeNight(if (dark) ThemeMode.LIGHT else ThemeMode.DARK) }
-    val changeSkin: (AppSkin) -> Unit = { value ->
-        if (vm.state.appSkin != value) appearanceMotion.change(themeView, value, motionEnabled) { vm.setAppSkin(value) }
-        else if (appearanceMotion.hasPendingChange) appearanceMotion.cancel()
-    }
     val changeReaderSettings: (ReaderSettings) -> Unit = remember(vm, appearanceMotion, motionEnabled) {
         { next ->
             if (next.nightMode != vm.state.settings.nightMode) {
-                appearanceMotion.change(themeView, vm.state.appSkin, motionEnabled) { vm.settings(next) }
+                appearanceMotion.change(themeView, motionEnabled) { vm.settings(next) }
             } else vm.settings(next)
         }
     }
-    EReadTheme(vm.state.appSkin, dark, vm.state.einkMode, motionEnabled) {
+    EReadTheme(dark, vm.state.einkMode, motionEnabled) {
       AppThemeMotionHost(appearanceMotion) {
         val state = vm.state.withResolvedTheme(systemDark)
         val settings = vm.readerSettings.copy(nightMode = dark)
@@ -348,7 +345,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                             }, speechCacheRevision = vm.aiSpeechCacheRevision,
                                             meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
                                             onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage,
-                                            onAppSkin = changeSkin, onNavigate = appearanceMotion::finishForInteraction)
+                                            onNavigate = appearanceMotion::finishForInteraction)
                                     }
                                 }
                             }
@@ -360,16 +357,37 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
         if (showImport) {
             ModalBottomSheet(onDismissRequest = { showImport = false }, containerColor = Paper) {
-                Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp)) {
-                    Text("导入书籍", style = MaterialTheme.typography.titleLarge)
-                    Text("优先直接读取原文件，仅保存必要的阅读缓存", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
-                    ImportOption(Icons.Outlined.Description, "导入文件", "EPUB、TXT、MOBI、PDF、图片 · 自动分类，支持多选") {
-                        selectedImportMode = vm.mode; showImport = false; tab = 1
-                        files.launch(arrayOf("*/*"))
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                    Text("导入书籍", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text("同名文件会自动创建副本，不会覆盖原书", color = Muted, fontSize = 11.5.sp,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 18.dp))
+                    Row(Modifier.fillMaxWidth().height(56.dp).clip(appShape(16.dp))
+                        .background(Olive).clickable {
+                            selectedImportMode = vm.mode; showImport = false; tab = 1
+                            files.launch(arrayOf("*/*"))
+                        }.padding(horizontal = 18.dp).testTag("import_from_files"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Color.White)
+                        Text("从文件导入", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                            modifier = Modifier.weight(1f).padding(start = 12.dp))
+                        Icon(appIcon(AppIcon.CHEVRON), null, Modifier.size(18.dp), tint = Color.White.copy(alpha = .85f))
                     }
-                    ImportOption(Icons.Outlined.FolderOpen, "导入漫画文件夹", "多分支分章分节，单一子目录递归合并") {
-                        showImport = false; tab = 1; vm.mode = LibraryMode.COMIC; folder.launch(null)
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth().height(52.dp).clip(appShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, appShape(16.dp))
+                        .clickable {
+                            showImport = false; tab = 1; vm.mode = LibraryMode.COMIC; folder.launch(null)
+                        }.padding(horizontal = 18.dp).testTag("import_from_folder"),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(appIcon(AppIcon.FOLDER), null, Modifier.size(22.dp), tint = Color(0xFFFFC24B))
+                        Text("从文件夹批量导入", fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f).padding(start = 12.dp))
+                        Text("漫画", fontSize = 11.sp, color = Muted)
+                        Icon(appIcon(AppIcon.CHEVRON), null, Modifier.size(16.dp), tint = Muted)
                     }
+                    Text("EPUB · TXT · MOBI · PDF · 图片", color = Muted, fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 14.dp))
                 }
             }
         }
@@ -421,27 +439,23 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
 
 @Composable internal fun ModeTabs(mode: LibraryMode, onMode: (LibraryMode) -> Unit, onNotes: () -> Unit,
     onImport: () -> Unit = {}, importEnabled: Boolean = true, nightMode: Boolean = false, onToggleNight: () -> Unit = {}) {
-    Row(Modifier.padding(start = 24.dp, end = 16.dp, top = 8.dp).fillMaxWidth().height(56.dp).testTag("mode_tabs"),
+    Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 6.dp).fillMaxWidth().height(52.dp).testTag("mode_tabs"),
         verticalAlignment = Alignment.CenterVertically) {
         LibraryModeSwitch(mode, onMode, Modifier.weight(1f))
-        IconButton(onClick = onToggleNight, modifier = Modifier.testTag("top_night_mode")) {
+        IconButton(onClick = onToggleNight, modifier = Modifier.size(40.dp).testTag("top_night_mode")) {
             Icon(if (nightMode) appIcon(AppIcon.SUN) else appIcon(AppIcon.MOON),
-                if (nightMode) "切换到日间模式" else "切换到夜间模式", tint = Ink)
+                if (nightMode) "切换到日间模式" else "切换到夜间模式",
+                Modifier.size(22.dp), tint = Color(0xFFA78BFA))
         }
-        IconButton(onClick = onNotes, modifier = Modifier.testTag("notebook_entry")) {
-            Icon(appIcon(AppIcon.BOOKMARK), "书签与笔记", tint = Ink)
+        IconButton(onClick = onNotes, modifier = Modifier.size(40.dp).testTag("notebook_entry")) {
+            Icon(appIcon(AppIcon.BOOKMARK), "书签与笔记", Modifier.size(22.dp), tint = Color(0xFFFF8B7B))
         }
-        IconButton(onClick = onImport, enabled = importEnabled, modifier = Modifier.testTag("top_import")) {
-            Icon(appIcon(AppIcon.ADD), "导入书籍", tint = if (importEnabled) Ink else Muted)
+        IconButton(onClick = onImport, enabled = importEnabled, modifier = Modifier.size(40.dp).testTag("top_import")) {
+            Box(Modifier.size(32.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center) {
+                Icon(appIcon(AppIcon.ADD), "导入书籍", Modifier.size(20.dp),
+                    tint = if (importEnabled) Olive else Muted)
+            }
         }
-    }
-}
-
-@Composable private fun ImportOption(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(appShape(14.dp)).background(MaterialTheme.colorScheme.surface).clickable(onClick = onClick).padding(17.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.secondaryContainer, appShape(11.dp)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Olive, modifier = Modifier.size(22.dp)) }
-        Column(Modifier.weight(1f).padding(start = 14.dp)) { Text(title, fontSize = 15.sp); Text(subtitle, color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 5.dp)) }
-        Icon(Icons.Outlined.ChevronRight, null, tint = Muted, modifier = Modifier.size(18.dp))
     }
 }

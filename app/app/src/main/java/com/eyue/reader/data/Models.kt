@@ -148,6 +148,5 @@ data class LibraryState(
     val aiSpeechFallback: Boolean = false,
     val commonVoiceRoles: List<BookVoiceRole> = defaultCommonVoiceRoles(),
     val einkMode: Boolean = false,
-    val tabletDualPage: Boolean = false,
-    val appSkin: AppSkin = AppSkin.EDITORIAL
+    val tabletDualPage: Boolean = false
 )
