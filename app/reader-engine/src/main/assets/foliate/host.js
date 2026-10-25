@@ -291,9 +291,20 @@ view.addEventListener('load', () => {
   paintDecorations()
 })
 
+const prefetched = new WeakSet()
+
+/** 跨章翻页的 ~200ms 主要是「现加载现排版」；提前把下一章解出成 blob，翻过去时直接用。 */
+function prefetchAround(index) {
+  const next = view.book?.sections?.[index + 1]
+  if (!next || prefetched.has(next)) return
+  prefetched.add(next)
+  try { Promise.resolve(next.load?.()).catch(() => {}) } catch (_) { /* 预取失败不影响正常加载 */ }
+}
+
 view.addEventListener('relocate', event => {
   const detail = event.detail ?? {}
   const index = detail.section?.current ?? 0
+  prefetchAround(index)
   send('relocate', {
     fraction: detail.fraction ?? 0,
     cfi: detail.cfi ?? '',

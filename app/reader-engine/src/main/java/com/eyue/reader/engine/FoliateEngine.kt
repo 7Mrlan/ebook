@@ -51,8 +51,24 @@ object FoliateEngine {
     private const val ORIGIN = "https://$HOST"
     private const val HIGHLIGHT_ACTION = 0x0EAD + 1
 
+    // manifest 解析结果按「路径+大小+修改时间」缓存，导入期的 inspect 和打开期的 open 共用一份。
+    private val metadataCache = object : LinkedHashMap<String, ReaderMetadata>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ReaderMetadata>) = size > 4
+    }
+    private val cacheLock = Any()
+
+    private fun cachedMetadata(source: File, build: (EpubArchive) -> ReaderMetadata): ReaderMetadata {
+        val key = "${source.absolutePath}:${source.length()}:${source.lastModified()}"
+        synchronized(cacheLock) { metadataCache[key] }?.let { return it }
+        return EpubArchive(source).use { archive ->
+            val metadata = build(archive)
+            synchronized(cacheLock) { metadataCache[key] = metadata }
+            metadata
+        }
+    }
+
     suspend fun inspect(context: Context, source: File): ReaderMetadata =
-        withContext(Dispatchers.IO) { EpubArchive(source).use { it.metadata(null) } }
+        withContext(Dispatchers.IO) { cachedMetadata(source) { it.metadata(null) } }
 
     suspend fun cover(context: Context, source: File): Bitmap? =
         withContext(Dispatchers.IO) { EpubArchive(source).use { it.cover() } }
@@ -71,8 +87,8 @@ object FoliateEngine {
         if (initial?.originalSha256 != null && originalSha256 != null && initial.originalSha256 != originalSha256) {
             throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "原文件身份已改变，原定位与批注已保留")
         }
+        val metadata = withContext(Dispatchers.IO) { cachedMetadata(source) { it.metadata(originalSha256) } }
         val archive = withContext(Dispatchers.IO) { EpubArchive(source) }
-        val metadata = withContext(Dispatchers.IO) { archive.metadata(originalSha256) }
         return withContext(Dispatchers.Main.immediate) {
             FoliateSession(application, source, archive, metadata, initial, style, originalSha256, fonts)
         }
@@ -133,6 +149,15 @@ object FoliateEngine {
 
         private val openCc = OpenCc(application)
 
+        init {
+            // 词表现在编译约百毫秒且在 WebView 的取线程上发生；提前到会话建立时在 IO 预热当前字形。
+            if (initialStyle.chineseConversion != ReaderChineseConversion.ORIGINAL) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching { openCc.json(if (initialStyle.chineseConversion == ReaderChineseConversion.SIMPLIFIED) "TS" else "ST") }
+                }
+            }
+        }
+
         // 性能埋点：logcat -s EreadPerf。只打时间差，不做判断，方便改前改后对比。
         private val startedAt = android.os.SystemClock.uptimeMillis()
         private var seekStartedAt = 0L
@@ -166,6 +191,7 @@ object FoliateEngine {
             onSized = { sized = true; start() }
             addJavascriptInterface(Bridge(), "EreadBridge")
             webViewClient = Client()
+            perf("webview created")
         }
 
         private inner class Bridge {
@@ -180,8 +206,11 @@ object FoliateEngine {
                     "ready" -> {
                         ready.complete(Unit)
                         perf("bookOpened")
-                        pushStyle()
-                        pendingNavigation?.let { target -> pendingNavigation = null; scope.launch { navigate(target) } }
+                        scope.launch {
+                            flushPendingScripts()
+                            pushStyle()
+                            pendingNavigation?.let { target -> pendingNavigation = null; navigate(target) }
+                        }
                     }
                     "relocate" -> publish(json)
                     "tap" -> events.tryEmit(ReaderInteraction.Tap(
@@ -422,18 +451,32 @@ object FoliateEngine {
 
         override suspend fun text(entry: Int): String = withContext(Dispatchers.IO) { archive.text(entry) }
 
+        /**
+         * ready 之前的脚本一律排队，ready 后按序补发；不再用超时兜底——
+         * 超时兜底会把脚本发到宿主脚本加载之前，静默丢失。
+         */
+        private val pendingScripts = mutableListOf<String>()
+
         private suspend fun evaluate(script: String) {
             if (closed) return
             withContext(Dispatchers.Main.immediate) {
-                if (!ready.isCompleted) withTimeoutOrNull(4000) { ready.await() }
-                if (!closed) webView.evaluateJavascript(script, null)
+                if (ready.isCompleted) webView.evaluateJavascript(script, null)
+                else pendingScripts.add(script)
             }
+        }
+
+        private fun flushPendingScripts() {
+            if (closed || pendingScripts.isEmpty()) return
+            val scripts = pendingScripts.toList()
+            pendingScripts.clear()
+            for (script in scripts) webView.evaluateJavascript(script, null)
         }
 
         override fun close() {
             if (closed) return
             closed = true
             scope.cancel()
+            perf("webview destroy")
             webView.post {
                 // 先卸页面再销毁：blob 里的章节文本和 zip.js 的整个 zip 缓存能立刻回收。
                 webView.loadUrl("about:blank")
