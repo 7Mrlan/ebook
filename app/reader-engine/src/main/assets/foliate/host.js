@@ -1,0 +1,267 @@
+// 阅读器宿主桥。Kotlin 侧通过 window.eread 驱动，事件经 EreadBridge.post(type, json) 回传。
+// 约定：默认不注入任何覆盖样式，出版方 CSS 原样生效；只有用户在设置里改了字号/主题，
+// Kotlin 才会把一段 CSS 传进来（setStyle），并且这段 CSS 只在显式覆盖时才包含 !important。
+import './view.js'
+
+const bridge = window.EreadBridge
+const send = (type, payload) => {
+  try { bridge?.post(type, JSON.stringify(payload ?? {})) } catch (_) { /* 宿主已销毁 */ }
+}
+
+const view = document.createElement('foliate-view')
+view.style.cssText = 'display:block;width:100%;height:100%;background:transparent'
+document.body.append(view)
+
+let styleCss = ''
+let decorations = []
+const attached = new WeakSet()
+const painted = new Set()
+
+// ---- 样式 ----------------------------------------------------------------
+
+function applyStyles() {
+  const renderer = view.renderer
+  if (!renderer) return
+  try { renderer.setStyles(['', styleCss]) } catch (_) { /* 布局尚未完成，load 事件后会再试 */ }
+}
+
+// ---- 选区与点击 ----------------------------------------------------------
+
+function attach(doc, index) {
+  if (!doc || attached.has(doc)) return
+  attached.add(doc)
+
+  doc.addEventListener('click', event => {
+    const selection = doc.getSelection?.()
+    if (selection && !selection.isCollapsed) return
+    const target = event.target instanceof Element ? event.target : null
+    const image = target?.closest('img, svg image')
+    if (image && !image.closest('a')) {
+      event.preventDefault()
+      const raw = image.currentSrc || image.getAttribute('src') || image.getAttribute('xlink:href') || ''
+      let src = raw
+      try { src = new URL(raw, doc.baseURI).href } catch (_) { /* 保留原值 */ }
+      send('image', { src, alt: image.getAttribute('alt') || '' })
+      return
+    }
+    // 分页器自己负责触摸滑动翻页；这里只把点击位置交给宿主做工具栏显隐与翻页区判断。
+    send('tap', {
+      x: event.clientX / Math.max(1, doc.documentElement.clientWidth),
+      y: event.clientY / Math.max(1, doc.documentElement.clientHeight),
+    })
+  }, true)
+
+  doc.addEventListener('selectionchange', () => {
+    const selection = doc.getSelection?.()
+    if (!selection || selection.isCollapsed) return
+    const text = selection.toString().trim()
+    if (!text) return
+    const range = selection.getRangeAt(0)
+    let cfi = ''
+    try { cfi = view.getCFI(index, range) } catch (_) { /* CFI 计算失败则只回传文本 */ }
+    // 批注要能在换引擎后仍然定位：把选区前后的原文一起带回去，重开书时按上下文重新找位置。
+    let before = ''
+    let after = ''
+    try {
+      const pre = doc.createRange()
+      pre.selectNodeContents(doc.body)
+      pre.setEnd(range.startContainer, range.startOffset)
+      before = pre.toString().slice(-40)
+      const post = doc.createRange()
+      post.selectNodeContents(doc.body)
+      post.setStart(range.endContainer, range.endOffset)
+      after = post.toString().slice(0, 40)
+    } catch (_) { /* 跨节点选区偶发，缺上下文不影响本次标注 */ }
+    send('selection', { text, cfi, index, before, after })
+  })
+}
+
+// ---- 批注（CSS Custom Highlight API）------------------------------------
+
+function textIndex(doc) {
+  // 把 body 内的连续文本拼成一条字符串，并记下每个节点的区间，供按偏移量还原 Range。
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+  const nodes = []
+  let text = ''
+  let node
+  while ((node = walker.nextNode())) {
+    const parent = node.parentElement
+    if (!parent || parent.closest('script,style')) continue
+    nodes.push({ node, start: text.length, end: text.length + node.nodeValue.length })
+    text += node.nodeValue
+  }
+  return { text, nodes }
+}
+
+function rangeAt(doc, start, end) {
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+  const range = doc.createRange()
+  let offset = 0
+  let started = false
+  let node
+  while ((node = walker.nextNode())) {
+    const length = node.nodeValue.length
+    if (!started && start < offset + length) { range.setStart(node, start - offset); started = true }
+    if (started && end <= offset + length) { range.setEnd(node, end - offset); return range }
+    offset += length
+  }
+  return null
+}
+
+function findRange(doc, decoration) {
+  const needle = decoration.highlight
+  if (!needle) return null
+  const { text } = textIndex(doc)
+  const before = decoration.before || ''
+  const after = decoration.after || ''
+  let best = -1
+  let bestScore = -1
+  let offset = text.indexOf(needle)
+  while (offset >= 0) {
+    // 用前后文给候选打分：同一句话重复出现时，只有上下文对得上的那个才是原批注位置。
+    let score = 0
+    if (before) {
+      const previous = text.slice(Math.max(0, offset - before.length), offset)
+      if (previous.endsWith(before)) score += before.length
+    }
+    if (after) {
+      const next = text.slice(offset + needle.length, offset + needle.length + after.length)
+      if (next.startsWith(after)) score += after.length
+    }
+    if (score > bestScore) { best = offset; bestScore = score }
+    offset = text.indexOf(needle, offset + 1)
+  }
+  if (best < 0) return null
+  return rangeAt(doc, best, best + needle.length)
+}
+
+function cssColor(argb) {
+  const value = argb >>> 0
+  return `rgba(${(value >>> 16) & 255},${(value >>> 8) & 255},${value & 255},${((value >>> 24) & 255) / 255})`
+}
+
+function paintDecorations() {
+  const contents = view.renderer?.getContents?.() ?? []
+  if (!contents.length) return
+  const { doc } = contents[0]
+  const highlights = doc.defaultView?.CSS?.highlights
+  if (!highlights) return
+
+  for (const name of painted) highlights.delete(name)
+  painted.clear()
+
+  let css = ''
+  for (const decoration of decorations) {
+    const range = findRange(doc, decoration)
+    if (!range) continue
+    const name = 'eread-' + String(decoration.id).replace(/[^a-zA-Z0-9_-]/g, '')
+    const color = cssColor(decoration.color ?? 0x33FFC800)
+    highlights.set(name, new doc.defaultView.Highlight(range))
+    painted.add(name)
+    css += `::highlight(${name}){background-color:${color};` +
+      (decoration.underline ? `text-decoration:underline;text-decoration-color:${color};` : '') + '}'
+  }
+
+  let style = doc.getElementById('eread-decoration')
+  if (!style) {
+    style = doc.createElement('style')
+    style.id = 'eread-decoration'
+    doc.head.append(style)
+  }
+  style.textContent = css
+}
+
+// ---- 事件 ---------------------------------------------------------------
+
+view.addEventListener('load', () => {
+  applyStyles()
+  for (const content of view.renderer?.getContents?.() ?? []) attach(content.doc, content.index)
+  paintDecorations()
+})
+
+view.addEventListener('relocate', event => {
+  const detail = event.detail ?? {}
+  const index = detail.section?.current ?? 0
+  send('relocate', {
+    fraction: detail.fraction ?? 0,
+    cfi: detail.cfi ?? '',
+    index,
+    href: view.book?.sections?.[index]?.id ?? '',
+    title: detail.tocItem?.label ?? '',
+  })
+})
+
+view.addEventListener('error', event => {
+  send('error', { message: String(event.detail?.message ?? event.detail ?? '') })
+})
+
+// ---- 宿主 API ------------------------------------------------------------
+
+window.eread = {
+  async open(url) {
+    try {
+      await view.open(url)
+      // view.open 只解析并建渲染器，真正的第一次排版发生在 init/goTo；不调这一步页面会一直空着。
+      await view.init({ showTextStart: true })
+      for (const content of view.renderer?.getContents?.() ?? []) attach(content.doc, content.index)
+      send('ready', {
+        title: view.book?.metadata?.title ?? '',
+        sections: view.book?.sections?.length ?? 0,
+      })
+    } catch (error) {
+      send('error', { message: String(error?.message ?? error) })
+    }
+  },
+
+  next() { view.next() },
+  prev() { view.prev() },
+
+  // 兼容旧定位：cfi 优先，退化为「章节 + 章节内比例」。
+  async goTo(json) {
+    const target = JSON.parse(json)
+    if (target.cfi) {
+      try { await view.goTo(target.cfi); return } catch (_) { /* 旧 CFI 可能已失效，退回按章节恢复 */ }
+    }
+    const sections = view.book?.sections ?? []
+    let index = target.index
+    if (index == null && target.href) index = sections.findIndex(section => section.id === target.href)
+    if (index == null || index < 0 || index >= sections.length) return
+    await view.goTo({ index, anchor: Math.min(0.999, Math.max(0, target.fraction ?? 0)) })
+  },
+
+  async goToFraction(fraction) {
+    try { await view.goToFraction(fraction) } catch (_) { /* 未完成布局时忽略 */ }
+  },
+
+  setStyle(json) {
+    const style = JSON.parse(json)
+    styleCss = style.css ?? ''
+    if (typeof style.background === 'string') document.documentElement.style.background = style.background
+    if (typeof style.scroll === 'boolean') {
+      try { view.renderer?.setAttribute('flow', style.scroll ? 'scrolled' : 'paginated') } catch (_) { /* 旧版本无此属性 */ }
+    }
+    applyStyles()
+  },
+
+  decorate(json) {
+    decorations = JSON.parse(json) ?? []
+    paintDecorations()
+  },
+
+  selection() {
+    const contents = view.renderer?.getContents?.() ?? []
+    if (!contents.length) { send('selection', { text: '', cfi: '' }); return }
+    const doc = contents[0].doc
+    const selection = doc.getSelection?.()
+    const text = selection && !selection.isCollapsed ? selection.toString().trim() : ''
+    let cfi = ''
+    try { cfi = text ? view.getCFI(contents[0].index, selection.getRangeAt(0)) : '' } catch (_) { /* 同上 */ }
+    send('selection', { text, cfi, index: contents[0].index })
+  },
+
+  clearSelection() {
+    for (const content of view.renderer?.getContents?.() ?? []) content.doc.getSelection?.()?.removeAllRanges()
+  },
+}
+
+send('hostReady')

@@ -6,16 +6,11 @@ activity = "1.10.1"
 lifecycle = "2.11.0"
 coroutines = "1.10.2"
 work = "2.10.1"
-readium = "3.4.0"
 pdf = "1.0.0-beta01"
 desugar = "2.1.5"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
-readium-shared = { module = "org.readium.kotlin-toolkit:readium-shared", version.ref = "readium" }
-readium-streamer = { module = "org.readium.kotlin-toolkit:readium-streamer", version.ref = "readium" }
-readium-reflowable = { module = "org.readium.kotlin-toolkit:readium-navigator-web-reflowable", version.ref = "readium" }
-readium-fixed = { module = "org.readium.kotlin-toolkit:readium-navigator-web-fixedlayout", version.ref = "readium" }
 pdf-compose = { module = "androidx.pdf:pdf-compose", version.ref = "pdf" }
 pdf-service = { module = "androidx.pdf:pdf-document-service", version.ref = "pdf" }
 desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }

@@ -5,7 +5,6 @@
 # media services are reached reflectively or through string-named providers that
 # R8 cannot trace. They are kept whole; the measured cost is a few MB of dex
 # against a real risk of runtime ClassNotFound in the reader.
--keep class org.readium.** { *; }
 # JNI resolves the subset entry point by this class and method name.
 -keep class com.eyue.reader.engine.FontSubsetNative { *; }
 -keep class androidx.pdf.** { *; }

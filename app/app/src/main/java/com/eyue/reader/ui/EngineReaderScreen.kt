@@ -258,7 +258,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         val initial = saved as? ReaderAnchor.Pdf
                             ?: if (book.contentVersion < 8) book.legacyPdfAnchor(book.chapterIndex, book.pageIndex) else null
                         PdfEngine.open(context, local, initial, password)
-                    } else ReadiumEngine.open(context.applicationContext as Application, local, saved as? ReaderAnchor.Publication,
+                    } else FoliateEngine.open(context.applicationContext as Application, local, saved as? ReaderAnchor.Publication,
                         initialStyle, book.sourceSha256, readerWebFonts(context, settings))
                 }, onFailure = {
                     if (it is ReaderEngineException && it.kind == ReaderEngineException.Kind.PASSWORD) passwordNeeded = true

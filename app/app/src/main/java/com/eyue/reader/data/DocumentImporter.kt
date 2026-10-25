@@ -469,13 +469,13 @@ class DocumentImporter(private val context: Context) {
 
     private suspend fun importEpub(source: File, directory: File, id: String, fallbackTitle: String, mode: LibraryMode): Book {
         report("打开 EPUB 出版物", fallbackTitle)
-        val metadata = com.eyue.reader.engine.ReadiumEngine.inspect(context, source)
+        val metadata = com.eyue.reader.engine.FoliateEngine.inspect(context, source)
         val chapters = metadata.readingOrder.mapIndexed { index, entry ->
             val locator = org.json.JSONObject((entry.anchor as com.eyue.reader.engine.ReaderAnchor.Publication).locator)
             Chapter(title = entry.title.ifBlank { "第 ${index + 1} 节" },
                 textPath = File(directory, "speech-$index.txt").absolutePath, publicationHref = locator.getString("href"))
         }
-        val cover = com.eyue.reader.engine.ReadiumEngine.cover(context, source)?.let { bitmap ->
+        val cover = com.eyue.reader.engine.FoliateEngine.cover(context, source)?.let { bitmap ->
             try {
                 val file = File(directory, "cover.png")
                 file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }

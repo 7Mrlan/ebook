@@ -7,48 +7,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The upstream bridge waits for every chapter image before enabling navigation. Patch only its
-// readiness trigger; the exact upstream digest makes a Toolkit update require a deliberate review.
-abstract class PrepareReadiumFirstLayout : DefaultTask() {
-    @get:InputFile
-    abstract val upstreamArchive: RegularFileProperty
-    @get:OutputDirectory
-    abstract val outputDirectory: DirectoryProperty
-
-    @TaskAction
-    fun generate() {
-        val assetPath: String = "readium/navigator/web/internals/generated/reflowable-injectable-script.js"
-        val bytes: ByteArray = ZipFile(upstreamArchive.get().asFile).use { archive ->
-            archive.getInputStream(requireNotNull(archive.getEntry("assets/$assetPath"))).use { it.readBytes() }
-        }
-        val digest: String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        check(digest == "ba763a4ecfb71d53a6ff2874e07d4076e6ff7360e32d8fe001023fa4090fc044") {
-            "Readium first-layout bridge changed; review its readiness and position-restoration contracts before upgrading"
-        }
-        val original: String = bytes.toString(Charsets.UTF_8)
-        val needle: String = "window.addEventListener(\"load\",(t=>{"
-        check(original.windowed(needle.length).count { it == needle } == 1)
-        val readiness: String = """
-            document.addEventListener("DOMContentLoaded",(async t=>{
-              await new Promise(requestAnimationFrame);
-              await Promise.all([document.fonts.ready,...Array.from(document.images,i=>
-                i.complete || i.hasAttribute('data-eread-intrinsic') ? Promise.resolve() :
-                new Promise(r=>{i.addEventListener('load',r,{once:true});i.addEventListener('error',r,{once:true});}))]);
-        """.trimIndent()
-        val target: File = outputDirectory.get().file(assetPath).asFile
-        check(target.parentFile.mkdirs() || target.parentFile.isDirectory)
-        target.writeText(original.replace(needle, readiness))
-    }
-}
-val readiumFirstLayout: Configuration = configurations.create("readiumFirstLayout") { isTransitive = false }
-val prepareReadiumFirstLayout: TaskProvider<PrepareReadiumFirstLayout> = tasks.register<PrepareReadiumFirstLayout>("prepareReadiumFirstLayout") {
-    upstreamArchive.set(layout.file(readiumFirstLayout.elements.map { it.single().asFile }))
-    outputDirectory.set(layout.buildDirectory.dir("generated/first-layout-assets"))
-}
-androidComponents.onVariants { variant ->
-    variant.sources.assets?.addGeneratedSourceDirectory(prepareReadiumFirstLayout, PrepareReadiumFirstLayout::outputDirectory)
-}
-
 // Signing identity is explicit and lives outside the checkout. A build must never
 // silently generate a new key, since future updates must retain this certificate.
 val productionSigning = Properties().apply {
@@ -100,9 +58,7 @@ android {
         // The UI is Chinese-only; the 87 locales come from androidx libraries and only
         // inflate resources.arsc. The app itself declares no values-<locale> dirs.
         localeFilters += listOf("zh")
-        // Readium's navigator assets ship development source maps that no runtime path
-        // reads. packaging.resources.excludes does not reach AAR assets, so this must
-        // go through aapt's ignore pattern (verified against the merged asset list).
+        // foliate-js 以源码形式随 assets 打包，只需要剔掉开发期的 source map。
         ignoreAssetsPattern = "!.svn:!.git:*.map"
     }
     packaging {
@@ -117,7 +73,6 @@ android {
 }
 
 dependencies {
-    add(readiumFirstLayout.name, "org.readium.kotlin-toolkit:readium-navigator-web-internals:${libs.versions.readium.get()}")
     implementation(project(":reader-engine"))
     implementation(project(":reader-mobi"))
     coreLibraryDesugaring(libs.desugar)

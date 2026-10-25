@@ -31,7 +31,7 @@ suspend fun loadChapterContent(context: Context, book: Book, chapterIndex: Int):
             // Restores and edited generations may reuse paths. A text file alone cannot authorize reuse.
             val reusable = target.isFile && runCatching { metadata.readFully().toString(Charsets.UTF_8) == identity }.getOrDefault(false)
             val text = if (reusable) AtomicFile(target).openRead().bufferedReader().use { it.readText() } else {
-                val extracted = com.eyue.reader.engine.ReadiumEngine.extractText(context, source, chapterIndex)
+                val extracted = com.eyue.reader.engine.FoliateEngine.extractText(context, source, chapterIndex)
                 currentCoroutineContext().ensureActive()
                 writeChapterAtomic(AtomicFile(target), extracted)
                 writeChapterAtomic(metadata, identity)
