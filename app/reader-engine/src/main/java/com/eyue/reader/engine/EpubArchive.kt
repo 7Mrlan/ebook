@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
 internal class EpubArchive(file: File) : Closeable {
     private val zip = ZipFile(file)
     internal data class SpineItem(val href: String, val path: String, val mediaType: String,
-        val title: String, val linear: Boolean, val size: Long)
+        val title: String, val linear: Boolean, val size: Long, val legacyHref: String)
     private data class TocItem(val title: String, val href: String, val children: List<TocItem>)
     private data class Structure(val opfPath: String, val title: String, val author: String,
         val fixedLayout: Boolean, val spine: List<SpineItem>, val toc: List<TocItem>,
@@ -54,7 +54,7 @@ internal class EpubArchive(file: File) : Closeable {
             val item = manifest[ref.attr("idref")] ?: return@mapNotNull null
             val href = resolveHref(item.attr("href"), opfPath) ?: return@mapNotNull null
             val path = zipPath(href)
-            SpineItem(href, path, item.attr("media-type"), "", ref.attr("linear") != "no", zip.getEntry(path)?.size ?: 0)
+            SpineItem(href, path, item.attr("media-type"), "", ref.attr("linear") != "no", zip.getEntry(path)?.size ?: 0, item.attr("href"))
         }
         if (order.isEmpty()) corrupt("EPUB 没有可阅读的章节")
         fun navEntries(list: Element, base: String): List<TocItem> = list.children().filter { it.tagName() == "li" }.mapNotNull { li ->
@@ -99,7 +99,7 @@ internal class EpubArchive(file: File) : Closeable {
         val indices = spine.withIndex().associate { it.value.href to it.index }
         fun entries(items: List<TocItem>): List<ReaderEntry> = items.map { item ->
             val index = indices[item.href.substringBefore('#')] ?: -1
-            val locator = JSONObject().put("href", item.href).put("index", index).put("epubPathVersion", 2)
+            val locator = JSONObject().put("href", item.href).put("index", index).put("epubPathVersion", 2).put("readingOrderSize", spine.size)
             ReaderEntry(item.title, ReaderAnchor.Publication(locator.toString(), sha256), entries(item.children))
         }
         return ReaderMetadata(structure.title, structure.author, entries(structure.toc).ifEmpty { readingOrder }, structure.fixedLayout, readingOrder)
@@ -107,7 +107,9 @@ internal class EpubArchive(file: File) : Closeable {
 
     fun anchorAt(index: Int, progression: Double, sha256: String?): ReaderAnchor.Publication? = spine.getOrNull(index)?.let { item ->
         ReaderAnchor.Publication(JSONObject().put("href", item.href).put("type", item.mediaType).put("index", index)
-            .put("epubPathVersion", 2).put("locations", JSONObject().put("progression", progression.coerceIn(0.0, 1.0))).toString(), sha256)
+            .put("legacyHref", item.legacyHref)
+            .put("epubPathVersion", 2).put("readingOrderSize", spine.size)
+            .put("locations", JSONObject().put("progression", progression.coerceIn(0.0, 1.0))).toString(), sha256)
     }
 
     /** Resolve historical OPF-relative paths only at the compatibility boundary, never by suffix. */

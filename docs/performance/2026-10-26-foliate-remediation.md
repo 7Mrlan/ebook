@@ -2,6 +2,8 @@
 
 日期：2026-10-26。唯一执行记录：本文件。每批代码修改后立即补充状态、增量对抗性审查、验证、剩余问题和下一步；恢复任务先读本文和 `git status`，不得用聊天记忆替代。
 
+**当前状态：B1–B4 代码阶段完成，逐批增量复审与最终规定构建通过；真机、Mac 模拟器及 U-FOLIATE-01 均未验收。** 下方逐批记录保留失败/修正的真实过程，最终交付检查是本轮最新证据。当前本地 APK 为 Android Debug 证书签名，未作为正式更新发布。
+
 ## Goal（已开启）
 
 在 `develop` 修复 Foliate 接入审查 F1–F10，并完成已确定的开书、进度跳转、字体和简繁链路优化，使异步操作只提交有效结果、缓存按内容与转换版本失效、初始目标一次加载，且损坏资源与失败操作有可退出终态。消除不必要的整包 JS ZIP 读取、重复结构解析与错误字体准备，不承诺未经设备测量的提速数字。
@@ -48,7 +50,7 @@
 - [x] B1 / 源码与增量验证完成：重做 `EpubArchive.kt` 的不可变结构、canonical 路径、目录/fragment、linear 权重与兼容定位；独立 ZipFile 生命周期；`FoliateEngine.kt` 复用结构，UI 按可靠 index/href 定位。覆盖 F5/F6/F7。先验证路径/fragment/linear 反例，再做增量审查。
 - [x] B2 / 源码与增量验证完成：Kotlin 按条目资源端点 + `EPUB(loader)`，字体内容身份 URL、OpenCC single-flight；JS Loader 预取/在途引用保护；章节转换按版本清缓存且监听只装一次；脚本阻断。覆盖 F1/F2/F8/F10，绕开 Range 与整包 Blob。
 - [x] B3 / 源码与增量验证完成：`host.js` / `FoliateEngine.kt` 请求序号、generation、串行合并、完成/失败；初始 anchor/style/conversion 一次提交；指定 Web Font 与布局完成；UI Loading/Ready/Failed 与导航遮罩按状态撤下。覆盖 F3/F4/F9。
-- [ ] B4：EPUB 字体选择准备器、定位兼容和邻近交互收口；校正交接过时结论；记录维护补丁；增量复审、最终构建与用户验收清单。
+- [x] B4 / 源码、增量复审与最终构建完成：EPUB 字体选择准备器、定位兼容和邻近交互收口；校正交接过时结论；记录维护补丁；增量复审、最终构建与用户验收清单。
 
 每个批次的实现只改上述直接相关文件；具体增量文件和实证在下节追加。WOFF2、按章字形子集、扩大预排版窗口等依赖设备成本数据的方案不盲目加入；保留为下一轮测量后决策，不影响已发现缺陷的完成条件。
 
@@ -121,3 +123,48 @@ B3 Node 宿主探针通过：初次只进入保存目标，flow/CSS 在首次定
 B3 收口复审：两位 reviewer 确认所报问题均关闭，无新增 P1/P2。真实 fixed-layout.js 替身探针由 reviewer 重跑，同 spread 左右页依次报告 `[0,1]`。另采纳过期任务异常也按 superseded 正常完成的建议，避免过期字体失败影响旧消费者。最后增量需编译后固定提交；U-FOLIATE-01 的实机流畅度仍保持开放。
 
 B3 最终增量编译通过，JS 语法与 diff 检查通过，原生/JS 两位 reviewer 的限定收口复查无新增 P1/P2。初始与操作完成协议、字形 generation、目标字体、失败态、位置版本均已接通；下一步 B4 收口业务层旧 href/index 映射、上游补丁与历史文档校正，然后执行项目完整构建命令。
+
+### B4 / 正在收口
+
+B3 基线 `ba39f8e`。统一阅读页与朗读的章节解析规则，未知目标在朗读侧仍明确失败；兼容位置/目录朗读选择允许在阅读顺序数量相同时用 index 跨接旧 OPF-relative 路径。新 anchor 带 readingOrderSize，旧批注回退保留原章节 index。没有重写历史书库与批注。原交接顶部追加历史限定说明，保留原测量事实。下一步仅审 B4 差异，生成上游维护说明并运行规定编译/lint/Release 构建。
+
+B4 规范化补充：UI 对 epubPathVersion=2 的 href 不再经 Android Uri 二次解码，避免字面 `%20` 文件名与空格文件名在章名/朗读解析中碰撞；旧格式仍保留单次 Uri 解码兼容。
+
+B4 reviewer 指出共享 helper 的 index 兜底会让未知 href/不匹配章节数在朗读侧被误认。已收紧：显式章节数不匹配返回未知；v2 必须 canonical href 精确匹配；旧记录的 index 仅能在 canonical 或 metadata 保存的真实 manifest-relative alias 匹配时消歧，不能单凭数字跳章。EpubArchive 的阅读顺序锚点增加 legacyHref 作为此兼容证据；业务旧坐标的 index 桥接也不再把缺失数量字段直接当作相等。正在对这项收口差异复查。
+
+B4 再收口：新正式位置/选区携带 archive 实际 legacyHref，业务坐标仅在同数量且 href/真实别名匹配时采用 index；相同 href 多次出现在 spine 时，v2 使用已验证 href 的 index 消歧。不存在可证明匹配的目标继续保持未知，不落到另一章。
+
+首次完整规定命令已通过（`compileDebugKotlin + lintVitalRelease + assembleRelease`，2m20s），但它开始于 B4 最终 alias/index 修正之前，只作中间构建证据。待本轮收口复查后需再执行最终命令，不能用中间 APK 声称最后源码已验证。
+
+B4 限定收口复查：reviewer 确认数量不符/未知路径误认问题关闭，无新增 P1/P2；未重新审查 B1–B3。最终完整命令已重新启动，结果待回填。
+
+## 交付口径与后续验收
+
+源码修复映射：F1→B2 原文预取/缓存所有权；F2→B2 失效/监听与 B3 request ID；F3→B3 单次目标初始化；F4→B3 ACK/状态/同位置完成；F5→B1+B4 路径、fragment、真实 alias；F6→B1+B3 权重/比例与版本；F7→B1 不可变结构；F8→B2+B3 Web Font/资源身份；F9→B3 Failed/重试；F10→B2 CSP/书内脚本屏障。映射不代表设备验收通过。
+
+当前不盲目实施的性能假设：WOFF2/按章字体子集、资源重写并发扩大和额外预排版 WebView。先看统一设备分段测量，不能用历史 Readium 或桌面探针数字承诺收益。预热 WebView 保留，其收益/驻留成本也没有本轮 A/B 设备数据。
+
+用户统一设备验收清单（当前均待验收）：
+
+- 初始滚动必须实际连续滚动；滚动↔分页切换后方向与单次手势页数正常，重点覆盖 U-FOLIATE-01 的卡顿/奇怪翻页原始反馈。
+- 保存到中段后重开，直接进入正确目标、字体和字形；快速退出/强杀后不被临时书首覆盖。
+- 连续远跳/反向拖进度条、脚注 non-linear 项、同章 fragment 和多级目录，预览章名与落点一致。
+- 原文→简体→繁体→原文快速选择、切换中退出重开、跨章与回跳，不残留旧字形或丢失滚动模式。
+- 字体同位置切换、快速选择、导入字体不可读/缺失时的错误与系统字体重试，不等待位置必须变化。
+- 朗读跟随过程中切字体/字号、停止/结束朗读，不留下永久遮罩，后续跟随不因请求合并退出。
+- 固定版式同 spread 两页的目录/进度定位，损坏章节/脚本样章、包内图片及音视频、批注保持。
+
+真机耗时/帧时间/内存由用户测；Mac 模拟器测试等待后续明确指令。未发布、未推送、未运行设备测试。临时逻辑探针没有加入仓库测试体系。
+
+## 最终交付检查（2026-10-26）
+
+- B4 最终 alias/index 修正后的完整命令通过：`:app:compileDebugKotlin :app:lintVitalRelease :app:assembleRelease --console=plain`，1m56s，159 tasks；环境为 Android Studio JBR 21.0.6、SDK 37.0、现有 NDK/CMake。
+- 六个相关 JS 模块语法检查、`git diff --check` 通过；逐批 reviewer 仅审新增差异，重要发现已修正并限定复查。没有重建历史单测/设备测试。
+- APK 实物为 `app/app/build/outputs/apk/release/app-release.apk`，30,848,358 bytes；实际包信息 `com.eyue.reader` / `2.0.5` / versionCode `46` / MainActivity，未修改版本号或发布。
+- APK SHA-256：`8669f5ad213c109e623b4fe70f25165867e0bff7bc7795df2e26ac37a21c561b`。
+- `apksigner verify --print-certs` 通过；当前本地构建使用 **Android Debug 证书**，不是正式更新发布签名。证书 SHA-256 为 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`。不将其宣称为正式签名发布包。
+- 实际 APK 内 host/HTML CSP/native-loader/四个核心补丁/UPSTREAM.md 与最终工作区逐字节一致。首次 SHA 计算因本机 Python 3.9 不支持 hashlib.file_digest 失败，改为兼容流式 SHA-256 计算；不影响此前成功的包内比对。
+- 临时 Java/EPUB/Node 验证均无仓库测试文件残留；构建产物和 mapping 保留供后续用户验收。
+- 开书/拖进度/字体/简繁的设备耗时、帧率、内存均未测；U-FOLIATE-01 与上述设备清单全部保持待用户统一验收；Mac 模拟器未启动。
+
+代码阶段已完成。恢复或进入设备验收时先读本文件、Git 提交与实际 APK 哈希，不用历史模拟器数字作为本轮通过证据。

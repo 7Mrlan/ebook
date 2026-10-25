@@ -16,7 +16,14 @@ internal fun readerCompatibilityPosition(book: Book, anchor: ReaderAnchor): Read
         is ReaderAnchor.Publication -> {
             val locator = runCatching { JSONObject(anchor.locator) }.getOrNull() ?: return position()
             val resource = publicationResource(locator.optString("href"))
-            val index = book.chapters.indexOfFirst { it.publicationHref?.let(::publicationResource) == resource }
+            val legacyResource = locator.optString("legacyHref").takeIf { it.isNotBlank() }?.let(::publicationResource)
+            // Existing libraries may still have OPF-relative chapter paths. A versioned Foliate
+            // index can bridge to those records only while the reading-order cardinality agrees.
+            val indexed = locator.optInt("index", -1).takeIf { it in book.chapters.indices &&
+                (locator.has("readingOrderSize") && locator.optInt("readingOrderSize") == book.chapters.size ||
+                    !locator.has("readingOrderSize") && locator.optInt("epubPathVersion") < 2) &&
+                book.chapters[it].publicationHref?.let(::publicationResource)?.let { known -> known == resource || known == legacyResource } == true }
+            val index = indexed ?: book.chapters.indexOfFirst { it.publicationHref?.let(::publicationResource) == resource }
                 .takeIf { it >= 0 } ?: book.chapterIndex.coerceIn(0, (book.chapters.size - 1).coerceAtLeast(0))
             val locations = locator.optJSONObject("locations")
             val fraction = locations?.optDouble("progression", 0.0)?.takeIf(Double::isFinite)?.coerceIn(0.0, 1.0) ?: 0.0
@@ -56,6 +63,7 @@ internal fun legacyAnnotationAnchor(book: Book, annotation: Annotation): ReaderA
     }
     val href = chapter.publicationHref ?: return null
     val locator = JSONObject().put("href", href).put("type", "application/xhtml+xml").put("title", chapter.title)
+        .put("index", annotation.chapterIndex).put("readingOrderSize", book.chapters.size)
     if (annotation.quote.isNotBlank()) locator.put("text", JSONObject().put("highlight", annotation.quote))
     else if (chapter.characterCount > 0) locator.put("locations", JSONObject().put("progression",
         annotation.characterOffset.toDouble().div(chapter.characterCount).coerceIn(0.0, 1.0)))

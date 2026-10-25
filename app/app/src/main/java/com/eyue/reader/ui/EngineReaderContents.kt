@@ -69,9 +69,13 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
     }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 500.dp), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
         items(rows) { row ->
-            val chapter = if (row.entry.anchor is ReaderAnchor.Pdf) -1 else row.entry.anchor.publicationHref()?.let { href ->
-                book.chapters.indexOfFirst { it.publicationHref?.substringBefore('#')?.removePrefix("/") == href }
-            } ?: -1
+            val chapter = when (val target = row.entry.anchor) {
+                is ReaderAnchor.Publication -> {
+                    val indexed = session?.takeIf { it.metadata.readingOrder.size == book.chapters.size }?.publicationEntryIndex(target)
+                    indexed ?: book.chapters.indexOfFirst { it.publicationHref?.substringBefore('#')?.removePrefix("/") == target.publicationHref() }
+                }
+                else -> -1
+            }
             val isCurrent = isCurrent(row)
             Row(Modifier.fillMaxWidth().padding(start = (12 + row.depth * 14).dp, end = 12.dp).heightIn(min = 44.dp),
                 verticalAlignment = Alignment.CenterVertically) {

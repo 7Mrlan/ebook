@@ -7,18 +7,38 @@ import org.json.JSONObject
 import com.eyue.reader.data.readerCompatibilityPosition
 
 internal fun ReaderAnchor?.publicationHref(): String? = (this as? ReaderAnchor.Publication)?.let {
-    android.net.Uri.parse(JSONObject(it.locator).optString("href")).path.orEmpty().removePrefix("/")
+    val locator = JSONObject(it.locator)
+    val href = locator.optString("href")
+    if (locator.optInt("epubPathVersion") >= 2) href.substringBefore('#').removePrefix("/")
+    else android.net.Uri.parse(href).path.orEmpty().removePrefix("/")
+}
+
+/** One compatibility rule for reader chrome and speech; unknown resources must stay unknown. */
+internal fun ReaderSession.publicationEntryIndex(anchor: ReaderAnchor.Publication): Int? {
+    val locator = JSONObject(anchor.locator)
+    val order = metadata.readingOrder
+    if (locator.has("readingOrderSize") && locator.optInt("readingOrderSize") != order.size) return null
+    val href = anchor.publicationHref()
+    val indexed = locator.optInt("index", -1).takeIf { it in order.indices }
+    if (locator.optInt("epubPathVersion") >= 2) {
+        if (indexed != null && order[indexed].anchor.publicationHref() == href) return indexed
+        return order.indexOfFirst { it.anchor.publicationHref() == href }.takeIf { it >= 0 }
+    }
+    fun matches(index: Int): Boolean {
+        val entry = order[index].anchor as? ReaderAnchor.Publication ?: return false
+        val legacy = JSONObject(entry.locator).optString("legacyHref").takeIf { it.isNotBlank() }
+            ?.let { android.net.Uri.parse(it).path.orEmpty().removePrefix("/") }
+        return entry.publicationHref() == href || legacy == href
+    }
+    if (indexed != null && matches(indexed)) return indexed
+    // Only an exact canonical or recorded OPF-relative alias can bridge an old record. An index
+    // alone is not evidence that a missing resource belongs to this reading order.
+    return order.indices.filter(::matches).singleOrNull()
 }
 
 internal fun ReaderSession.entryIndex(anchor: ReaderAnchor? = location.value): Int = when (anchor) {
     is ReaderAnchor.Pdf -> anchor.page
-    is ReaderAnchor.Publication -> {
-        val locator = JSONObject(anchor.locator)
-        val indexed = locator.optInt("index", -1).takeIf { it in metadata.readingOrder.indices }
-        val exact = metadata.readingOrder.indexOfFirst { it.anchor.publicationHref() == anchor.publicationHref() }
-        if (locator.optInt("epubPathVersion") < 2 && indexed != null) indexed
-        else if (exact >= 0) exact else indexed ?: 0
-    }
+    is ReaderAnchor.Publication -> publicationEntryIndex(anchor) ?: 0
     is ReaderAnchor.Text -> anchor.chapter
     else -> 0
 }.coerceIn(0, metadata.readingOrder.lastIndex.coerceAtLeast(0))

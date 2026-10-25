@@ -1,6 +1,5 @@
 package com.eyue.reader.ui
 
-import android.net.Uri
 import com.eyue.reader.engine.ReaderAnchor
 import com.eyue.reader.engine.ReaderSession
 import kotlinx.coroutines.CancellationException
@@ -214,19 +213,12 @@ internal fun engineSpeechEntryIndex(session: ReaderSession, anchor: ReaderAnchor
     val index = when (anchor) {
         is ReaderAnchor.Pdf -> anchor.page
         is ReaderAnchor.Text -> anchor.chapter
-        is ReaderAnchor.Publication -> {
-            val href = speechHref(JSONObject(anchor.locator).getString("href"))
-            entries.indexOfFirst { entry ->
-                (entry.anchor as? ReaderAnchor.Publication)?.let { speechHref(JSONObject(it.locator).getString("href")) == href } == true
-            }
-        }
+        is ReaderAnchor.Publication -> session.publicationEntryIndex(anchor) ?: -1
         else -> 0
     }
     if (index !in entries.indices) throw IOException("当前阅读位置无法匹配章节，请先从目录选择位置后再朗读。")
     return index
 }
-
-private fun speechHref(href: String): String = Uri.decode(href.substringBefore('#'))
 
 /** Text quotes resolve precisely when present; progression is a fallback for old locators. */
 internal fun engineSpeechTextOffset(anchor: ReaderAnchor?, text: String): Int {
