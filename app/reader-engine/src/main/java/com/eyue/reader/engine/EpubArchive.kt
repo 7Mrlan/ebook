@@ -30,6 +30,9 @@ internal class EpubArchive(file: File) : Closeable {
     val author: String
     val fixedLayout: Boolean
     val spine: List<SpineItem>
+
+    /** 各章未压缩字节数，与 foliate 侧用来折算全书进度的量纲一致。 */
+    val sizes: LongArray
     val toc: List<ReaderEntry>
 
     init {
@@ -56,6 +59,7 @@ internal class EpubArchive(file: File) : Closeable {
             val href = item.attr("href")
             SpineItem(href, resolve(href), item.attr("media-type"), null)
         }
+        sizes = LongArray(spine.size) { i -> runCatching { zip.getEntry(spine[i].path)?.size ?: 0L }.getOrDefault(0L) }
         toc = readToc(manifest)
     }
 

@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -130,6 +132,15 @@ object FoliateEngine {
         override val interactions = events.asSharedFlow()
 
         private val openCc = OpenCc(application)
+
+        // 性能埋点：logcat -s EreadPerf。只打时间差，不做判断，方便改前改后对比。
+        private val startedAt = android.os.SystemClock.uptimeMillis()
+        private var seekStartedAt = 0L
+        private var seekLabel = ""
+        private fun perf(label: String) =
+            android.util.Log.i("EreadPerf", "${android.os.SystemClock.uptimeMillis() - startedAt}ms $label")
+        private fun perfSince(label: String, from: Long) =
+            android.util.Log.i("EreadPerf", "  +${android.os.SystemClock.uptimeMillis() - from}ms $label")
         private val ready = CompletableDeferred<Unit>()
         @Volatile private var pageLoaded = false
         @Volatile private var hostLoaded = false
@@ -165,9 +176,10 @@ object FoliateEngine {
                 when (type) {
                     // 页面已经在加载 host.html；这里只触发打开书，不能再 loadUrl，否则会自循环重载。
                     // 不能走 evaluate()：它会等 ready，而 ready 要等这行 open 的结果，会自己卡死 4 秒。
-                    "hostReady" -> { hostLoaded = true; start() }
+                    "hostReady" -> { perf("hostReady"); hostLoaded = true; start() }
                     "ready" -> {
                         ready.complete(Unit)
+                        perf("bookOpened")
                         pushStyle()
                         pendingNavigation?.let { target -> pendingNavigation = null; scope.launch { navigate(target) } }
                     }
@@ -224,7 +236,8 @@ object FoliateEngine {
                     is ReaderFontSource.Bundled -> application.resources.openRawResource(origin.resourceId)
                     is ReaderFontSource.LocalFile -> FileInputStream(File(origin.path))
                 }
-                WebResourceResponse("font/ttf", null, 200, "OK", NO_STORE, input)
+                // 字体不走 no-store：每个章节都是新 iframe，no-store 意味着每次翻章都重拉整份 TTF。
+                WebResourceResponse("font/ttf", null, 200, "OK", CACHEABLE, input)
             }.getOrNull()
         }
 
@@ -250,6 +263,7 @@ object FoliateEngine {
             if (closed || !sized) return
             if (!pageLoaded) {
                 pageLoaded = true
+                perf("sized")
                 webView.post { webView.loadUrl("$ORIGIN/host.html") }
                 return
             }
@@ -259,6 +273,10 @@ object FoliateEngine {
         }
 
         private fun publish(json: JSONObject) {
+            if (seekStartedAt > 0) {
+                perfSince("$seekLabel->relocate", seekStartedAt)
+                seekStartedAt = 0L
+            }
             val locator = JSONObject()
                 .put("href", json.optString("href"))
                 .put("type", "application/xhtml+xml")
@@ -303,6 +321,7 @@ object FoliateEngine {
                 throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "此位置属于不同原文件，旧记录已保留")
             }
             if (!ready.isCompleted) { pendingNavigation = publication; return }
+            seekStartedAt = android.os.SystemClock.uptimeMillis(); seekLabel = "navigate"
             val locator = runCatching { JSONObject(publication.locator) }.getOrNull() ?: return
             val target = JSONObject()
                 .put("href", locator.optString("href"))
@@ -312,7 +331,25 @@ object FoliateEngine {
             evaluate("window.eread.goTo(${JSONObject.quote(target.toString())})")
         }
 
+        /**
+         * 进度条拖动时的章节预览。按各章字节量折算，与 host.js 里 goTo 的折算同一套算法，
+         * 所以预览的章节和实际落点一致（边界处误差不大于一章）。
+         */
+        override fun progressEntry(progression: Double): Int? {
+            if (archive.spine.isEmpty()) return null
+            val total = archive.sizes.sumOf { it }
+            if (total <= 0L) return null
+            var accumulated = 0L
+            val target = (progression.coerceIn(0.0, 0.999) * total).toLong()
+            for (index in archive.spine.indices) {
+                accumulated += archive.sizes[index]
+                if (accumulated > target) return index
+            }
+            return archive.spine.size - 1
+        }
+
         override suspend fun seek(progression: Double) {
+            seekStartedAt = android.os.SystemClock.uptimeMillis(); seekLabel = "seek"
             require(progression.isFinite())
             evaluate("window.eread.goToFraction(${progression.coerceIn(0.0, 0.999)})")
         }
@@ -367,6 +404,7 @@ object FoliateEngine {
             buildList {
                 for (index in archive.spine.indices) {
                     if (size >= maximum) break
+                    currentCoroutineContext().ensureActive()
                     val text = archive.text(index).replace(Regex("[\\s\\u00a0]+"), " ")
                     if (text.isEmpty()) continue
                     var offset = text.indexOf(query, ignoreCase = true)
@@ -397,6 +435,8 @@ object FoliateEngine {
             closed = true
             scope.cancel()
             webView.post {
+                // 先卸页面再销毁：blob 里的章节文本和 zip.js 的整个 zip 缓存能立刻回收。
+                webView.loadUrl("about:blank")
                 webView.removeJavascriptInterface("EreadBridge")
                 webView.destroy()
             }
