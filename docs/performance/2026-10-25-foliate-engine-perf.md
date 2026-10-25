@@ -42,7 +42,7 @@
 
 ## 第二轮：六项待办的处置【实测】
 
-1. **WebViews: 2**：给引擎加了创建/销毁埋点，单次开书只有一条 `webview created`、无重复创建；meminfo 的 `WebViews: 2` 是 provider 层计数（含沙箱渲染进程），不是引擎泄漏。另测得**位置保存与恢复正常**：seek 到 41% → 强杀进程 → 重开回到 41%（`+5ms navigate->relocate`）。
+1. **WebViews: 2**：给引擎加了创建/销毁埋点，单次开书只有一条 `webview created`、无重复创建——但当时未解释第二个实例，结案过早。**第三轮补查**：第二个 WebView 是 `EReadApplication.kt:42` 的**预热渲染器**（启动 800ms 后创建空白 WebView，提前支付 Chromium 冷启动成本；内存压力下销毁、30s 后重建，代码注释写明用途）。所以 2 = 1 预热 + 1 会话，设计如此、非泄漏；这也是开书只要 ~1s 的前提之一。另测得**位置保存与恢复正常**：seek 到 41% → 强杀进程 → 重开回到 41%（`+5ms navigate->relocate`）。
 2. **整包 27MB 进 JS 堆（流式）**：已实现并被否决。Kotlin 侧给 `/book.epub` 补了 Range/206，JS 写了随机访问 zip 读取器；实测 **WebView 网络栈对被拦截资源的第二个 Range 请求必然 `Failed to fetch`**——fetch 与 XHR、唯一 URL/路径、`Cache-Control: no-store`、排空响应体全部试过，首个 Range 请求成功、后续必败（logcat 证据在案）。结论：要流式只能换成「Kotlin 自己解 zip、按章节喂给 book 接口」的架构，本期不做，已回退为整包 200。回退后 PSS ≈ 206–285MB（开书阶段波动）。
 3. **manifest 双重解析**：已修。`inspect` 与 `open` 共用按「路径+大小+修改时间」键控的 4 条 LRU 缓存。
 4. **下一章预取**：已修。relocate 后在 JS 侧预解下一章（`section.load()`），跨章翻页不再现加载。
@@ -67,14 +67,10 @@
 4. 【实测回归】进度条拖动的章节预览（`progressEntry`）在 Foliate 会话里没实现，拖动时看不到章节名。已按与 `host.js` 相同的字节量折算补上。
 5. 【源码】`WebResourceResponse` 不带 charset，WebView 按平台默认解码，中文注释可毁掉整段 CSS（上一轮已在设备上复现并修复，此处记录为长期约束）。
 
-**未修，按影响排序（下一批）：**
+**遗留（第二轮处置后仍开放的，已从上面的清单中逐项落定）：**
 
-6. 【实测】`WebViews: 2`：进程里存着两个 WebView 实例。疑似 `ReaderSessionHost` 因身份变化重建会话时旧实例未即时销毁。需要查 close 时机，可能是内存与 WebView 冷启动的双重来源。
-7. 【源码】`makeBook(url)` 走 `fetch → blob → ZipReader`，27MB 整包进 JS 堆。这是内存偏高和开书耗时的主要构成。foliate 的 book 接口支持流式供给，可改为按需解压。
-8. 【源码】每次开书把 OPF/NCX 全量解析两遍（导入 `inspect` 一次、打开 `open` 一次）。可缓存 manifest。
-9. 【实测推断】无下一章预取：跨章翻页要现加载现排版（seek 数据显示单章加载 + 排版约 200ms）。后台预载下一章可把这 200ms 藏掉。
-10. 【源码】简繁词表首次使用时在请求线程现编 1.5MB JSON（约百毫秒级），可挪后台预热。
-11. 【源码】`evaluate()` 在 `ready` 未完成时最多等 4s 后照发，极端时序下脚本会落在宿主加载前（当前未见触发，记录在案）。
+- 流式解包：Range/206 方案被 WebView 网络栈挡死（证据见第二轮第 2 条）。后续若做，路径是「Kotlin 自己解 zip、把每章 XHTML/资源喂给 foliate 的 book 接口」，能同时消掉整包进堆与重复解析两项，但属于一次中等规模重构。
+- 真机帧时间、真机开书对比、发热：全部未测。
 
 ## 结论
 
