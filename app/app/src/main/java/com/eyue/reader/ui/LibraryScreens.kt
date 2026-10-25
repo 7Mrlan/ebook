@@ -12,6 +12,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -64,8 +65,6 @@ import java.util.Locale
         CloudTransferProgress(cloudTaskLabel, cloudFraction, cloudCanCancel) else null
     val history = books.filter { it.lastReadAt > 0 }.sortedByDescending { it.lastReadAt }
     val featured = history.firstOrNull() ?: books.firstOrNull()
-    // 续读卡已经展示这一本，最近阅读不再重复；没有其它记录时整块不出现。
-    val recent = history.filter { it.id != featured?.id }
     LazyColumn(Modifier.fillMaxSize().testTag("reading_home"), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { if (featured != null) FeaturedBook(featured, history.isNotEmpty(), { onOpen(featured) },
@@ -81,20 +80,6 @@ import java.util.Locale
                 StatCell("${books.count { it.progress >= .999f }}", "已读完", Modifier.weight(1f))
             }
         }
-        if (recent.isNotEmpty()) item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("最近阅读", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("  ${recent.size}", fontSize = 13.sp, color = Muted)
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = onShelf, contentPadding = PaddingValues(0.dp)) {
-                    Text("查看书架", fontSize = 12.sp); Icon(Icons.Outlined.ChevronRight, null, Modifier.size(15.dp))
-                }
-            }
-        }
-        if (recent.isNotEmpty()) items(recent.take(6), key = { it.id }) { book -> HistoryRow(book, { onOpen(book) },
-            onCloud?.let { { it(book) } }, cloudBusy || transfer(book) != null, transfer(book) != null,
-            transfer(book)?.stage.orEmpty(), transfer(book)?.fraction,
-            onCancelCloud?.let { { it(book) } }, transfer(book)?.cancellable == true, book.id in cloudDirtyBookIds) }
     }
 }
 
@@ -145,21 +130,36 @@ import java.util.Locale
     }
 }
 
-@Composable fun HistoryRow(book: Book, onOpen: () -> Unit, onCloud: (() -> Unit)? = null, cloudBusy: Boolean = false,
+/**
+ * 书架列表行。与宫格同一套交互（单击阅读、长按操作面板），封面比例与宫格一致（0.72），
+ * 不再挂上传钮与行尾 ⋯，最新章节作为第三行信息保留。
+ */
+@Composable private fun ListDivider(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(Line))
+}
+
+@Composable private fun ShelfListRow(book: Book, onOpen: () -> Unit, onLongClick: () -> Unit,
     cloudInProgress: Boolean = false, cloudTaskLabel: String = "", cloudFraction: Float? = null,
     onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = !book.cloudOnly, onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
-        BookCover(book, Modifier.width(44.dp).height(66.dp), onCloud, cloudBusy, cloudInProgress, cloudTaskLabel, cloudFraction,
-            onCancelCloud, cloudCanCancel, cloudDirty)
+    Row(Modifier.fillMaxWidth().combinedClickable(enabled = !book.cloudOnly, onClick = onOpen, onLongClick = onLongClick)
+        .testTag("shelf_list_row_${book.id}"), verticalAlignment = Alignment.CenterVertically) {
+        BookCover(book, Modifier.width(62.dp).height(86.dp), null, cloudInProgress, cloudInProgress,
+            cloudTaskLabel, cloudFraction, onCancelCloud, cloudCanCancel, cloudDirty)
         Column(Modifier.weight(1f).padding(start = 15.dp)) {
-            Text(book.title, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOf(book.author, chapterLabel(book)).filter { it.isNotBlank() }.joinToString(" · "),
-                color = Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${relativeTime(book.lastReadAt)} · 第 ${book.chapterIndex + 1}/${book.chapters.size} 章 · ${(book.progress * 100).toInt()}%",
-                color = Olive, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = if (book.cloudOnly) Muted else Ink)
+            if (book.author.isNotBlank()) Text(book.author, color = Muted, fontSize = 11.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.Bottom) {
+                Text("${(book.progress * 100).toInt()}%", fontSize = 11.sp, color = Olive, fontWeight = FontWeight.Medium)
+                Text(chapterLabel(book), fontSize = 11.sp, color = Muted, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+            }
+            if (book.chapters.lastOrNull()?.title?.isNotBlank() == true) Text(
+                "最新 · ${book.chapters.lastOrNull()?.title.orEmpty()}", fontSize = 10.5.sp, color = Muted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
         }
         if (book.cloudOnly) Text("待下载", color = Muted, fontSize = 10.sp)
-        else Icon(Icons.Outlined.ChevronRight, "继续阅读", tint = Muted, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -353,27 +353,29 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 }
             }
         } else {
-            LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                items(pendingImports, key = { "import-${it.id}" }) { PendingShelfBook(it, grid = false) }
-                items(displayed, key = { it.id }) { book ->
+            LazyColumn(contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)) {
+                itemsIndexed(pendingImports, key = { _, item -> "import-${item.id}" }) { index, item ->
+                    PendingShelfBook(item, grid = false)
+                    if (index < pendingImports.size - 1 || displayed.isNotEmpty()) ListDivider(Modifier.padding(top = 12.dp))
+                }
+                itemsIndexed(displayed, key = { _, book -> book.id }) { index, book ->
                     Column {
                         if (selectingBackup) Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(book.id in backupSelection, { selectBackup(book) },
                                 modifier = Modifier.testTag("backup_select_${book.id}"))
                             Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        HistoryRow(book, { if (selectingBackup) selectBackup(book) else onOpen(book) }, onCloud?.let { { it(book) } }, cloudBusy || transfer(book) != null,
-                            transfer(book) != null, transfer(book)?.stage.orEmpty(), transfer(book)?.fraction,
-                            onCancelCloud?.let { { it(book) } }, transfer(book)?.cancellable == true, book.id in cloudDirtyBookIds)
-                        Row(Modifier.fillMaxWidth().padding(start = 68.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("最新 · ${book.chapters.lastOrNull()?.title.orEmpty()}", modifier = Modifier.weight(1f),
-                                color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            ShelfBookMenu(book, onDetails = { details = book }, onMove = { moving = book }, onDelete = { deleting = book },
-                                onDeleteCloud = onDeleteCloud?.let { { deletingCloud = book } }, cloudBusy = cloudBusy || transfer(book) != null,
-                                onClearAiSpeechCache = if (onClearAiSpeechCache != null || onClearSpeechWithCloud != null) { { clearingAiSpeech = book } } else null,
-                                onGenerateSpeech = onGenerateSpeech?.let { { it(book.id) } },
-                                onVoiceRoles = onVoiceRoles?.let { { it(book.id) } })
-                        }
+                        // 与宫格一致：单击阅读，长按弹操作面板；封面不再挂上传钮，行尾不再挂 ⋯。
+                        ShelfListRow(book,
+                            onOpen = { if (selectingBackup) selectBackup(book) else onOpen(book) },
+                            onLongClick = { if (!selectingBackup) sheetBook = book },
+                            cloudInProgress = transfer(book) != null, cloudTaskLabel = transfer(book)?.stage.orEmpty(),
+                            cloudFraction = transfer(book)?.fraction,
+                            onCancelCloud = onCancelCloud?.let { { it(book) } }, cloudCanCancel = transfer(book)?.cancellable == true,
+                            cloudDirty = book.id in cloudDirtyBookIds)
+                        if (index < displayed.size - 1 || pendingImports.isNotEmpty())
+                            ListDivider(Modifier.padding(start = 101.dp, top = 14.dp))
+                        else Modifier.padding(bottom = 4.dp)
                     }
                 }
             }
@@ -638,36 +640,6 @@ private const val UNGROUPED_FILTER = "@ungrouped"
     } else Row(Modifier.fillMaxWidth().testTag("pending_import_book"), verticalAlignment = Alignment.CenterVertically) {
         cover()
         Column(Modifier.weight(1f).padding(start = 15.dp)) { description() }
-    }
-}
-
-@Composable private fun ShelfBookMenu(book: Book, modifier: Modifier = Modifier, onDetails: () -> Unit,
-    onMove: () -> Unit, onDelete: () -> Unit, onDeleteCloud: (() -> Unit)? = null, cloudBusy: Boolean = false,
-    onClearAiSpeechCache: (() -> Unit)? = null, onGenerateSpeech: (() -> Unit)? = null,
-    onVoiceRoles: (() -> Unit)? = null) {
-    var expanded by remember(book.id) { mutableStateOf(false) }
-    Box(modifier) {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.size(26.dp).testTag("shelf_book_more_${book.id}")) {
-            Icon(Icons.Outlined.MoreHoriz, "书籍信息", Modifier.size(18.dp), tint = Ink)
-        }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("书籍信息") }, onClick = { expanded = false; onDetails() })
-            DropdownMenuItem(text = { Text("移动分组") }, onClick = { expanded = false; onMove() })
-            if (book.hasSpeechText() && onGenerateSpeech != null) DropdownMenuItem(
-                text = { Text("转化 AI 语音") }, onClick = { expanded = false; onGenerateSpeech() },
-                modifier = Modifier.testTag("shelf_book_generate_speech_${book.id}"))
-            if (book.mode == LibraryMode.NOVEL && onVoiceRoles != null) DropdownMenuItem(
-                text = { Text("角色音色") }, onClick = { expanded = false; onVoiceRoles() },
-                modifier = Modifier.testTag("shelf_book_voice_roles_${book.id}"))
-            if (book.cloudEnabled && onDeleteCloud != null) DropdownMenuItem(
-                text = { Text("删除云端文件", color = MaterialTheme.colorScheme.error) },
-                onClick = { expanded = false; onDeleteCloud() }, enabled = !cloudBusy,
-                modifier = Modifier.testTag("shelf_book_delete_cloud_${book.id}"))
-            if (book.mode == LibraryMode.NOVEL && !book.cloudOnly && onClearAiSpeechCache != null) DropdownMenuItem(
-                text = { Text("清理 AI 语音缓存") }, onClick = { expanded = false; onClearAiSpeechCache() },
-                modifier = Modifier.testTag("shelf_book_clear_ai_speech_${book.id}"))
-            DropdownMenuItem(text = { Text("移出书架", color = MaterialTheme.colorScheme.error) }, onClick = { expanded = false; onDelete() })
-        }
     }
 }
 
