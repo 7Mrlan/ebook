@@ -227,6 +227,7 @@ object FoliateEngine {
                         "complete" -> completeRequest(json)
                         "relocate" -> if (renderState.value.phase == ReaderRenderState.Phase.READY &&
                             json.optLong("requestId") == latestRequest) publish(json)
+                        "gesture" -> events.tryEmit(ReaderInteraction.Gesture(if (json.has("forward")) json.optBoolean("forward") else null))
                     "tap" -> events.tryEmit(ReaderInteraction.Tap(
                         json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
                         json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)))
@@ -454,6 +455,7 @@ object FoliateEngine {
             return JSONObject().put("css", styleCss(snapshot, index, key)).put("font", index != null)
                 .put("fontSize", snapshot.fontSize.coerceIn(12.0, 40.0)).put("bold", snapshot.bold)
                 .put("scroll", snapshot.scroll).put("conversion", snapshot.chineseConversion.name)
+                .put("pageAxis", snapshot.pageAxis.name.lowercase()).put("animated", snapshot.animated)
         }
 
         private suspend fun submit(kind: String, target: JSONObject? = null) {

@@ -3,6 +3,7 @@
 // Kotlin 才会把一段 CSS 传进来（setStyle），并且这段 CSS 只在显式覆盖时才包含 !important。
 import './view.js'
 import { makeNativeBook } from './native-loader.js'
+import { PagedTouchController } from './paged-touch.js'
 
 const bridge = window.EreadBridge
 const send = (type, payload) => {
@@ -14,8 +15,9 @@ document.body.append(view)
 
 // 视口尺寸用像素写死：WebView 里 100vh / 百分比高度会算成 0，foliate 随即按 0 分栏出空白页。
 function sizeHost() {
-  view.style.cssText = 'display:block;position:fixed;left:0;top:0;background:transparent;' +
-    `width:${window.innerWidth}px;height:${window.innerHeight}px;`
+  // Resize must preserve the operation's pointer-events gate while it waits for layout/fonts.
+  Object.assign(view.style, { display: 'block', position: 'fixed', left: '0', top: '0', background: 'transparent',
+    width: `${window.innerWidth}px`, height: `${window.innerHeight}px` })
 }
 sizeHost()
 window.addEventListener('resize', sizeHost)
@@ -29,6 +31,8 @@ const transformedBooks = new WeakSet()
 const attached = new WeakSet()
 const painted = new Set()
 const appliedStyles = new WeakMap()
+const rendererHooks = new WeakSet()
+const fixedInputs = new Map()
 
 // ---- 简繁转换 ------------------------------------------------------------
 
@@ -132,6 +136,7 @@ async function applyOperationStyle(style, operation) {
   currentScroll = !!style.scroll
   if (changed && view.book) {
     const book = view.book
+    clearFixedInputs()
     view.close()
     book.clearCache?.()
     archiveLoader?.clear()
@@ -139,8 +144,28 @@ async function applyOperationStyle(style, operation) {
     ensureCurrent(operation)
     installTransform()
   }
-  const flow = currentScroll ? 'scrolled' : 'paginated'
-  if (view.renderer?.getAttribute('flow') !== flow) view.renderer?.setAttribute('flow', flow)
+  const renderer = view.renderer
+  if (renderer) {
+    renderer.inputEnabled = false
+    if (!rendererHooks.has(renderer)) {
+      rendererHooks.add(renderer)
+      renderer.addEventListener('user-navigation', () => {
+        if (!working && !closed && renderer === view.renderer) send('gesture', {})
+      })
+      renderer.addEventListener('error', event => {
+        if (working || closed || renderer !== view.renderer) return
+        renderer.inputEnabled = false
+        view.style.pointerEvents = 'none'
+        send('error', { message: String(event.detail?.message ?? event.detail ?? '翻页失败') })
+      })
+    }
+    const flow = currentScroll ? 'scrolled' : 'paginated'
+    if (renderer.getAttribute('flow') !== flow) renderer.setAttribute('flow', flow)
+    const axis = style.pageAxis === 'vertical' ? 'vertical' : 'horizontal'
+    if (renderer.getAttribute('swipe-axis') !== axis) renderer.setAttribute('swipe-axis', axis)
+    if (style.animated && !currentScroll) renderer.setAttribute('animated', '')
+    else renderer.removeAttribute('animated')
+  }
   applyStyles()
 }
 
@@ -156,14 +181,45 @@ function applyStyles() {
 
 // ---- 选区与点击 ----------------------------------------------------------
 
+function clearFixedInputs() {
+  for (const controller of fixedInputs.values()) controller.destroy()
+  fixedInputs.clear()
+}
+function bindFixedInput(doc) {
+  if (!view.isFixedLayout || fixedInputs.has(doc)) return
+  const renderer = view.renderer
+  const controller = new PagedTouchController({
+    axis: () => 'horizontal', enabled: () => !closed && !working && renderer === view.renderer && renderer.inputEnabled !== false,
+    busy: () => working, scale: () => window.visualViewport?.scale ?? 1,
+    selected: () => doc.getSelection?.()?.isCollapsed === false,
+    start: () => send('gesture', {}), move: () => {}, cancel: () => {},
+    end: ({ distance }) => send('gesture', { forward: view.book?.dir === 'rtl' ? distance < 0 : distance > 0 }),
+  })
+  controller.bind(doc)
+  fixedInputs.set(doc, controller)
+}
+function pruneFixedInputs() {
+  const current = new Set((view.renderer?.getContents?.() ?? []).map(content => content.doc))
+  for (const [doc, controller] of fixedInputs) if (!current.has(doc)) { controller.destroy(); fixedInputs.delete(doc) }
+}
+
 function attach(doc, index) {
   if (!doc || attached.has(doc)) return
   attached.add(doc)
+  bindFixedInput(doc)
 
   doc.addEventListener('click', event => {
+    if (working || closed || view.renderer?.inputEnabled === false) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      return
+    }
     const selection = doc.getSelection?.()
     if (selection && !selection.isCollapsed) return
     const target = event.target instanceof Element ? event.target : null
+    // Links/media controls own their tap. Sending an edge tap too would race their own
+    // navigation with an unrelated next/previous request.
+    if (target?.closest('a,button,input,textarea,select,summary,video,audio,[contenteditable="true"]')) return
     const image = target?.closest('img, svg image')
     if (image && !image.closest('a')) {
       event.preventDefault()
@@ -175,7 +231,8 @@ function attach(doc, index) {
     }
     // 分页器自己负责触摸滑动翻页；这里只把点击位置交给宿主做工具栏显隐与翻页区判断。
     send('tap', {
-      x: event.clientX / Math.max(1, doc.documentElement.clientWidth),
+      x: view.book?.dir === 'rtl' ? 1 - event.clientX / Math.max(1, doc.documentElement.clientWidth)
+        : event.clientX / Math.max(1, doc.documentElement.clientWidth),
       y: event.clientY / Math.max(1, doc.documentElement.clientHeight),
     })
   }, true)
@@ -395,6 +452,12 @@ async function settle(operation, cfi) {
   ensureCurrent(operation)
 }
 async function perform(operation) {
+  if (view.renderer) {
+    view.renderer.inputEnabled = false
+    await view.renderer.whenIdle?.()
+    ensureCurrent(operation)
+    view.renderer.flushLocation?.()
+  }
   if (operation.kind === 'open') {
     const loader = await makeNativeBook(operation.base)
     if (closed) { loader.dispose(); ensureCurrent(operation) }
@@ -417,6 +480,7 @@ async function perform(operation) {
     await navigateTo(anchor)
   await settle(operation, view.lastLocation?.cfi)
   const location = locationPayload()
+  pruneFixedInputs()
   committedId = operation.id
   send('complete', { id: operation.id, status: 'ready', location })
   prefetchAround(location.index)
@@ -424,6 +488,9 @@ async function perform(operation) {
 async function drain() {
   if (working) return
   working = true
+  view.style.pointerEvents = 'none'
+  if (view.renderer) view.renderer.inputEnabled = false
+  for (const controller of fixedInputs.values()) controller.cancel()
   try {
     while (pendingOperation && !closed) {
       const operation = pendingOperation
@@ -434,7 +501,12 @@ async function drain() {
         send('complete', { id: operation.id, status: closed || operation.id !== latestId ? 'cancelled' : 'failed', message: String(error?.message ?? error) })
       }
     }
-  } finally { working = false }
+  } finally {
+    working = false
+    const enabled = !closed && committedId === latestId
+    if (view.renderer) view.renderer.inputEnabled = enabled
+    view.style.pointerEvents = enabled ? '' : 'none'
+  }
 }
 
 // ---- Host API -------------------------------------------------------------
@@ -452,6 +524,7 @@ window.eread = {
   close() {
     if (closed) return
     closed = true
+    clearFixedInputs()
     if (pendingOperation) send('complete', { id: pendingOperation.id, status: 'cancelled' })
     pendingOperation = null
     try { view.close() } finally { archiveLoader?.dispose(); archiveLoader = null }

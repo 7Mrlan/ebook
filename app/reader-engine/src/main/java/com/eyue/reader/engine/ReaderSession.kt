@@ -28,10 +28,15 @@ data class ReaderStyle(
     val backgroundImagePath: String? = null,
     val backgroundImageOpacity: Double = 1.0,
     val backgroundImageBlur: Double = 0.0,
+    val pageAxis: ReaderPageAxis = ReaderPageAxis.HORIZONTAL,
+    val animated: Boolean = false,
 )
+enum class ReaderPageAxis { HORIZONTAL, VERTICAL }
 enum class ReaderChineseConversion { ORIGINAL, SIMPLIFIED, TRADITIONAL }
 sealed interface ReaderInteraction {
     data class Tap(val xFraction: Float, val yFraction: Float) : ReaderInteraction
+    /** A recognized manual gesture; fixed-layout pages supply a direction to navigate once. */
+    data class Gesture(val forward: Boolean? = null) : ReaderInteraction
     data class Footnote(val html: String) : ReaderInteraction
     data class Image(val resource: String, val description: String = "") : ReaderInteraction
     data class ExternalLink(val url: String) : ReaderInteraction

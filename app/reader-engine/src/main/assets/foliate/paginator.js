@@ -1,4 +1,5 @@
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+import { PagedTouchController, mapPageInput, pageGestureTarget } from './paged-touch.js'
+import { NavigationQueue } from './navigation-queue.js'
 
 const debounce = (f, wait, immediate) => {
     let timeout
@@ -208,6 +209,8 @@ const setStylesImportant = (el, styles) => {
 }
 
 class View {
+    #destroyed = false
+    #abortLoad
     #observer = new ResizeObserver(() => this.expand())
     #element = document.createElement('div')
     #iframe = document.createElement('iframe')
@@ -252,32 +255,37 @@ class View {
     }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
-        return new Promise(resolve => {
+        return new Promise((resolve, reject) => {
+            this.#abortLoad = () => reject(new DOMException('阅读器已关闭', 'AbortError'))
             this.#iframe.addEventListener('load', () => {
-                const doc = this.document
-                afterLoad?.(doc)
+                try {
+                    if (this.#destroyed) { resolve(); return }
+                    const doc = this.document
+                    afterLoad?.(doc)
 
-                // it needs to be visible for Firefox to get computed style
-                this.#iframe.style.display = 'block'
-                const { vertical, rtl } = getDirection(doc)
-                const background = getBackground(doc)
-                this.#iframe.style.display = 'none'
+                    // it needs to be visible for Firefox to get computed style
+                    this.#iframe.style.display = 'block'
+                    const { vertical, rtl } = getDirection(doc)
+                    const background = getBackground(doc)
+                    this.#iframe.style.display = 'none'
 
-                this.#vertical = vertical
-                this.#rtl = rtl
+                    this.#vertical = vertical
+                    this.#rtl = rtl
 
-                this.#contentRange.selectNodeContents(doc.body)
-                const layout = beforeRender?.({ vertical, rtl, background })
-                this.#iframe.style.display = 'block'
-                this.render(layout)
-                this.#observer.observe(doc.body)
+                    this.#contentRange.selectNodeContents(doc.body)
+                    const layout = beforeRender?.({ vertical, rtl, background })
+                    this.#iframe.style.display = 'block'
+                    this.render(layout)
+                    this.#observer.observe(doc.body)
 
-                // the resize observer above doesn't work in Firefox
-                // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
-                // until the bug is fixed we can at least account for font load
-                doc.fonts.ready.then(() => this.expand())
+                    // the resize observer above doesn't work in Firefox
+                    // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
+                    // until the bug is fixed we can at least account for font load
+                    doc.fonts.ready.then(() => this.expand())
 
-                resolve()
+                    resolve()
+                } catch (error) { reject(error) }
+                finally { this.#abortLoad = null }
             }, { once: true })
             this.#iframe.src = src
         })
@@ -360,6 +368,7 @@ class View {
         }
     }
     expand() {
+        if (this.#destroyed) return
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
@@ -416,14 +425,17 @@ class View {
         return this.#overlayer
     }
     destroy() {
-        if (this.document) this.#observer.unobserve(this.document.body)
+        this.#destroyed = true
+        this.#abortLoad?.()
+        this.#abortLoad = null
+        this.#observer.disconnect()
     }
 }
 
 // NOTE: everything here assumes the so-called "negative scroll type" for RTL
 export class Paginator extends HTMLElement {
     static observedAttributes = [
-        'flow', 'gap', 'margin',
+        'flow', 'swipe-axis', 'gap', 'margin',
         'max-inline-size', 'max-block-size', 'max-column-count',
     ]
     #root = this.attachShadow({ mode: 'closed' })
@@ -440,14 +452,40 @@ export class Paginator extends HTMLElement {
     #index = -1
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
     #justAnchored = false
-    #locked = false // while true, prevent any further navigation
+    #navigation = new NavigationQueue()
+    #destroyed = false
+    #inputEnabled = true
+    #inputGeneration = 0
+    #touchDocument = null
+    #gestureOffset = 0
+    #gesturePage = 1
+    #gestureScrollProp
+    #touch = new PagedTouchController({
+        axis: () => this.getAttribute('swipe-axis') === 'vertical' ? 'vertical' : 'horizontal',
+        enabled: () => this.#inputEnabled && !this.scrolled && !this.#destroyed,
+        busy: () => this.#navigation.busy,
+        scale: () => globalThis.visualViewport?.scale ?? 1,
+        selected: () => this.#touchDocument?.getSelection?.()?.isCollapsed === false,
+        start: busy => {
+            if (!busy) {
+                this.#gestureScrollProp = this.scrollProp
+                this.#gestureOffset = this.#container[this.scrollProp]
+                this.#gesturePage = this.page
+            }
+            this.dispatchEvent(new Event('user-navigation'))
+        },
+        move: delta => {
+            const mapped = mapPageInput(delta, this.getAttribute('swipe-axis'), this.#vertical, this.#rtl)
+            this.scrollBy(mapped.x, mapped.y)
+        },
+        end: gesture => this.#releaseGesture(gesture),
+        cancel: busy => { if (!busy && this.#gestureScrollProp) this.#container[this.#gestureScrollProp] = this.#gestureOffset },
+    })
     #styles
     #styleMap = new WeakMap()
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
     #mediaQueryListener
     #scrollBounds
-    #touchState
-    #touchScrolled
     #lastVisibleRange
     constructor() {
         super()
@@ -564,15 +602,15 @@ export class Paginator extends HTMLElement {
             }
         }, 250))
 
-        const opts = { passive: false }
-        this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
-        this.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
-        this.addEventListener('touchend', this.#onTouchEnd.bind(this))
         this.addEventListener('load', ({ detail: { doc } }) => {
-            doc.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
-            doc.addEventListener('touchmove', this.#onTouchMove.bind(this), opts)
-            doc.addEventListener('touchend', this.#onTouchEnd.bind(this))
+            this.#touch.unbind(this.#touchDocument)
+            this.#touch.unwatchClicks(this.#touchDocument)
+            this.#touchDocument = doc
+            this.#touch.watchClicks(doc)
+            this.#updateInput()
         })
+        this.#touch.watchClicks(this)
+        this.#updateInput()
 
         this.addEventListener('relocate', ({ detail }) => {
             if (detail.reason === 'selection') setSelectionTo(this.#anchor, 0)
@@ -628,7 +666,11 @@ export class Paginator extends HTMLElement {
     attributeChangedCallback(name, _, value) {
         switch (name) {
             case 'flow':
+                this.#resetInput()
                 this.render()
+                break
+            case 'swipe-axis':
+                this.#resetInput()
                 break
             case 'gap':
             case 'margin':
@@ -674,7 +716,7 @@ export class Paginator extends HTMLElement {
         }
         this.#view = new View({
             container: this,
-            onExpand: () => this.#scrollToAnchor(this.#anchor),
+            onExpand: () => { if (!this.#touch.dragging) this.#scrollToAnchor(this.#anchor) },
         })
         this.#container.append(this.#view.element)
         return this.#view
@@ -805,66 +847,50 @@ export class Paginator extends HTMLElement {
         element[scrollProp] = Math.max(min, Math.min(max,
             element[scrollProp] + delta))
     }
-    snap(vx, vy) {
-        const velocity = this.#vertical ? vy : vx
-        const [offset, a, b] = this.#scrollBounds
-        const { start, end, pages, size } = this
-        const min = Math.abs(offset) - a
-        const max = Math.abs(offset) + b
-        const d = velocity * (this.#rtl ? -size : size)
-        const page = Math.floor(
-            Math.max(min, Math.min(max, (start + end) / 2
-                + (isNaN(d) ? 0 : d))) / size)
-
-        this.#scrollToPage(page, 'snap').then(() => {
-            const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
-            if (dir) return this.#goTo({
-                index: this.#adjacentIndex(dir),
-                anchor: dir < 0 ? () => 1 : () => 0,
+    get inputEnabled() { return this.#inputEnabled }
+    set inputEnabled(value) {
+        if (this.#inputEnabled === !!value) return
+        this.#inputEnabled = !!value
+        this.#resetInput()
+    }
+    whenIdle() { return this.#navigation.idle }
+    flushLocation() { if (this.#view?.document && !this.#destroyed) this.#afterScroll('scroll') }
+    #resetInput() {
+        this.#inputGeneration++
+        this.#navigation.clearGesture()
+        this.#touch.cancel()
+        this.#updateInput()
+    }
+    #updateInput() {
+        this.#touch.unbind(this)
+        this.#touch.unbind(this.#touchDocument)
+        if (this.#inputEnabled && !this.scrolled && !this.#destroyed) {
+            this.#touch.bind(this)
+            this.#touch.bind(this.#touchDocument)
+        }
+    }
+    #releaseGesture({ distance, busy }) {
+        const generation = this.#inputGeneration
+        const originPage = this.#gesturePage
+        const axis = this.getAttribute('swipe-axis')
+        const forward = mapPageInput(distance, axis, this.#vertical, this.#rtl).forward
+        requestAnimationFrame(() => {
+            if (generation !== this.#inputGeneration || !this.#inputEnabled || this.scrolled || this.#destroyed) return
+            const action = busy || this.#navigation.busy ? () => this.#turnPageInternal(forward ? 1 : -1)
+                : () => this.#finishGesture(originPage, forward)
+            this.#navigation.run(action, true).catch(error => {
+                if (!this.#destroyed) this.dispatchEvent(new CustomEvent('error', { detail: error }))
             })
         })
     }
-    #onTouchStart(e) {
-        const touch = e.changedTouches[0]
-        this.#touchState = {
-            x: touch?.screenX, y: touch?.screenY,
-            t: e.timeStamp,
-            vx: 0, xy: 0,
-        }
-    }
-    #onTouchMove(e) {
-        const state = this.#touchState
-        if (state.pinched) return
-        state.pinched = globalThis.visualViewport.scale > 1
-        if (this.scrolled || state.pinched) return
-        if (e.touches.length > 1) {
-            if (this.#touchScrolled) e.preventDefault()
-            return
-        }
-        e.preventDefault()
-        const touch = e.changedTouches[0]
-        const x = touch.screenX, y = touch.screenY
-        const dx = state.x - x, dy = state.y - y
-        const dt = e.timeStamp - state.t
-        state.x = x
-        state.y = y
-        state.t = e.timeStamp
-        state.vx = dx / dt
-        state.vy = dy / dt
-        this.#touchScrolled = true
-        this.scrollBy(dx, dy)
-    }
-    #onTouchEnd() {
-        this.#touchScrolled = false
-        if (this.scrolled) return
-
-        // XXX: Firefox seems to report scale as 1... sometimes...?
-        // at this point I'm basically throwing `requestAnimationFrame` at
-        // anything that doesn't work
-        requestAnimationFrame(() => {
-            if (globalThis.visualViewport.scale === 1)
-                this.snap(this.#touchState.vx, this.#touchState.vy)
-        })
+    async #finishGesture(originPage, forward) {
+        if (!this.#view) return
+        // The origin is captured before dragging: the midpoint may already lie on the next page.
+        // An accepted short or long swipe advances exactly one page, independent of fling speed.
+        const target = pageGestureTarget(originPage, forward, this.pages)
+        const adjacent = target.section ? this.#adjacentIndex(target.section) : null
+        await this.#scrollToPage(target.page + (adjacent != null ? target.section : 0), 'snap')
+        if (adjacent != null) await this.#goTo({ index: adjacent, anchor: target.section < 0 ? () => 1 : () => 0 })
     }
     // allows one to process rects as if they were LTR and horizontal
     #getRectMapper() {
@@ -974,6 +1000,7 @@ export class Paginator extends HTMLElement {
     }
     async #display(promise) {
         const { index, src, anchor, onLoad, select } = await promise
+        if (this.#destroyed) throw new DOMException('阅读器已关闭', 'AbortError')
         this.#index = index
         const hasFocus = this.#view?.document?.hasFocus()
         if (src) {
@@ -990,6 +1017,7 @@ export class Paginator extends HTMLElement {
             }
             const beforeRender = this.#beforeRender.bind(this)
             await view.load(src, afterLoad, beforeRender)
+            if (this.#destroyed) throw new DOMException('阅读器已关闭', 'AbortError')
             this.dispatchEvent(new CustomEvent('create-overlayer', {
                 detail: {
                     doc: view.document, index,
@@ -1023,10 +1051,12 @@ export class Paginator extends HTMLElement {
                 }))
         }
     }
-    async goTo(target) {
-        if (this.#locked) return
-        const resolved = await target
-        if (this.#canGoToIndex(resolved.index)) return this.#goTo(resolved)
+    goTo(target) {
+        return this.#navigation.run(async () => {
+            const resolved = await target
+            if (!resolved || !this.#canGoToIndex(resolved.index)) throw new Error('无效章节位置')
+            await this.#goTo(resolved)
+        })
     }
     #scrollPrev(distance) {
         if (!this.#view) return true
@@ -1061,24 +1091,15 @@ export class Paginator extends HTMLElement {
         for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)
             if (this.sections[index]?.linear !== 'no') return index
     }
-    async #turnPage(dir, distance) {
-        if (this.#locked) return
-        this.#locked = true
+    async #turnPageInternal(dir, distance) {
+        if (!this.#view || this.#destroyed) return
         const prev = dir === -1
         const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-        if (shouldGo) await this.#goTo({
-            index: this.#adjacentIndex(dir),
-            anchor: prev ? () => 1 : () => 0,
-        })
-        if (shouldGo || !this.hasAttribute('animated')) await wait(100)
-        this.#locked = false
+        const index = this.#adjacentIndex(dir)
+        if (shouldGo && index != null) await this.#goTo({ index, anchor: prev ? () => 1 : () => 0 })
     }
-    prev(distance) {
-        return this.#turnPage(-1, distance)
-    }
-    next(distance) {
-        return this.#turnPage(1, distance)
-    }
+    prev(distance) { return this.#navigation.run(() => this.#turnPageInternal(-1, distance)) }
+    next(distance) { return this.#navigation.run(() => this.#turnPageInternal(1, distance)) }
     prevSection() {
         return this.goTo({ index: this.#adjacentIndex(-1) })
     }
@@ -1125,7 +1146,12 @@ export class Paginator extends HTMLElement {
         this.#view.document.defaultView.focus()
     }
     destroy() {
-        this.#observer.unobserve(this)
+        this.#destroyed = true
+        this.#inputGeneration++
+        this.#touch.destroy()
+        this.#touchDocument = null
+        this.#navigation.close()
+        this.#observer.disconnect()
         this.#transformTarget?.removeEventListener('data', this.#transformData)
         this.#view?.destroy()
         this.#view = null

@@ -2,9 +2,9 @@
 
 日期：2026-10-26。唯一执行记录：本文件。每批代码修改后立即补充状态、增量对抗性审查、验证、剩余问题和下一步；恢复任务先读本文和 `git status`，不得用聊天记忆替代。
 
-**当前状态：B1–B4 代码阶段完成，逐批增量复审与最终规定构建通过；真机、Mac 模拟器及 U-FOLIATE-01 均未验收。** 下方逐批记录保留失败/修正的真实过程，最终交付检查是本轮最新证据。当前本地 APK 为 Android Debug 证书签名，未作为正式更新发布。
+**当前状态：B1–B4 与 U-FOLIATE-01 专项 C1–C4 的源码修复、增量审查和最终构建完成。U-FOLIATE-01 仍待用户实机验收，Mac 模拟器未启动。** 最新证据在文末“专项最终交付”；历史条目保留原始失败/修正，不沿用其旧 APK 哈希。当前本地 APK 为 Android Debug 证书签名，未作为正式更新发布。
 
-## Goal（已开启）
+## Goal（B1–B4 代码阶段已完成）
 
 在 `develop` 修复 Foliate 接入审查 F1–F10，并完成已确定的开书、进度跳转、字体和简繁链路优化，使异步操作只提交有效结果、缓存按内容与转换版本失效、初始目标一次加载，且损坏资源与失败操作有可退出终态。消除不必要的整包 JS ZIP 读取、重复结构解析与错误字体准备，不承诺未经设备测量的提速数字。
 
@@ -26,9 +26,9 @@
 
 ## 问题映射
 
-### 用户实机反馈 U-FOLIATE-01（2026-10-26，待验证）
+### 用户实机反馈 U-FOLIATE-01（2026-10-26，源码专项修复完成、待设备验收）
 
-用户原始反馈：最开始选择滚动，实际却是翻页效果，而且很卡、不流畅；即使切换翻页模式，翻页逻辑也很奇怪。用户本次只要求记录，没有授权现在启动设备测试。
+用户原始反馈：最开始选择滚动，实际却是翻页效果，而且很卡、不流畅；即使切换翻页模式，翻页逻辑也很奇怪。用户当时只要求记录；后续已授权下方专项研究/编码/增量审查，仍没有授权现在启动设备测试。
 
 证据类别：用户实机观察。未给出受测 APK 版本、具体书籍、完整操作序列与录屏；本轮不据此推断根因，也不要求用户现在补充。可能与 F2/F3 的初始 flow/重建 flow 有关；分页手势与滚动状态是否还有其他冲突，需后续针对实际代码与用户统一设备验收确认。不得用已修某处 flow 等同于该反馈已解决。
 
@@ -168,3 +168,109 @@ B4 限定收口复查：reviewer 确认数量不符/未知路径误认问题关�
 - 开书/拖进度/字体/简繁的设备耗时、帧率、内存均未测；U-FOLIATE-01 与上述设备清单全部保持待用户统一验收；Mac 模拟器未启动。
 
 代码阶段已完成。恢复或进入设备验收时先读本文件、Git 提交与实际 APK 哈希，不用历史模拟器数字作为本轮通过证据。
+
+## U-FOLIATE-01 专项实施计划（2026-10-26）
+
+用户已要求研究、列详细计划、开始编码并做对抗性代码审查。本轮使用 systematic-debugging 固定源码因果与反例，再按 writing-plans 分批实施；不等待额外确认，不开启设备。起点 `develop@e8e6e95`，工作区干净，单 writer，独立 reviewer 只读当批增量。
+
+### 已确认的源码证据
+
+1. `EngineReaderScreen` 的 Compose Initial-pass 手势在越过 slop 时提前 next/previous，同时 PixelCopy 截图跟手；Foliate paginator 仍同时注册自己的拖动、snap 与跨章定位。两条导航/视觉流水线并存。
+2. `EnginePageTurn.abandon()` 仅丢弃 job 引用而不停止已启动工作，模式/身份切换后有旧截图工作继续发布的结构性路径。EPUB 无需继续承担该截图流水线。
+3. paginator 在 scrolled 模式仍保留 `touchmove passive:false`，主线程触摸回调位于浏览器滚动允许判断路径。
+4. 原 touchend 不检查是否真正拖动，tap/长按结束也安排 snap；缺少 touchcancel；已排队的 rAF snap 不复核 flow。切入滚动后旧分页回调仍可能执行。
+5. ReaderStyle 只有 scroll 布尔值，PAGED 和 VERTICAL_PAGED 在引擎侧相等；“上下”目前只改变外部 Compose 手势和截图方向。
+
+真实旧 paginator + 最小 DOM 替身的临时 Node 探针：tap 不应 snap、滚动不应保留阻塞 touchmove、应处理 touchcancel、切入滚动后排队 snap 应失效，四项均 FAIL，形成改前反例。首次探针自身语法错误已纠正，未算作产品复现；没有创建持久测试或设备实测。
+
+### 本轮实现选择
+
+- 可重排 EPUB 由 Foliate 独占触摸与真实页面移动；移除仅用于引擎阅读页的 Compose 手势/截图覆盖层。TXT 原生排版与其翻页效果不改。
+- EPUB 使用引擎真实页面动画，按系统禁动画/墨水屏关闭；阅读模式保留滚动、横向分页、上下手势分页。“上下”改变输入轴，不篡改出版方文字 writing-mode。
+- EPUB 不再展示依赖截图层的“纸叠视差/轻折”选项，保留历史设置数据及 TXT 选项，不把旧选项假映射成相同效果。固定版式使用同一 JS 手势识别器在松手后请求一次页面导航，避免移除原生层后丢失它的手势入口。
+- 滚动模式不绑定可取消的逐次 touchmove；本轮恢复章节内浏览器原生滚动，不引入全书 DOM/全书预排版或声称 Foliate 已支持无缝全书连续滚动。跨章继续使用引擎现有章节导航；真机边界体验单独验收。
+
+### C1 / 原生调用与设置契约
+
+文件：`EngineReaderScreen.kt`、`ReaderInterfaceSettings.kt`、`ReaderSession.kt`、`FoliateEngine.kt`；确认无其他调用后删除仅用于引擎的 `EngineReaderGestures.kt`、`EngineReaderPageTurn.kt`。
+
+- [x] ReaderStyle 增加明确分页输入轴与动画开关，PAGED↔VERTICAL_PAGED 成为引擎可观察的样式变化；host payload 传轴与动画。
+- [x] tap/音量/开书后待执行翻页直接调用 session，不抓图、不等“位置必须改变”的额外 400ms；上下模式使用上下点击区，滚动不走边缘点击翻页。
+- [x] 引擎设置面板只显示其真正支持的效果；保留 TXT 默认接口。移除截图层及其独占文件，PDF 继续独立处理。
+- [x] 每次编辑后回填本文；验证引用、编译，再仅审 C1 差异。
+
+### C2 / 分页触摸状态与滚动监听生命周期
+
+文件：新增 `foliate/paged-touch.js`，修改 `paginator.js`、必要的 `fixed-layout.js` 和 `host.js`。
+
+状态契约：`idle → candidate → dragging → released/cancelled`；输入必须单指、同一触点、超过 CSS slop 且沿阅读轴，selection/pinch/cross-axis 不导航。tap 不 snap；取消还原原页面偏移，不跨章；下一次 touchstart 清除上次合成 click 抑制。queued release 带 generation，切 flow/axis、暂停或销毁使其失效。
+
+- [x] 绑定与解绑同一组函数；scrolled 不保留阻塞 touchmove，旧章节文档不被 listener owner 强引用。
+- [x] 横/纵输入独立于正文 writing-mode，RTL 转换明确；一次手势最多一个相邻页，首尾不进空白占位页。
+- [x] 分页交互串行，最多保留一个等待中的手势；失败 finally 解锁；模式切换清理等待手势，取消不能把上一手势变成翻页。
+- [x] 用临时 Node 探针重跑改前四个反例，并覆盖短 tap、长按、多指、cancel、纵向/RTL、旧 rAF、首尾和快速连续手势；不新增旧测试框架。
+
+### C3 / 与现有导航协议衔接
+
+文件：`host.js`、`paginator.js`、`ReaderInteraction`/`EngineReaderScreen` 的必要事件接线。
+
+- [x] host 在改 flow/font/conversion 或显式导航前停用新触摸并等当前分页交互结束；操作完成恢复输入，失败/关闭保持不可交互状态，由现有 Failed/重试负责。
+- [x] 模式切换前刷新实际可见位置用于锚点保持；一次拖动不再同时产生原生 next 和引擎 snap；合成 click 不再触发边缘 tap 二次翻页。
+- [x] 固定版式松手事件通过 native request/ACK 导航；手动拖动时通知界面隐藏工具栏/暂停朗读，不产生每帧 bridge 通信。
+- [x] 保留 request identity、取消/关闭、防过期和持久位置保护；仅审本批协议增量，更新记录。
+
+### C4 / 增量复审与交付
+
+- [x] 独立 reviewer 只审 `e8e6e95` 之后本轮差异：重复翻页、axis/RTL、取消/长按、模式切换、回调所有权、固定版式、输入门控与业务兼容；重要发现定向修复并复查。
+- [x] 更新 UPSTREAM 补丁说明/哈希和性能入口；执行八个相关 JS 语法检查、diff 检查、项目规定 compileDebugKotlin/lintVitalRelease/assembleRelease。
+- [x] 核验实际 APK 打包脚本、版本与签名，仅本地保留，不推送/发布；记录构建命令、证据与剩余设备限制。
+- [x] U-FOLIATE-01 仅可标“源码修复/非设备验证完成，待用户实机验收”；不承诺 FPS 或体感流畅，不启动当前浏览器里的本地 host.html 作为 Android 验收。
+
+### C1 首轮修改
+
+已在 `develop` 移除 EngineReaderScreen 的 Compose 截图式手势/覆盖层和独占两文件；tap/音量直接请求 session，保留请求身份与打开前门控。上下分页使用上下点击区，固定版式仍按页处理；ReaderStyle/payload 加分页轴与动画，PAGED↔VERTICAL_PAGED 不再在引擎侧相等。引擎设置隐藏截图特效而不删用户配置，TXT 默认接口保留。新增低频 Gesture 事件供 JS 识别拖动后清工具栏/暂停朗读，固定版式可在松手后请求一次翻页。JS 输入实现尚未接完，当前是中间状态；下一步 C2/C3。
+
+### C2 首轮修改
+
+新增 `PagedTouchController` 处理单指/轴/slop/selection/多指取消与合成 click，只有松手确认拖动才请求分页。新增 renderer 所有的 NavigationQueue（单在途、单等待意图、失败释放），分页器的 goTo/next/previous/snap 共用它，不再固定等 100ms。监听只在 paginated+inputEnabled 时绑定，flow/axis/关闭使排队回调失效；取消恢复原偏移，首尾无相邻章不进入空白占位页。View/Paginator 关闭保护延迟加载，避免销毁后复活输入。三模块语法通过，完整探针与协议衔接待 C3。
+
+### C3 首轮接线
+
+host 在显式操作期间停新输入、等待 renderer idle 后刷新真实可见位置，再切 flow/axis/font；最新操作稳定才恢复，失败/关闭不开放旧输入。分页器识别拖动后只发一次低频 Gesture，界面清工具栏/暂停朗读，不重复发 next；固定版式复用 JS controller，松手经 native ACK 请求一次翻页，旧文档控制器按当前文档集合清理。横向点击坐标按 RTL 归一，上下输入不改正文 writing-mode。当前四个相关 JS 模块语法/diff 检查通过，下一步改前反例与边界探针、编译和独立增量审查。
+
+C2/C3 自查收口：销毁或异常的 iframe load 会 reject 并释放导航队列，View observer 关闭后不再 expand；字体/图片扩展期间不抢占正在拖动的锚点。触摸结束校验同一 pointer，停顿后清掉旧 fling 速度，下一次触摸清合成 click 抑制。resize 不再覆盖 host 的 pointer-events 门控。尚未完成独立审查。
+
+C1 编译首轮已通过（21s，无设备）；JS 与原生/UI 两位独立 reviewer 已开始仅审本轮差异。补充边界：长按尚未开始移动时不转为分页，表单/音视频控件不抢手势；非折叠选区（含无文本选区）不分页；链接/控件点击不再同时回传边缘 tap，避免内链导航与翻页竞态。下一步实际模块探针和收口审查。
+
+独立 JS reviewer 已复现合成 click 抑制顺序问题：输入暂停时 host 先装 click，再恢复输入装 suppressor，可能先发 native tap 后才拦截。已拆出固定最早注册的 click 屏障，flow/input 暂停仅解绑触摸移动，不重排 click 监听；跨章移除旧文档屏障，滚动仅保留不阻塞的 passive touchstart 用于清理旧抑制。原生/UI reviewer 尚未确认重要新问题。此修正待针对性反例与复查。
+
+两位 reviewer 的本轮限定审查已结束：Kotlin/UI 无新增 P1/P2，JS 的 click 顺序项复查关闭，其余本轮协议路径无新增确认问题。将方向映射提为同模块 mapPageInput，拖动与吸附统一使用同一 RTL/输入轴/正文轴计算，便于对真正生产函数验证全部组合，不在测试里复述公式。
+
+本轮真实模块/分页器+最小 DOM 替身与 NavigationQueue 临时 Node 探针通过 45 项断言：改前四反例、取消还原实际 viewport 偏移、短 tap、长按、跨轴、选区、多指、pinch、pointer 身份、停顿速度、回原点取消、控件触摸、重绑后 click 顺序及下一次真实 tap、横纵/RTL/正文轴全部组合、旧 rAF 不入导航队列、文档解绑、单待执行、显式定位优先、异常解锁和 clear/close。初版有一条检查条件过弱，已换为实际队列调用计数后重跑；未把该弱断言计入最终证据。均未创建仓库测试文件或设备测量。
+
+C1–C3 实现、首轮编译、45 项临时逻辑断言与独立增量复审已完成；UPSTREAM 更新了新输入模块和维护边界/哈希。C4 正在执行最终完整构建；后续只在新增失败或新差异时重跑对应检查。设备与流畅度仍未验收。
+
+C4 追加反向验证发现：长按没有 move 时，控制器虽然不 snap，但若平台随后发合成 click，仍可进入 native 边缘 tap（实测模块探针 tap count=1，预期 0）。已将长按/取消/跨轴/多指等拒绝手势的合成 click 一并抑制，下一次单指 touchstart 仍清除抑制；host 在暂停/关闭时拒绝排队旧 click，避免旧内链或 tap 绕过导航门控。此前启动的构建不再作为最终源码证据，待新反例与限定复查后重跑。
+
+追加检查已过 53 项；reviewer 的同一防护点检又确认 candidate 阶段第二指 touchstart 会绕过 move/end 的抑制。已将 start 阶段多指、缩放和已有选区拒绝统一为显式 click 抑制，合法下一次单指仍清除。该探针只证明漏网防护分支，不声称所有设备都会生成相应 click。继续加对应反例后做最后限定复查。
+
+最终输入/队列探针已过 59 项，新增 candidate multi-start/scaled-start/selected-start 合成 click 与下一次真实 tap 的恢复反例；reviewer 仅复查 start 修正后确认关闭，无新增发现。另实际 host 模块+内存 renderer/doc 替身探针通过：初始轴/动画、先 idle 后 flush/取锚点、暂停时 click/resize 门控、RTL tap、字体失败保持禁输入/恢复、一次低频 Gesture 不带翻页方向、关闭等待期间不复活。不是浏览器设备验收。第一轮完整构建曾通过（1m48s），最终补充修正后须重新打包核验。
+
+C4 手势语义收口：保留原先“一次识别滑动只翻一页”的约定，松手目标以拖动开始页号 ±1 计算，不再让短慢滑回原页，也不以已经越过半页的当前 midpoint 再加一页。回到起点/取消仍不翻，书首尾没有相邻章时落合法正文页。新增生产函数 pageGestureTarget 与原点页号捕获，待对应断言与仅该差异复查；不再引入速度阈值或额外位图。
+
+实际生产函数/模块探针目前 65 项全部通过，新增原点前后一步、章边界和单页章节的六个目标断言。为未加载正文的最小 DOM 替身补了 page=1 几何值，未改变生产逻辑。UPSTREAM 哈希同步更新；最终构建与最后差异复查待收口。
+
+最后限定复查已通过：origin 在首次移动前捕获，RTL/取消/busy 队列所有权不变，短慢滑与长滑都只提交一个相邻页。当前无未处理的重要增量发现。八模块语法和 diff 检查通过；最终完整构建命令已重跑，待结果回填后核验 APK。
+
+### 专项最终交付（2026-10-26）
+
+- 65 项真实模块/分页器+最小 DOM/队列断言、实际 host 协议替身探针、八模块 JS 语法、UPSTREAM 哈希与 diff 检查均通过。未建立持久自有测试体系。
+- 两位独立 reviewer 仅审本轮增量。click 注册顺序、长按合成 click、candidate 多指 start 的漏项均已修复并限定复查；原点单页目标的最后点检通过，当前无未处理的重要增量发现。
+- 最终源码执行 `./gradlew :app:compileDebugKotlin :app:lintVitalRelease :app:assembleRelease --console=plain` 通过，10s，159 tasks（19 executed/140 up-to-date）。首次完整构建也已通过，但以这次最终修正后结果为准。
+- 实际 APK 的 host、CSP、native-loader、新 paged-touch/navigation-queue、paginator/epub/progress/fixed-layout 及 UPSTREAM 与工作区逐字节一致；签名验证通过。
+- 本地 APK：`app/app/build/outputs/apk/release/app-release.apk`，30,836,317 bytes，`2.0.5` / versionCode `46`。SHA-256：`24f0f379edd06754d4093053e2cfe6d5a292e6c8bb4ca214bbbc1ea8dbf366db`。仍使用 Android Debug 证书，未作为正式更新包发布。
+- 移除了本引擎路径的截图层/Compose 第二套手势；滚动只保留非阻塞辅助监听，分页按原点一手势一页，横/纵输入/RTL、取消和旧回调失效均有逻辑证据。TXT 原生路径未改其效果设置。
+- 滚动按当前章节原生渲染，不声称已实现全书无缝连续滚动；跨章衔接与真机观感仍待验收。不承诺 FPS、耗时或内存降幅。
+- 未启动实机或模拟器，未操作浏览器页面作为验收，未改 design/，未推送/发布；临时探针均为 stdin/内存运行，无测试夹具残留。构建产物/mapping 保留供后续验收。
+
+用户后续重点验收：初次滚动不出现分页吸附；滚动↔横向/上下手势切换后旧动作不执行；短慢滑/长滑均一页，回起点/长按/多指不翻；连续快滑不重复/不积压；首尾/跨章不跳错；边缘链接与正文 tap、固定版式、墨水屏/禁动画、朗读手动干预和退出重进。只有这些设备验证完成后才关闭 U-FOLIATE-01 的体验状态。

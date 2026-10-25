@@ -39,7 +39,7 @@ internal fun ReaderCompactSettings(
     settings: ReaderSettings, raster: Boolean, onSettings: (ReaderSettings) -> Unit,
     onImportFont: () -> Unit, onImportBackground: () -> Unit,
     onFonts: () -> Unit = onImportFont, fontSelection: ReaderFontSelectionHandle? = null,
-    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true
+    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true, pageTurnEffects: Boolean = true
 ) {
     val sharedFontSelection = fontSelection ?: rememberReaderFontSelection(settings, onSettings)
     var editingProfileId by remember { mutableStateOf<String?>(null) }
@@ -62,7 +62,7 @@ internal fun ReaderCompactSettings(
                 editingProfileId = null
                 updateSettings(themedSettings.saveAppearanceProfile())
             })
-            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts, sharedFontSelection, layoutControls, backgroundImageAvailable)
+            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts, sharedFontSelection, layoutControls, backgroundImageAvailable, pageTurnEffects)
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -83,7 +83,7 @@ internal fun ReaderPreferencesPanel(settings: ReaderSettings, onSettings: (Reade
 @Composable
 private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, onSettings: (ReaderSettings) -> Unit,
     onImportBackground: () -> Unit, onFonts: () -> Unit, selectFont: ReaderFontSelectionHandle,
-    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true) {
+    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true, pageTurnEffects: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val einkMode = LocalAppEinkMode.current
     val previewColors = appColors(dark = false, eink = einkMode)
@@ -181,7 +181,7 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                         leading = { Icon(icon, null, Modifier.size(15.dp)) })
                 }
             }
-            if (settings.readingMode == ReadingMode.PAGED) ReaderSettingOptions("效果") {
+            if (pageTurnEffects && settings.readingMode == ReadingMode.PAGED) ReaderSettingOptions("效果") {
                 listOf(PageTurnStyle.DIRECT to "直位移", PageTurnStyle.PARALLAX to "纸叠视差", PageTurnStyle.FOLD to "轻折").forEach { (style, label) ->
                     ReaderSettingChoice(label, settings.pageTurnStyle == style, { onSettings(settings.copy(pageTurnStyle = style)) },
                         Modifier.weight(1f).testTag("reader_turn_${style.name.lowercase()}"))

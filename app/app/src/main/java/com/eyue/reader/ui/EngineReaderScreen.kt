@@ -11,9 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -50,11 +47,14 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val palette = readerPalette(settings.background, settings.nightMode, colors, einkMode)
     val background = palette.background
     val foreground = palette.foreground
+    val motion = LocalAppMotionEnabled.current && !einkMode
     val style = ReaderStyle(fontSize = settings.fontSize.toDouble(), lineHeight = settings.lineHeight.toDouble(),
         horizontalMargin = 0.0, leftMargin = settings.marginLeft.toDouble(), rightMargin = settings.marginRight.toDouble(),
         topMargin = settings.marginTop.toDouble(), bottomMargin = settings.marginBottom.toDouble(),
         fontFamily = if (settings.fontName == "跟随系统") null else settings.fontName,
         scroll = settings.readingMode == ReadingMode.SCROLL,
+        pageAxis = if (settings.readingMode == ReadingMode.VERTICAL_PAGED) ReaderPageAxis.VERTICAL else ReaderPageAxis.HORIZONTAL,
+        animated = motion && settings.readingMode != ReadingMode.SCROLL,
         dark = settings.nightMode, backgroundColor = background.toArgb(), textColor = foreground.toArgb(),
         letterSpacing = settings.letterSpacing.toDouble() / settings.fontSize.coerceAtLeast(1f),
         paragraphSpacing = settings.paragraphSpacing.toDouble(), bold = settings.bold,
@@ -109,8 +109,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     LaunchedEffect(settings.ttsSpeed, settings.ttsFollowPage) { narrator.setSpeed(settings.ttsSpeed); narrator.setFollow(settings.ttsFollowPage) }
     DisposableEffect(narrator) { onDispose { narrator.close(); speech.release(); audio.stop() } }
     LaunchedEffect(speechError) { speechError?.let { snack.showSnackbar(it); narrator.clearError() } }
-    val motion = LocalAppMotionEnabled.current && !einkMode
-    val turn = remember(book.id, scope) { EnginePageTurn(context.readerActivity(), scope) }
     // Document-replacing transitions — slider seeks, font switches, cross-chapter turns — blank
     // the WebView's iframe for the length of a document load. The veil covers exactly that window
     // instead of showing dead paper; it lifts when the rendition reports the new live position.
@@ -130,11 +128,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             if (anchor == null) return@operation
             if (chrome) { chrome = false; withFrameNanos { } }
             if (speechActive) narrator.pause()
-            // No veil on turns: the turn overlay itself is the transition. An earlier attempt to
-            // detect "crossed into a new document" compared hrefs, but same-chapter turns never
-            // change href either, so EVERY turn raised the veil and it then outlived the turn.
-            turn.press(session, forward, settings.pageTurnStyle, settings.readingMode == ReadingMode.VERTICAL_PAGED,
-                motion && settings.readingMode != ReadingMode.SCROLL && book.format != BookFormat.PDF)
+            val state = session.rendering?.value
+            if (state != null && state.phase != ReaderRenderState.Phase.READY &&
+                !(state.phase == ReaderRenderState.Phase.UPDATING && state.operation in listOf("next", "previous"))) return@operation
+            if (forward) session.next() else session.previous()
         }
     }
     val latestTurnPage by rememberUpdatedState(::turnPage)
@@ -176,9 +173,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         finally { searching = false }
     }
     val session = sessionRef
-    // A swipe made while the live page still opens would otherwise be swallowed. One is remembered and
-    // applied after the opening crossfade, so "instant page" does not cost the first gesture.
-    var pendingTurn by remember(identity) { mutableIntStateOf(0) }
     val entry = session?.entryIndex(anchor) ?: 0
     val progress = session?.progress(anchor) ?: book.progress
     val chapter = session?.metadata?.readingOrder?.getOrNull(entry)?.title.orEmpty()
@@ -222,32 +216,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     } }
     Surface(Modifier.fillMaxSize(), color = background) {
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().onGloballyPositioned { turn.bounds = it.boundsInWindow() }
-                .testTag("reader_engine_body")
-                .then(if (settings.readingMode != ReadingMode.SCROLL && book.format != BookFormat.PDF)
-                    Modifier.pointerInput(book.id, settings.readingMode, settings.pageTurnStyle, motion) {
-                        val vertical = settings.readingMode == ReadingMode.VERTICAL_PAGED
-                        readerEnginePageGestures(vertical,
-                            // The turn starts with the swipe, not with its release: the navigator needs a
-                            // head start for the image to uncover a real page instead of blank paper.
-                            onStart = { forward ->
-                                if (chrome) chrome = false
-                                if (speechActive) narrator.pause()
-                                val current = sessionRef
-                                if (current != null && anchor != null) turn.beginDrag(current, forward, settings.pageTurnStyle, vertical, motion)
-                                else pendingTurn = if (forward) 1 else -1
-                            },
-                            onDrag = { fraction -> turn.drag(fraction) },
-                            onRelease = { _, _ -> scope.launch { turn.endDrag(animateExit = motion) } },
-                            onCancel = { scope.launch { turn.endDrag(animateExit = motion) } })
-                    } else Modifier),
-                contentAlignment = Alignment.Center) {
-                DisposableEffect(identity, settings.readingMode, settings.pageTurnStyle, motion) {
-                    // Leaving the page mid-drag must not keep an image over the reader that replaces it.
-                    // identity, not book.id: a password retry or font change builds a new session, and a
-                    // queued turn holding the old one must die with the old identity.
-                    onDispose { turn.abandon() }
-                }
+            Box(Modifier.fillMaxSize().testTag("reader_engine_body"), contentAlignment = Alignment.Center) {
                 ReaderSessionHost(identity, style, { initialStyle ->
                     val saved = book.readerAnchor?.let(ReaderAnchor::decode)
                     if (saved is ReaderAnchor.Unknown ||
@@ -306,14 +275,21 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         when {
                             panel != null -> { panel = null; chrome = false }
                             chrome -> chrome = false
-                            book.format != BookFormat.PDF && settings.readingMode != ReadingMode.SCROLL && tap.xFraction < .22f -> turnPage(false)
-                            book.format != BookFormat.PDF && settings.readingMode != ReadingMode.SCROLL && tap.xFraction > .78f -> turnPage(true)
+                            book.format != BookFormat.PDF && (settings.readingMode != ReadingMode.SCROLL || current.metadata.fixedLayout) &&
+                                (if (settings.readingMode == ReadingMode.VERTICAL_PAGED && !current.metadata.fixedLayout) tap.yFraction else tap.xFraction) < .22f -> turnPage(false)
+                            book.format != BookFormat.PDF && (settings.readingMode != ReadingMode.SCROLL || current.metadata.fixedLayout) &&
+                                (if (settings.readingMode == ReadingMode.VERTICAL_PAGED && !current.metadata.fixedLayout) tap.yFraction else tap.xFraction) > .78f -> turnPage(true)
                             else -> chrome = true
                         }
                     }
                     LaunchedEffect(current) { current.interactions.collect { interaction ->
                         when (interaction) {
                             is ReaderInteraction.Tap -> latestTap(interaction)
+                            is ReaderInteraction.Gesture -> {
+                                chrome = false
+                                if (speechActive) narrator.pause()
+                                interaction.forward?.let(::turnPage)
+                            }
                             is ReaderInteraction.Error -> snack.showSnackbar(interaction.message)
                             is ReaderInteraction.Selection -> { selected = interaction.selection; chrome = false }
                             is ReaderInteraction.Image -> { preview = interaction; chrome = false }
@@ -331,13 +307,12 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     } }
                     current.Content(Modifier.fillMaxSize())
                 }
-                EnginePageTurnOverlay(turn, background)
                 // The loading animation stays up until the live page truly exists: the session must
                 // have reported a position AND had frames to paint it. Session-open alone is not
                 // enough — between the navigator being created and the first layout, the rendition
                 // is honest blank paper, and showing that reads as a frozen white screen. Unlike the
                 // removed snapshot layer this cover is a real loading state: no bitmap, no disk IO,
-                // no stale page, and gestures landing during it are queued and replayed below.
+                // no stale page. Touch navigation starts only after the live rendition is ready.
                 var firstPainted by remember(identity) { mutableStateOf(false) }
                 LaunchedEffect(anchor != null, rendering?.phase, passwordNeeded, openFailed, identity) {
                     if (passwordNeeded || openFailed || rendering?.phase == ReaderRenderState.Phase.FAILED) {
@@ -351,13 +326,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     withFrameNanos { }
                     delay(40)
                     firstPainted = true
-                    val direction = pendingTurn
-                    if (direction == 0) return@LaunchedEffect
-                    pendingTurn = 0
-                    sessionRef?.let { current ->
-                        turn.press(current, direction > 0, settings.pageTurnStyle,
-                            settings.readingMode == ReadingMode.VERTICAL_PAGED, motion)
-                    }
+
                 }
                 if (!firstPainted) {
                     ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
@@ -414,7 +383,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             "interface" -> ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
                 onSettings, onImportFont, onImportBackground, { panel = "fonts" }, fontSelection,
                 layoutControls = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true,
-                backgroundImageAvailable = book.format != BookFormat.PDF)
+                backgroundImageAvailable = book.format != BookFormat.PDF, pageTurnEffects = false)
             "preferences" -> ReaderPreferencesPanel(settings, onSettings, onResetDefaults,
                 sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true)
             "contents" -> EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,
