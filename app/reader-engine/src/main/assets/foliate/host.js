@@ -28,17 +28,22 @@ let archiveLoader = null
 const transformedBooks = new WeakSet()
 const attached = new WeakSet()
 const painted = new Set()
+const appliedStyles = new WeakMap()
 
 // ---- 简繁转换 ------------------------------------------------------------
 
 // 词表由 Kotlin 从 assets/opencc 编译成「首字 → [[词组, 替换], …]」，只包含等长映射，
 // 因此替换后字符偏移不变，CFI 与批注位置在两种字形之间通用。
+const dictionaries = new Map()
 async function loadDictionary(mode) {
-  if (mode === 'ORIGINAL') { dictionary = null; return }
-  try {
-    const response = await fetch('/opencc/' + (mode === 'SIMPLIFIED' ? 'TS' : 'ST'), { cache: 'force-cache' })
-    dictionary = response.ok ? await response.json() : null
-  } catch (_) { dictionary = null }
+  if (mode === 'ORIGINAL') return null
+  if (!dictionaries.has(mode)) {
+    const request = fetch('/opencc/' + (mode === 'SIMPLIFIED' ? 'TS' : 'ST'), { cache: 'force-cache' })
+      .then(response => { if (!response.ok) throw new Error('简繁词表不可用'); return response.json() })
+      .catch(error => { dictionaries.delete(mode); throw error })
+    dictionaries.set(mode, request)
+  }
+  return dictionaries.get(mode)
 }
 
 function convertText(value) {
@@ -111,28 +116,32 @@ function installTransform() {
     if (!/xhtml|html/i.test(String(detail.type ?? ''))) return
     detail.data = Promise.resolve(detail.data)
       .then(data => (typeof data === 'string' ? convertHtml(data) : data))
-      .catch(() => detail.data)
   })
 }
 
-// 已生成的 blob 里是转换前的文本，改字形只能让 foliate 重新走一遍加载。
-async function switchConversion(mode) {
+// Operations are serialized below. A dictionary is committed only after its request is still
+// current; cached chapter Blobs are cleared after renderer ownership has been released.
+async function applyOperationStyle(style, operation) {
+  const mode = style.conversion ?? 'ORIGINAL'
+  const nextDictionary = await loadDictionary(mode)
+  ensureCurrent(operation)
+  const changed = mode !== conversion
   conversion = mode
-  await loadDictionary(mode)
-  const book = view.book
-  if (!book) return
-  const cfi = view.lastLocation?.cfi
-  try {
+  dictionary = nextDictionary
+  styleCss = style.css ?? ''
+  currentScroll = !!style.scroll
+  if (changed && view.book) {
+    const book = view.book
     view.close()
     book.clearCache?.()
+    archiveLoader?.clear()
     await view.open(book)
+    ensureCurrent(operation)
     installTransform()
-    if (typeof currentScroll === 'boolean') view.renderer?.setAttribute('flow', currentScroll ? 'scrolled' : 'paginated')
-    if (cfi) await view.goTo(cfi)
-    else await view.goToTextStart()
-  } catch (error) {
-    send('error', { message: String(error?.message ?? error) })
   }
+  const flow = currentScroll ? 'scrolled' : 'paginated'
+  if (view.renderer?.getAttribute('flow') !== flow) view.renderer?.setAttribute('flow', flow)
+  applyStyles()
 }
 
 // ---- 样式 ----------------------------------------------------------------
@@ -140,7 +149,9 @@ async function switchConversion(mode) {
 function applyStyles() {
   const renderer = view.renderer
   if (!renderer) return
-  try { renderer.setStyles(['', styleCss]) } catch (_) { /* 布局尚未完成，load 事件后会再试 */ }
+  if (appliedStyles.get(renderer) === styleCss) return
+  renderer.setStyles?.(['', styleCss])
+  appliedStyles.set(renderer, styleCss)
 }
 
 // ---- 选区与点击 ----------------------------------------------------------
@@ -305,87 +316,145 @@ function prefetchAround(index) {
   archiveLoader?.prefetch(next?.id)
 }
 
-view.addEventListener('relocate', event => {
-  const detail = event.detail ?? {}
+function locationPayload() {
+  const detail = view.lastLocation
+  if (!detail) throw new Error('排版没有返回有效位置')
   const index = detail.section?.current ?? 0
-  prefetchAround(index)
-  send('relocate', {
-    fraction: detail.fraction ?? 0,
-    cfi: detail.cfi ?? '',
-    index,
+  return {
+    fraction: detail.fractionStart ?? detail.fraction ?? 0,
+    sectionFraction: detail.section?.fraction ?? 0,
+    cfi: detail.cfi ?? '', index,
     href: view.book?.sections?.[index]?.id ?? '',
     title: detail.tocItem?.label ?? '',
-  })
+  }
+}
+view.addEventListener('relocate', () => {
+  if (working || pendingOperation || closed) return
+  const payload = locationPayload()
+  prefetchAround(payload.index)
+  send('relocate', { ...payload, requestId: committedId })
 })
 
 view.addEventListener('error', event => {
   send('error', { message: String(event.detail?.message ?? event.detail ?? '') })
 })
 
-// ---- 宿主 API ------------------------------------------------------------
+// ---- Serialized operations ------------------------------------------------
+let closed = false
+let working = false
+let pendingOperation = null
+let latestId = 0
+let committedId = 0
+const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+function ensureCurrent(operation) {
+  if (closed || operation.id !== latestId) throw new DOMException('操作已过期', 'AbortError')
+}
+async function displayResolved(resolved) {
+  if (!resolved || !Number.isInteger(resolved.index) || !view.book.sections[resolved.index])
+    throw new Error('无法解释阅读位置，旧记录已保留')
+  await view.renderer.goTo(resolved)
+  if (!view.lastLocation || view.lastLocation.section?.current !== resolved.index) throw new Error('目标章节加载失败')
+}
+async function navigateTo(target) {
+  if (target?.cfi) {
+    try { await displayResolved(view.resolveCFI(target.cfi)); return } catch (_) { /* explicit fallback below */ }
+  }
+  if (typeof target?.totalFraction === 'number') {
+    await displayResolved(view.resolveNavigation({ fraction: target.totalFraction })); return
+  }
+  if (!target) {
+    const href = view.book.landmarks?.find(item => item.type.includes('bodymatter') || item.type.includes('text'))?.href
+    await displayResolved(href ? view.book.resolveHref(href) : { index: view.book.sections.findIndex(section => section.linear !== 'no') })
+    return
+  }
+  const href = target.href || ''
+  if (href.includes('#') || typeof target.fraction !== 'number') {
+    await displayResolved(view.book.resolveHref(href)); return
+  }
+  let index = view.book.sections.findIndex(section => section.id === href)
+  if (index < 0 && Number.isInteger(target.index)) index = target.index
+  await displayResolved({ index, anchor: Math.max(0, Math.min(1, target.fraction)) })
+}
+async function settle(operation, cfi) {
+  const contents = view.renderer?.getContents?.() ?? []
+  for (const { doc } of contents) {
+    if (!doc) continue
+    if (operation.style.font && !view.isFixedLayout) {
+      const sample = (doc.body?.textContent ?? '').slice(0, 512) || '阅读'
+      const faces = await doc.fonts.load(`${operation.style.bold ? 700 : 400} ${operation.style.fontSize}px "ERead"`, sample)
+      if (!faces.length || faces.some(face => face.status !== 'loaded')) throw new Error('目标字体加载失败')
+    }
+    await doc.fonts?.ready
+    ensureCurrent(operation)
+  }
+  await frame()
+  ensureCurrent(operation)
+  if (cfi && !view.isFixedLayout) await displayResolved(view.resolveCFI(cfi))
+  await frame()
+  await frame()
+  ensureCurrent(operation)
+}
+async function perform(operation) {
+  if (operation.kind === 'open') {
+    const loader = await makeNativeBook(operation.base)
+    if (closed) { loader.dispose(); ensureCurrent(operation) }
+    archiveLoader = loader
+    const nextDictionary = await loadDictionary(operation.style.conversion ?? 'ORIGINAL')
+    ensureCurrent(operation)
+    conversion = operation.style.conversion ?? 'ORIGINAL'
+    dictionary = nextDictionary
+    await view.open(loader.book)
+    ensureCurrent(operation)
+    installTransform()
+  }
+  const anchor = operation.target ?? (view.lastLocation?.cfi ? { cfi: view.lastLocation.cfi } : null)
+  const previousMode = conversion
+  await applyOperationStyle(operation.style, operation)
+  ensureCurrent(operation)
+  if (operation.kind === 'next') await view.next()
+  else if (operation.kind === 'previous') await view.prev()
+  else if (operation.kind === 'open' || operation.kind === 'navigate' || operation.target || previousMode !== conversion)
+    await navigateTo(anchor)
+  await settle(operation, view.lastLocation?.cfi)
+  const location = locationPayload()
+  committedId = operation.id
+  send('complete', { id: operation.id, status: 'ready', location })
+  prefetchAround(location.index)
+}
+async function drain() {
+  if (working) return
+  working = true
+  try {
+    while (pendingOperation && !closed) {
+      const operation = pendingOperation
+      pendingOperation = null
+      try { await perform(operation) }
+      catch (error) {
+        if (closed) { try { view.close() } finally { archiveLoader?.dispose(); archiveLoader = null } }
+        send('complete', { id: operation.id, status: closed || operation.id !== latestId ? 'cancelled' : 'failed', message: String(error?.message ?? error) })
+      }
+    }
+  } finally { working = false }
+}
 
+// ---- Host API -------------------------------------------------------------
 window.eread = {
+  execute(json) {
+    const operation = JSON.parse(json)
+    if (closed || operation.id <= latestId) {
+      send('complete', { id: operation.id, status: 'cancelled' }); return
+    }
+    latestId = operation.id
+    if (pendingOperation) send('complete', { id: pendingOperation.id, status: 'cancelled' })
+    pendingOperation = operation
+    void drain()
+  },
   close() {
+    if (closed) return
+    closed = true
+    if (pendingOperation) send('complete', { id: pendingOperation.id, status: 'cancelled' })
+    pendingOperation = null
     try { view.close() } finally { archiveLoader?.dispose(); archiveLoader = null }
-  },
-  async open(url) {
-    try {
-      archiveLoader = await makeNativeBook(url)
-      await view.open(archiveLoader.book)
-      installTransform()
-      // view.open 只解析并建渲染器，真正的第一次排版发生在 init/goTo；不调这一步页面会一直空着。
-      await view.init({ showTextStart: true })
-      for (const content of view.renderer?.getContents?.() ?? []) attach(content.doc, content.index)
-      send('ready', {
-        title: view.book?.metadata?.title ?? '',
-        sections: view.book?.sections?.length ?? 0,
-      })
-    } catch (error) {
-      send('error', { message: String(error?.message ?? error) })
-    }
-  },
-
-  next() { view.next() },
-  prev() { view.prev() },
-
-  /**
-   * 兼容旧定位：cfi 优先，退化为「章节 + 章节内比例」。
-   * foliate 的 view.goTo 只认 number / {fraction} / CFI / href，不认 {index, anchor}，
-   * 而 SectionProgress 是私有的，所以这里按各章字节量自己折算成全书比例。
-   */
-  async goTo(json) {
-    const target = JSON.parse(json)
-    if (target.cfi) {
-      try { await view.goTo(target.cfi); return } catch (_) { /* 旧 CFI 可能已失效，退回按章节恢复 */ }
-    }
-    const sections = view.book?.sections ?? []
-    // Kotlin 侧可能传 -1 表示「没有章节下标」，这里必须当缺省处理，否则会直接 return 掉。
-    let index = (typeof target.index === 'number' && target.index >= 0) ? target.index : null
-    if (index == null && target.href) index = sections.findIndex(section => section.id === target.href)
-    if (index == null || index < 0 || index >= sections.length) return
-    const total = sections.reduce((sum, section) => sum + (section.size || 0), 0)
-    if (!total) { await view.goTo(index); return }
-    let before = 0
-    for (let i = 0; i < index; i++) before += sections[i].size || 0
-    const within = Math.min(0.999, Math.max(0, target.fraction ?? 0))
-    await view.goTo({ fraction: (before + within * (sections[index].size || 0)) / total })
-  },
-
-  async goToFraction(fraction) {
-    try { await view.goToFraction(fraction) } catch (_) { /* 未完成布局时忽略 */ }
-  },
-
-  setStyle(json) {
-    const style = JSON.parse(json)
-    const target = style.conversion ?? 'ORIGINAL'
-    if (target !== conversion) void switchConversion(target)
-    styleCss = style.css ?? ''
-    if (typeof style.background === 'string') document.documentElement.style.background = style.background
-    if (typeof style.scroll === 'boolean') {
-      currentScroll = style.scroll
-      try { view.renderer?.setAttribute('flow', style.scroll ? 'scrolled' : 'paginated') } catch (_) { /* 旧版本无此属性 */ }
-    }
-    applyStyles()
   },
 
   decorate(json) {

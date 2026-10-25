@@ -56,6 +56,7 @@ data class ReaderMetadata(val title: String, val author: String, val entries: Li
 interface ReaderSession : AutoCloseable {
     val metadata: ReaderMetadata
     val location: StateFlow<ReaderAnchor?>
+    val rendering: StateFlow<ReaderRenderState>? get() = null
     val interactions: Flow<ReaderInteraction> get() = emptyFlow()
     suspend fun resource(resource: String): ByteArray? = null
     @Composable fun Content(modifier: Modifier)

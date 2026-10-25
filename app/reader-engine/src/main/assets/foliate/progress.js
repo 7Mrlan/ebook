@@ -66,24 +66,30 @@ export class SectionProgress {
     #getSectionFractions() {
         const { sizeTotal } = this
         const results = [0]
+        this.offsets = [0]
         let sum = 0
-        for (const size of this.sizes) results.push((sum += size) / sizeTotal)
+        for (const size of this.sizes) {
+            this.offsets.push(sum += size)
+            results.push(sizeTotal ? sum / sizeTotal : 0)
+        }
         return results
     }
     // get progress given index of and fractions within a section
     getProgress(index, fractionInSection, pageFraction = 0) {
         const { sizes, sizePerLoc, sizePerTimeUnit, sizeTotal } = this
         const sizeInSection = sizes[index] ?? 0
-        const sizeBefore = sizes.slice(0, index).reduce((a, b) => a + b, 0)
+        const sizeBefore = this.offsets[index] ?? 0
         const size = sizeBefore + fractionInSection * sizeInSection
         const nextSize = size + pageFraction * sizeInSection
         const remainingTotal = sizeTotal - size
         const remainingSection = (1 - fractionInSection) * sizeInSection
         return {
-            fraction: nextSize / sizeTotal,
+            fraction: sizeTotal ? nextSize / sizeTotal : 0,
+            fractionStart: sizeTotal ? size / sizeTotal : 0,
             section: {
                 current: index,
                 total: sizes.length,
+                fraction: fractionInSection,
             },
             location: {
                 current: Math.floor(size / sizePerLoc),
@@ -99,13 +105,19 @@ export class SectionProgress {
     // the inverse of `getProgress`
     // get index of and fraction in section based on total fraction
     getSection(fraction) {
-        if (fraction <= 0) return [0, 0]
-        if (fraction >= 1) return [this.sizes.length - 1, 1]
+        if (!this.sizeTotal) return [0, 0]
+        if (fraction <= 0) return [Math.max(0, this.sizes.findIndex(size => size > 0)), 0]
+        if (fraction >= 1) return [Math.max(0, this.sizes.findLastIndex(size => size > 0)), 1]
         fraction = fraction + Number.EPSILON
         const { sizeTotal } = this
-        let index = this.sectionFractions.findIndex(x => x > fraction) - 1
-        if (index < 0) return [0, 0]
-        while (!this.sizes[index]) index++
+        let low = 0, high = this.sizes.length
+        while (low < high) {
+            const mid = (low + high) >>> 1
+            if (this.sectionFractions[mid + 1] > fraction) high = mid
+            else low = mid + 1
+        }
+        let index = low
+        if (index >= this.sizes.length) return [this.sizes.findLastIndex(size => size > 0), 1]
         const fractionInSection = (fraction - this.sectionFractions[index])
             / (this.sizes[index] / sizeTotal)
         return [index, fractionInSection]

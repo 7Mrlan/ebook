@@ -41,14 +41,14 @@ internal class ReaderFontSelectionHandle(val choose: (String, String?) -> Unit, 
 }
 
 @Composable internal fun rememberReaderFontSelection(settings: ReaderSettings,
-    onSettings: (ReaderSettings) -> Unit, owner: Any? = Unit): ReaderFontSelectionHandle {
+    onSettings: (ReaderSettings) -> Unit, owner: Any? = Unit, prepareNative: Boolean = true): ReaderFontSelectionHandle {
     val latestSettings by rememberUpdatedState(settings)
     val latestApply by rememberUpdatedState(onSettings)
     val context = LocalContext.current.applicationContext
     val resolver = LocalFontFamilyResolver.current
     val scope = rememberCoroutineScope()
-    val selector = remember(scope, resolver, owner) { ReaderFontSelection(scope) { request ->
-        if (request.fontPath != null || ReaderFonts.find(request.fontName) != null) {
+    val selector = remember(scope, resolver, owner, prepareNative) { ReaderFontSelection(scope) { request ->
+        if (prepareNative && (request.fontPath != null || ReaderFonts.find(request.fontName) != null)) {
             withContext(Dispatchers.IO) { resolver.preload(readerFontFamily(request)) }
         }
     } }

@@ -24,7 +24,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
@@ -35,6 +39,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.util.UUID
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * EPUB 渲染引擎：解析在 [EpubArchive]（Kotlin），排版在 WebView 里的 foliate-js。
@@ -150,6 +156,8 @@ object FoliateEngine {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val position = MutableStateFlow<ReaderAnchor?>(null)
         override val location = position.asStateFlow()
+        private val renderState = MutableStateFlow(ReaderRenderState(ReaderRenderState.Phase.OPENING))
+        override val rendering = renderState.asStateFlow()
         private val events = MutableSharedFlow<ReaderInteraction>(extraBufferCapacity = 16)
         override val interactions = events.asSharedFlow()
 
@@ -167,8 +175,15 @@ object FoliateEngine {
 
         // 性能埋点：logcat -s EreadPerf。只打时间差，不做判断，方便改前改后对比。
         private val startedAt = android.os.SystemClock.uptimeMillis()
-        private var seekStartedAt = 0L
-        private var seekLabel = ""
+        private var requestSequence = 0L
+        private var latestRequest = 0L
+        private data class Pending(val completion: CompletableDeferred<Unit>, val style: ReaderStyle,
+            val kind: String, val startedAt: Long, val target: JSONObject?)
+        private val requests = mutableMapOf<Long, Pending>()
+        private val localFontKeys = ConcurrentHashMap<Int, String>()
+        @Volatile private var fontRoutes = fontKeys.withIndex().associate { it.value to fonts[it.index] }
+        private var desiredNavigation: JSONObject? = null
+        private val initialAnchor = initial
         private fun perf(label: String) =
             android.util.Log.i("EreadPerf", "${android.os.SystemClock.uptimeMillis() - startedAt}ms $label")
         private fun perfSince(label: String, from: Long) =
@@ -181,7 +196,6 @@ object FoliateEngine {
         @Volatile private var closed = false
         @Volatile private var style = initialStyle
         @Volatile private var lastSelection: ReaderSelection? = null
-        private var pendingNavigation: ReaderAnchor.Publication? = initial
         private var decorations: List<ReaderDecoration> = emptyList()
 
         private val webView: ReaderWebView = ReaderWebView(application).apply {
@@ -206,20 +220,13 @@ object FoliateEngine {
             fun post(type: String, payload: String) {
                 if (closed) return
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: JSONObject()
-                when (type) {
-                    // 页面已经在加载 host.html；这里只触发打开书，不能再 loadUrl，否则会自循环重载。
-                    // 不能走 evaluate()：它会等 ready，而 ready 要等这行 open 的结果，会自己卡死 4 秒。
-                    "hostReady" -> { perf("hostReady"); hostLoaded = true; start() }
-                    "ready" -> {
-                        ready.complete(Unit)
-                        perf("bookOpened")
-                        scope.launch {
-                            flushPendingScripts()
-                            pushStyle()
-                            pendingNavigation?.let { target -> pendingNavigation = null; navigate(target) }
-                        }
-                    }
-                    "relocate" -> publish(json)
+                scope.launch {
+                    if (closed) return@launch
+                    when (type) {
+                        "hostReady" -> { perf("hostReady"); hostLoaded = true; start() }
+                        "complete" -> completeRequest(json)
+                        "relocate" -> if (renderState.value.phase == ReaderRenderState.Phase.READY &&
+                            json.optLong("requestId") == latestRequest) publish(json)
                     "tap" -> events.tryEmit(ReaderInteraction.Tap(
                         json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
                         json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)))
@@ -228,7 +235,8 @@ object FoliateEngine {
                         val text = json.optString("text")
                         if (text.isNotBlank()) lastSelection = ReaderSelection(text, selectionAnchor(json, text))
                     }
-                    "error" -> events.tryEmit(ReaderInteraction.Error(json.optString("message").ifBlank { "排版失败" }))
+                    "error" -> failCurrent(json.optString("message").ifBlank { "排版失败" })
+                    }
                 }
             }
         }
@@ -250,7 +258,7 @@ object FoliateEngine {
                         archive.read(name)?.let { bytes("application/octet-stream", it) } ?: missing()
                     }
                     path.startsWith("/opencc/") -> dictionary(path.removePrefix("/opencc/"))
-                    path.startsWith("/font/") -> font(fontKeys.indexOf(path.removePrefix("/font/"))) ?: missing()
+                    path.startsWith("/font/") -> font(path.removePrefix("/font/")) ?: missing()
                     else -> missing()
                 } }.getOrElse { missing() }
             }
@@ -276,8 +284,8 @@ object FoliateEngine {
             return WebResourceResponse("application/json", "utf-8", 200, "OK", CACHEABLE, ByteArrayInputStream(body))
         }
 
-        private fun font(index: Int): WebResourceResponse? {
-            val resource = fonts.getOrNull(index) ?: return null
+        private fun font(key: String): WebResourceResponse? {
+            val resource = fontRoutes[key] ?: return null
             return runCatching {
                 val input = when (val origin = resource.source) {
                     is ReaderFontSource.Bundled -> application.resources.openRawResource(origin.resourceId)
@@ -318,32 +326,37 @@ object FoliateEngine {
          * 这三条在桌面 Chromium 里都复现不到，是 Android WebView 专有的时序。
          */
         private fun start() {
-            if (closed || !sized) return
+            if (closed || !sized || renderState.value.phase == ReaderRenderState.Phase.FAILED) return
             if (!pageLoaded) {
                 pageLoaded = true
                 perf("sized")
                 webView.post { webView.loadUrl("$ORIGIN/host.html") }
+                scope.launch {
+                    delay(30_000)
+                    if (!ready.isCompleted && !closed) failCurrent("阅读引擎初始化超时，请重试")
+                }
                 return
             }
             if (started || !hostLoaded) return
             started = true
-            webView.post { webView.evaluateJavascript("window.eread.open(${JSONObject.quote(resourceBase)})", null) }
+            launchOperation { submit("open", initialAnchor?.let(::navigationTarget)) }
         }
 
-        private fun publish(json: JSONObject) {
-            if (seekStartedAt > 0) {
-                perfSince("$seekLabel->relocate", seekStartedAt)
-                seekStartedAt = 0L
-            }
+        private fun publish(json: JSONObject): Boolean {
+            if (closed) return false
+            val index = json.optInt("index", -1)
+            if (index !in archive.spine.indices || json.optString("href") != archive.spine[index].href) return false
             val locator = JSONObject()
                 .put("href", json.optString("href"))
                 .put("type", "application/xhtml+xml")
-                .put("index", json.optInt("index", 0))
+                .put("index", index)
+                .put("epubPathVersion", 2).put("epubPositionVersion", 2)
                 .put("cfi", json.optString("cfi"))
                 .put("locations", JSONObject()
-                    .put("progression", json.optDouble("fraction", 0.0))
-                    .put("totalProgression", json.optDouble("fraction", 0.0)))
+                    .put("progression", json.optDouble("sectionFraction", 0.0).coerceIn(0.0, 1.0))
+                    .put("totalProgression", json.optDouble("fraction", 0.0).coerceIn(0.0, 1.0)))
             position.value = ReaderAnchor.Publication(locator.toString(), originalSha256)
+            return true
         }
 
         private fun selectionAnchor(json: JSONObject, text: String): ReaderAnchor.Publication {
@@ -356,6 +369,7 @@ object FoliateEngine {
                 .put("href", href)
                 .put("type", "application/xhtml+xml")
                 .put("index", index)
+                .put("epubPathVersion", 2).put("epubPositionVersion", 2)
                 .put("cfi", json.optString("cfi"))
                 .put("locations", JSONObject().put("progression", progression))
                 .put("text", JSONObject()
@@ -370,59 +384,157 @@ object FoliateEngine {
             AndroidView(factory = { webView }, modifier = modifier)
         }
 
-        override suspend fun navigate(anchor: ReaderAnchor) {
-            check(!closed)
-            val publication = anchor as? ReaderAnchor.Publication
-                ?: throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "此位置不能用于 EPUB")
-            if (publication.originalSha256 != null && originalSha256 != null &&
-                publication.originalSha256 != originalSha256) {
+        private fun navigationTarget(publication: ReaderAnchor.Publication): JSONObject {
+            if (publication.originalSha256 != null && originalSha256 != null && publication.originalSha256 != originalSha256)
                 throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "此位置属于不同原文件，旧记录已保留")
-            }
-            if (!ready.isCompleted) { pendingNavigation = publication; return }
-            seekStartedAt = android.os.SystemClock.uptimeMillis(); seekLabel = "navigate"
-            val locator = runCatching { JSONObject(publication.locator) }.getOrNull() ?: return
-            val target = JSONObject()
-                .put("href", archive.canonicalHref(locator.optString("href"), locator.optInt("epubPathVersion") >= 2,
-                    locator.optInt("index", -1)).orEmpty())
-                .put("index", locator.optInt("index", -1))
-                .put("cfi", locator.optString("cfi"))
-                .put("fraction", locator.optJSONObject("locations")?.optDouble("progression", 0.0) ?: 0.0)
-            evaluate("window.eread.goTo(${JSONObject.quote(target.toString())})")
+            val locator = JSONObject(publication.locator)
+            val locations = locator.optJSONObject("locations")
+            val target = JSONObject().put("href", archive.canonicalHref(locator.optString("href"),
+                locator.optInt("epubPathVersion") >= 2, locator.optInt("index", -1)).orEmpty())
+                .put("index", locator.optInt("index", -1)).put("cfi", locator.optString("cfi"))
+            if (locations?.has("progression") == true) target.put("fraction", locations.optDouble("progression", 0.0))
+            // Old Foliate wrote total progression into both fields. Keep its CFI first, but when
+            // it fails use the original total instead of interpreting it as a section fraction.
+            if (locator.optInt("epubPositionVersion") < 2 && locations?.has("totalProgression") == true &&
+                locations.optDouble("progression", -1.0) == locations.optDouble("totalProgression", -2.0))
+                target.put("totalFraction", locations.optDouble("totalProgression", 0.0))
+            return target
         }
 
-        /**
-         * 进度条拖动时的章节预览。按各章字节量折算，与 host.js 里 goTo 的折算同一套算法，
-         * 所以预览的章节和实际落点一致（边界处误差不大于一章）。
-         */
-        override fun progressEntry(progression: Double): Int? {
-            return archive.progressEntry(progression)
+        override suspend fun navigate(anchor: ReaderAnchor) {
+            val publication = anchor as? ReaderAnchor.Publication ?: throw ReaderEngineException(
+                ReaderEngineException.Kind.UNRESOLVED_POSITION, "此位置不能用于 EPUB")
+            submit("navigate", navigationTarget(publication))
         }
-
+        override fun progressEntry(progression: Double): Int? = archive.progressEntry(progression)
         override suspend fun seek(progression: Double) {
-            seekStartedAt = android.os.SystemClock.uptimeMillis(); seekLabel = "seek"
             require(progression.isFinite())
-            evaluate("window.eread.goToFraction(${progression.coerceIn(0.0, 0.999)})")
+            submit("navigate", JSONObject().put("totalFraction", progression.coerceIn(0.0, 1.0)))
         }
-
-        override suspend fun next() { evaluate("window.eread.next()") }
-        override suspend fun previous() { evaluate("window.eread.prev()") }
+        override suspend fun next() { submit("next") }
+        override suspend fun previous() { submit("previous") }
 
         override fun applyStyle(style: ReaderStyle) {
-            if (this.style == style) return
+            if (this.style == style || closed) return
             this.style = style
-            pushStyle()
+            if (ready.isCompleted && !ready.isCancelled) launchOperation { submit("style") }
         }
 
-        private fun pushStyle() {
-            // 字体按名字在资源列表里的真实下标取，不能假定用户选的那支就是第 0 个。
-            val fontIndex = style.fontFamily?.let { name -> fonts.indexOfFirst { it.name == name } }?.takeIf { it >= 0 }
-            val css = styleCss(style, fontIndex, fontIndex?.let { fontKeys.getOrNull(it) })
-            val payload = JSONObject()
-                .put("css", css)
-                .put("scroll", style.scroll)
-                .put("conversion", style.chineseConversion.name)
-            scope.launch { evaluate("window.eread.setStyle(${JSONObject.quote(payload.toString())})") }
-            webView.post { webView.setBackgroundColor(style.backgroundColor) }
+        private fun launchOperation(action: suspend () -> Unit) {
+            scope.launch {
+                try { action() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { events.tryEmit(ReaderInteraction.Error(error.message ?: "排版失败")) }
+            }
+        }
+
+        private suspend fun stylePayload(snapshot: ReaderStyle): JSONObject {
+            val index = snapshot.fontFamily?.let { name -> fonts.indexOfFirst { it.name == name } }?.takeIf { it >= 0 }
+            val key = if (index == null) null else when (val source = fonts[index].source) {
+                is ReaderFontSource.Bundled -> fontKeys[index]
+                is ReaderFontSource.LocalFile -> localFontKeys[index] ?: withContext(Dispatchers.IO) {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    FileInputStream(source.path).use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    }
+                    digest.digest().joinToString("") { "%02x".format(it) }.also { localFontKeys.putIfAbsent(index, it) }
+                }
+            }
+            if (key != null && index != null) withContext(Dispatchers.Main.immediate) {
+                fontRoutes = fontRoutes + (key to fonts[index])
+            }
+            return JSONObject().put("css", styleCss(snapshot, index, key)).put("font", index != null)
+                .put("fontSize", snapshot.fontSize.coerceIn(12.0, 40.0)).put("bold", snapshot.bold)
+                .put("scroll", snapshot.scroll).put("conversion", snapshot.chineseConversion.name)
+        }
+
+        private suspend fun submit(kind: String, target: JSONObject? = null) {
+            if (kind != "open") ready.await()
+            val completion = withContext(Dispatchers.Main.immediate) {
+                check(!closed)
+                if (target != null) desiredNavigation = target
+                val id = ++requestSequence
+                latestRequest = id
+                val request = Pending(CompletableDeferred(), style, kind, android.os.SystemClock.uptimeMillis(), desiredNavigation)
+                requests[id] = request
+                renderState.value = ReaderRenderState(if (kind == "open") ReaderRenderState.Phase.OPENING
+                    else ReaderRenderState.Phase.UPDATING, id, operation = kind)
+                // Once accepted, the session owns the ACK and deadline. A speech/follow caller may
+                // stop awaiting without orphaning UPDATING; closing the session still cancels all work.
+                scope.launch {
+                    try {
+                        val payload = stylePayload(request.style)
+                        val sent = withContext(Dispatchers.Main.immediate) {
+                            if (closed || id != latestRequest) false else {
+                                val operation = JSONObject().put("id", id).put("kind", kind).put("style", payload)
+                                    .put("base", resourceBase).put("target", request.target)
+                                webView.setBackgroundColor(request.style.backgroundColor)
+                                webView.evaluateJavascript("window.eread.execute(${JSONObject.quote(operation.toString())})", null)
+                                true
+                            }
+                        }
+                        if (!sent) { request.completion.complete(Unit); return@launch }
+                        withTimeout(30_000) { request.completion.await() }
+                    } catch (error: Exception) {
+                        withContext(NonCancellable + Dispatchers.Main.immediate) {
+                            if (!closed && id == latestRequest && (error !is CancellationException || error is TimeoutCancellationException)) {
+                                failCurrent(error.message ?: "排版失败")
+                                latestRequest = ++requestSequence
+                            }
+                            if (!request.completion.isCompleted) {
+                                if (!closed && id != latestRequest) request.completion.complete(Unit)
+                                else request.completion.completeExceptionally(error)
+                            }
+                        }
+                    } finally {
+                        withContext(NonCancellable + Dispatchers.Main.immediate) { requests.remove(id) }
+                    }
+                }
+                request.completion
+            }
+            completion.await()
+        }
+
+        private fun completeRequest(json: JSONObject) {
+            val id = json.optLong("id", -1)
+            val request = requests[id] ?: return
+            if (id != latestRequest || json.optString("status") == "cancelled") {
+                // Superseded is a completed business request, not cancellation of the caller's
+                // long-lived speech-follow coroutine. Only caller/session cancellation propagates.
+                request.completion.complete(Unit); return
+            }
+            if (json.optString("status") != "ready") {
+                val message = json.optString("message").ifBlank { "排版失败" }
+                failCurrent(message)
+                return
+            }
+            val location = json.optJSONObject("location")
+            if (location == null) { failCurrent("排版未返回有效位置"); return }
+            if (!publish(location)) { failCurrent("排版返回的位置与当前 EPUB 不一致，原位置已保留"); return }
+            desiredNavigation = null
+            renderState.value = ReaderRenderState(ReaderRenderState.Phase.READY, id)
+            perfSince("${request.kind}#$id->stable", request.startedAt)
+            val first = !ready.isCompleted
+            if (first) ready.complete(Unit)
+            request.completion.complete(Unit)
+            if (first) {
+                decorate(decorations)
+                if (style != request.style) launchOperation { submit("style") }
+            }
+        }
+
+        private fun failCurrent(message: String) {
+            if (closed) return
+            renderState.value = ReaderRenderState(ReaderRenderState.Phase.FAILED, latestRequest, message)
+            val error = ReaderEngineException(ReaderEngineException.Kind.DECODE, message)
+            requests[latestRequest]?.completion?.completeExceptionally(error)
+            if (!ready.isCompleted) ready.completeExceptionally(error)
         }
 
         override suspend fun selection(): ReaderSelection? = lastSelection
@@ -445,7 +557,7 @@ object FoliateEngine {
                     .put("before", text.optString("before"))
                     .put("after", text.optString("after")))
             }
-            scope.launch { evaluate("window.eread.decorate(${JSONObject.quote(array.toString())})") }
+            launchOperation { evaluate("window.eread.decorate(${JSONObject.quote(array.toString())})") }
         }
 
         override suspend fun search(query: String, limit: Int): List<ReaderSearchMatch> = withContext(Dispatchers.IO) {
@@ -472,30 +584,18 @@ object FoliateEngine {
 
         override suspend fun text(entry: Int): String = withContext(Dispatchers.IO) { archive.text(entry) }
 
-        /**
-         * ready 之前的脚本一律排队，ready 后按序补发；不再用超时兜底——
-         * 超时兜底会把脚本发到宿主脚本加载之前，静默丢失。
-         */
-        private val pendingScripts = mutableListOf<String>()
-
         private suspend fun evaluate(script: String) {
-            if (closed) return
-            withContext(Dispatchers.Main.immediate) {
-                if (ready.isCompleted) webView.evaluateJavascript(script, null)
-                else pendingScripts.add(script)
-            }
-        }
-
-        private fun flushPendingScripts() {
-            if (closed || pendingScripts.isEmpty()) return
-            val scripts = pendingScripts.toList()
-            pendingScripts.clear()
-            for (script in scripts) webView.evaluateJavascript(script, null)
+            ready.await()
+            withContext(Dispatchers.Main.immediate) { if (!closed) webView.evaluateJavascript(script, null) }
         }
 
         override fun close() {
             if (closed) return
             closed = true
+            renderState.value = ReaderRenderState(ReaderRenderState.Phase.CLOSED, latestRequest)
+            ready.cancel()
+            requests.values.forEach { it.completion.cancel() }
+            requests.clear()
             scope.cancel()
             perf("webview destroy")
             webView.post {

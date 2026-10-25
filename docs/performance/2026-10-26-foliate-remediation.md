@@ -47,7 +47,7 @@
 
 - [x] B1 / 源码与增量验证完成：重做 `EpubArchive.kt` 的不可变结构、canonical 路径、目录/fragment、linear 权重与兼容定位；独立 ZipFile 生命周期；`FoliateEngine.kt` 复用结构，UI 按可靠 index/href 定位。覆盖 F5/F6/F7。先验证路径/fragment/linear 反例，再做增量审查。
 - [x] B2 / 源码与增量验证完成：Kotlin 按条目资源端点 + `EPUB(loader)`，字体内容身份 URL、OpenCC single-flight；JS Loader 预取/在途引用保护；章节转换按版本清缓存且监听只装一次；脚本阻断。覆盖 F1/F2/F8/F10，绕开 Range 与整包 Blob。
-- [ ] B3：`host.js` / `FoliateEngine.kt` 请求序号、generation、串行合并、完成/失败；初始 anchor/style/conversion 一次提交；指定 Web Font 与布局完成；UI Loading/Ready/Failed 与导航遮罩按状态撤下。覆盖 F3/F4/F9。
+- [x] B3 / 源码与增量验证完成：`host.js` / `FoliateEngine.kt` 请求序号、generation、串行合并、完成/失败；初始 anchor/style/conversion 一次提交；指定 Web Font 与布局完成；UI Loading/Ready/Failed 与导航遮罩按状态撤下。覆盖 F3/F4/F9。
 - [ ] B4：EPUB 字体选择准备器、定位兼容和邻近交互收口；校正交接过时结论；记录维护补丁；增量复审、最终构建与用户验收清单。
 
 每个批次的实现只改上述直接相关文件；具体增量文件和实证在下节追加。WOFF2、按章字形子集、扩大预排版窗口等依赖设备成本数据的方案不盲目加入；保留为下一轮测量后决策，不影响已发现缺陷的完成条件。
@@ -103,3 +103,21 @@ B2 reviewer 反馈收口：取消的 speculative pending 在 abort 前同步移�
 B2 关闭补充：宿主 close/pagehide 释放 renderer、原文预取与 book Blob；原生销毁前发 best-effort close，再卸页/销毁，不再写“立刻回收”的未经测量注释。B3 还需让在途异步工作在关闭后不能重建或发布。
 
 B2 收口：最终 Kotlin 编译通过，JS 语法与 diff 检查通过；独立 reviewer 对预取取消、CSP媒体、字体准备回归的修正复查无新增 P1/P2，附加纯逻辑反例也通过。B2 只完成资源/生命周期基础；选中字体身份、异步 generation、真实完成状态在 B3，设备验收均未执行。用户 U-FOLIATE-01 原始反馈已单独记录，未标解决。下一步 B3。
+
+### B3 / 正在修改，尚未集成
+
+B2 基线 `9ea12b2`。已新增 ReaderRenderState 契约；JS 宿主开始改为单在途/最新请求队列，词表局部加载后核对 ID 才提交，初始 target/style/flow 一次执行，目标 FontFace 与重排后才 complete。SectionProgress 加章内/页首全书比例与前缀二分，排除 non-linear 的首尾边界。此时 Kotlin 桥仍在接线，不能构建为用户使用版。下一步完成 native request/deferred/失败态和 UI 接线，再增量审查。
+
+B3 第二轮接线：Kotlin Bridge 事件收回 Main，按 request ID 持有 deferred；只有最新 complete 可发布正式位置/Ready，失败/超时/关闭有明确终态。初始目标与样式放入 open operation，不再书首先出位置；仅按选中字体计算导入字体摘要，按会话缓存该不可变字体身份。新位置分别持久化 section/total 比例并写版本，旧 Foliate 双写比例在 CFI 失败时按 total 回退。尚未完成 UI 与逻辑探针，下一步移除固定延时完成条件并编译。
+
+B3 第三轮：UI 对 Foliate 只依据 rendering 阶段决定加载/导航层，同位置字体完成不依赖 location 变化；失败提供重试、系统字体重试与返回。保留 PDF 原有完成路径。EPUB 字体选择不再阻塞等待 Compose preload，原生排版默认仍保留该准备。宿主避免每次操作重复设置相同 flow/CSS；初始词表在首次 renderer 创建前提交。下一步编译并验证请求失效/字体失败/close race。
+
+B3 首次编译通过。两位 reviewer 仅审 B3 差异，发现并收口：① 调用方（如停止朗读）取消等待会丢失 ACK 所有者，改为会话 scope 持有准备/ACK/期限，调用方可取消等待，session 关闭仍取消全部；② 请求被合并只作为正常业务完成返回，不再向常驻朗读跟随 worker 抛协程取消；③ 普通 next/previous 在 renderState 标明原因，不额外盖导航遮罩；④ 固定版式同 spread 直接定位需更新 side 并发 relocate，已维护最小上游补丁。正在为这些增量及 JS 调度做逻辑探针与收口复查。
+
+B3 取消边界补充：会话 worker 在 Main 分派块内与请求登记一起启动，避免调用方在 withContext 返回边界被取消时留下无人处理的请求；等待方取消不回滚已经接收的导航，但不再触发后续朗读目标，真正 session 关闭仍取消全部。初始化失败后不接受迟到 hostReady 重启，用户需显式重试新会话。
+
+B3 Node 宿主探针通过：初次只进入保存目标，flow/CSS 在首次定位前应用；没有临时 relocate 向原生发布；旧词表返回不会重建/提交，坏 CFI 确实回退，目标 FontFace 失败进入 failed，词表在途关闭不会复活。另真实 SectionProgress 探针通过 non-linear 首尾、二分边界、section/start/next 比例和零权重。均为内存替身/纯逻辑证据，不是 WebView/设备验收。取消与普通翻页遮罩的 Kotlin/UI 收口、FXL 同 spread 修正正由两位 reviewer 只复查对应差异。
+
+B3 收口复审：两位 reviewer 确认所报问题均关闭，无新增 P1/P2。真实 fixed-layout.js 替身探针由 reviewer 重跑，同 spread 左右页依次报告 `[0,1]`。另采纳过期任务异常也按 superseded 正常完成的建议，避免过期字体失败影响旧消费者。最后增量需编译后固定提交；U-FOLIATE-01 的实机流畅度仍保持开放。
+
+B3 最终增量编译通过，JS 语法与 diff 检查通过，原生/JS 两位 reviewer 的限定收口复查无新增 P1/P2。初始与操作完成协议、字形 generation、目标字体、失败态、位置版本均已接通；下一步 B4 收口业务层旧 href/index 映射、上游补丁与历史文档校正，然后执行项目完整构建命令。

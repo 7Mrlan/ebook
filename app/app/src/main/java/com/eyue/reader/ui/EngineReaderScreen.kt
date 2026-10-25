@@ -79,8 +79,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val fontCatalogueKey = readerWebFontCatalogue(settings)
     val identity = "${book.id}:${book.contentVersion}:$source:${fontCatalogueKey.hashCode()}:$openRevision"
     var sessionRef by remember(identity) { mutableStateOf<ReaderSession?>(null) }
+    val rendering = sessionRef?.rendering?.collectAsState()?.value
     var anchor by remember(identity) { mutableStateOf<ReaderAnchor?>(null) }
-    val fontSelection = rememberReaderFontSelection(settings, onSettings, book.id)
+    val fontSelection = rememberReaderFontSelection(settings, onSettings, book.id, prepareNative = false)
     val speechFactory = LocalReaderSpeechFactory.current
     val speech = remember(book.id, speechFactory) { speechFactory(context) }
     val narrator = remember(speech) { EngineReaderSpeechCoordinator(scope, speech) }
@@ -116,11 +117,11 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     var navVeil by remember(book.id) { mutableStateOf(false) }
     var previewEntry by remember(book.id) { mutableStateOf<Int?>(null) }
     LaunchedEffect(settings.fontName, settings.chineseConversion) {
-        if (sessionRef != null && anchor != null) navVeil = true
+        if (sessionRef != null && sessionRef?.rendering == null && anchor != null) navVeil = true
     }
     // Hard stop: the veil exists to cover a document load, and no load outruns this. Without it a
     // wedged navigation (anchor never reporting) would leave the veil up forever.
-    LaunchedEffect(navVeil) { if (navVeil) { delay(12_000); navVeil = false } }
+    LaunchedEffect(navVeil) { if (navVeil && sessionRef?.rendering == null) { delay(12_000); navVeil = false } }
     fun turnPage(forward: Boolean) {
         operation {
             val session = sessionRef ?: return@operation
@@ -211,7 +212,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             val current = sessionRef ?: return@operation
             val zoom = (current.location.value as? ReaderAnchor.Pdf)?.zoom
             current.navigate(if (target is ReaderAnchor.Pdf && zoom != null) target.copy(zoom = zoom) else target)
-            delay(400); navVeil = false
+            if (current.rendering == null) delay(400)
+            navVeil = false
         }
     }
     fun selectedPassage() { operation {
@@ -276,7 +278,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         current.location.collectLatest { position ->
                             anchor = position
                             if (position != null) {
-                                if (navVeil) { delay(180); navVeil = false }
+                                if (navVeil && current.rendering == null) { delay(180); navVeil = false }
                                 delay(120); latestOnAnchor(position.encode())
                             }
                         }
@@ -337,13 +339,14 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 // removed snapshot layer this cover is a real loading state: no bitmap, no disk IO,
                 // no stale page, and gestures landing during it are queued and replayed below.
                 var firstPainted by remember(identity) { mutableStateOf(false) }
-                LaunchedEffect(anchor != null, passwordNeeded, openFailed, identity) {
-                    if (passwordNeeded || openFailed) {
+                LaunchedEffect(anchor != null, rendering?.phase, passwordNeeded, openFailed, identity) {
+                    if (passwordNeeded || openFailed || rendering?.phase == ReaderRenderState.Phase.FAILED) {
                         // Error text and the password prompt belong under this layer; step aside.
                         firstPainted = true
                         return@LaunchedEffect
                     }
                     if (anchor == null) { firstPainted = false; return@LaunchedEffect }
+                    if (rendering != null && rendering.phase != ReaderRenderState.Phase.READY) return@LaunchedEffect
                     withFrameNanos { }
                     withFrameNanos { }
                     delay(40)
@@ -377,12 +380,31 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     navVeil = true
                     // Second veil exit: dragging back onto the exact current position reports no
                     // new anchor, so the lift cannot rely on the position flow alone.
-                    operation { sessionRef?.seek(fraction.toDouble()); delay(400); navVeil = false }
+                    operation {
+                        val current = sessionRef ?: return@operation
+                        current.seek(fraction.toDouble())
+                        if (current.rendering == null) delay(400)
+                        navVeil = false
+                    }
                 }, onSettings,
                 previewChapter = previewEntry?.let { session?.metadata?.readingOrder?.getOrNull(it)?.title },
                 previewLabel = previewEntry?.let { "第 ${it + 1} 章" },
                 onPreview = { fraction -> previewEntry = sessionRef?.progressEntry(fraction.toDouble()) })
-            ReaderNavVeil(navVeil, background, foreground)
+            ReaderNavVeil(if (rendering != null) rendering.phase == ReaderRenderState.Phase.UPDATING &&
+                rendering.operation != "next" && rendering.operation != "previous" else navVeil, background, foreground)
+            if (rendering?.phase == ReaderRenderState.Phase.FAILED) {
+                Surface(Modifier.fillMaxSize(), color = background) {
+                    Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(rendering.message ?: "阅读引擎无法完成排版，原位置已保留", color = foreground)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            TextButton(onClick = { openFailed = false; openRevision++ }) { Text("重试") }
+                            TextButton(onClick = { onSettings(settings.copy(fontName = "跟随系统", fontPath = null)); openFailed = false; openRevision++ }) { Text("使用系统字体重试") }
+                            TextButton(onClick = ::closeReader) { Text("返回书架") }
+                        }
+                    }
+                }
+            }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = if (chrome) 210.dp else 24.dp))
         }
     }
