@@ -204,10 +204,16 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         if (target == null) return
         chrome = false; panel = null
         if (speechActive) narrator.pause()
+        // Contents/search/annotation jumps replace the document just like a seek does — the veil
+        // covers the iframe load instead of dead paper, and lifts when the position reports. The
+        // lift below is the second exit: tapping the entry you are already inside fires no anchor
+        // update at all, and without it the veil would ride the timeout instead of dismissing.
+        navVeil = true
         operation {
             val current = sessionRef ?: return@operation
             val zoom = (current.location.value as? ReaderAnchor.Pdf)?.zoom
             current.navigate(if (target is ReaderAnchor.Pdf && zoom != null) target.copy(zoom = zoom) else target)
+            delay(400); navVeil = false
         }
     }
     fun selectedPassage() { operation {
@@ -371,7 +377,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     chrome = false; if (speechActive) narrator.pause()
                     previewEntry = null
                     navVeil = true
-                    operation { sessionRef?.seek(fraction.toDouble()) }
+                    // Second veil exit: dragging back onto the exact current position reports no
+                    // new anchor, so the lift cannot rely on the position flow alone.
+                    operation { sessionRef?.seek(fraction.toDouble()); delay(400); navVeil = false }
                 }, onSettings,
                 previewChapter = previewEntry?.let { session?.metadata?.readingOrder?.getOrNull(it)?.title },
                 previewLabel = previewEntry?.let { "第 ${it + 1} 章" },
