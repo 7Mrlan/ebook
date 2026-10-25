@@ -12,7 +12,6 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
@@ -86,6 +85,8 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
     onImportBackground: () -> Unit, onFonts: () -> Unit, selectFont: ReaderFontSelectionHandle,
     layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true) {
     val colors = MaterialTheme.colorScheme
+    val einkMode = LocalAppEinkMode.current
+    val previewColors = appColors(LocalAppSkin.current, dark = false, eink = einkMode)
     if (!raster) ReaderSettingSection("文字与排版") {
         ReaderAdjustableSlider("字号", "阅读字号", settings.fontSize, 12f..36f, 1f,
             { onSettings(settings.copy(fontSize = it)) }, { it.roundToInt().toString() })
@@ -127,26 +128,36 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                 }
             }
         } else null) {
-        if (!raster || backgroundImageAvailable) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            listOf(Triple(ReaderBackground.PAPER, "纸白", colors.background),
-                Triple(ReaderBackground.WHITE, "纯白", Color.White),
-                Triple(ReaderBackground.GREEN, "护眼", Color(0xFFE5EBD9))).forEach { (value, name, paper) ->
-                ReaderSettingChoice(name, !settings.nightMode && settings.background == value,
-                    { onSettings(settings.copy(background = value, nightMode = false)) }, Modifier.weight(1f), leading = {
-                        Box(Modifier.size(12.dp).clip(appShape(3.dp)).background(paper)
-                            .border(.5.dp, colors.outlineVariant, appShape(3.dp)))
-                    })
+        if (!raster || backgroundImageAvailable) {
+            ReaderBackgroundChoices.chunked(3).forEach { choices ->
+                ReaderSettingOptions(null) {
+                    choices.forEach { (value, name) ->
+                        val night = value == ReaderBackground.DARK
+                        val palette = readerPalette(value, night, previewColors, einkMode)
+                        ReaderSettingChoice(name, if (night) settings.nightMode else !settings.nightMode && settings.background == value,
+                            {
+                                // Night is global; retain this profile's daytime paper for the return trip.
+                                onSettings(if (night) settings.copy(nightMode = true)
+                                    else settings.copy(background = value, nightMode = false))
+                            }, Modifier.weight(1f).testTag("reader_background_${value.name.lowercase()}"), leading = {
+                                Box(Modifier.size(20.dp).clip(appShape(3.dp)).background(palette.background)
+                                    .border(.5.dp, colors.outlineVariant, appShape(3.dp)), contentAlignment = Alignment.Center) {
+                                    Text("字", color = palette.foreground, fontSize = 12.sp)
+                                }
+                            })
+                    }
+                }
             }
-            if (backgroundImageAvailable && settings.backgroundImagePath != null) {
-                ReaderSettingChoice("图片", settings.background == ReaderBackground.IMAGE,
-                    { onSettings(settings.copy(background = ReaderBackground.IMAGE)) },
-                    Modifier.weight(1f).testTag("reader_background_image"))
-            }
-            if (backgroundImageAvailable) TextButton(onClick = onImportBackground,
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                modifier = Modifier.height(34.dp).testTag("reader_import_background")) {
-                Text("导入图片", fontSize = 12.sp, color = colors.onSurfaceVariant)
+            if (backgroundImageAvailable) ReaderSettingRow(null) {
+                if (settings.backgroundImagePath != null) {
+                    ReaderSettingChoice("图片", !settings.nightMode && settings.background == ReaderBackground.IMAGE,
+                        { onSettings(settings.copy(background = ReaderBackground.IMAGE, nightMode = false)) },
+                        Modifier.testTag("reader_background_image"))
+                }
+                TextButton(onClick = onImportBackground, contentPadding = PaddingValues(horizontal = 4.dp),
+                    modifier = Modifier.height(34.dp).testTag("reader_import_background")) {
+                    Text("导入图片", fontSize = 12.sp, color = colors.onSurfaceVariant)
+                }
             }
         }
         ReaderAdjustableSlider("亮度", "阅读亮度", if (settings.brightness < 0f) .5f else settings.brightness, .01f..1f, .01f,

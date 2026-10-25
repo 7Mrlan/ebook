@@ -1646,7 +1646,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val path = importReaderBackground(getApplication(), uri)
                 applySettings(profileSettings(selectedMode).copy(background = ReaderBackground.IMAGE,
-                    backgroundImagePath = path), selectedMode)
+                    backgroundImagePath = path, nightMode = false), selectedMode)
                 message = "已应用自定义背景"
             } catch (error: CancellationException) { throw error }
               catch (error: Exception) { message = error.message ?: "背景图片导入失败" }

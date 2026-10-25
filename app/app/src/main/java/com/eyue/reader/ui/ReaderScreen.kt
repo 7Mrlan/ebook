@@ -289,20 +289,18 @@ internal fun ReaderScreen(
         readerLayoutSpec(settings, density, layoutDirection, pageViewport)
     }
     val colors = MaterialTheme.colorScheme
-    val background = if (einkMode) { if (settings.nightMode) Color.Black else Color.White }
-        else if (settings.nightMode) colors.background else when (settings.background) {
-        ReaderBackground.WHITE -> Color.White
-        ReaderBackground.GREEN -> Color(0xFFE5EBD9)
-        else -> colors.background
+    val palette = readerPalette(settings.background, settings.nightMode, colors, einkMode)
+    val background = palette.background
+    val backgroundPath = settings.backgroundImagePath.takeIf {
+        settings.background == ReaderBackground.IMAGE && !settings.nightMode && !einkMode
     }
-    val backgroundPath = settings.backgroundImagePath.takeIf { settings.background == ReaderBackground.IMAGE && !einkMode }
     val backgroundImage by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, backgroundPath) {
         value = withContext(Dispatchers.IO) { backgroundPath?.let { path ->
             runCatching { BitmapLoader.decodeBounded(File(path), 1440, 2880, 2_000_000)?.asImageBitmap() }.getOrNull()
         } }
     }
-    val foreground = if (einkMode) { if (settings.nightMode) Color.White else Color.Black } else colors.onBackground
-    val muted = foreground.copy(alpha = if (einkMode) 1f else 0.56f)
+    val foreground = palette.foreground
+    val muted = palette.secondary
     val textStyle = layoutSpec.textStyle.copy(color = foreground)
     val textWidth = layoutSpec.textWidth
     val textHeight = layoutSpec.textHeight

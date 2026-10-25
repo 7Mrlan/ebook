@@ -129,13 +129,11 @@ private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, edit
     onClick: () -> Unit, onLongClick: () -> Unit, onDelete: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = appShape(6.dp)
-    val paper = when (profile.appearance.background) {
-        ReaderBackground.WHITE -> Color.White
-        ReaderBackground.GREEN -> Color(0xFFE5EBD9)
-        ReaderBackground.DARK -> Color(0xFF141B15)
-        ReaderBackground.IMAGE -> colors.surfaceVariant
-        else -> Color(0xFFF6F6EF)
-    }
+    val background = profile.appearance.background
+    val einkMode = LocalAppEinkMode.current
+    val previewColors = appColors(LocalAppSkin.current, dark = false, eink = einkMode)
+    val palette = readerPalette(background, background == ReaderBackground.DARK, previewColors, einkMode)
+    val paper = if (background == ReaderBackground.IMAGE) colors.surfaceVariant else palette.background
     Surface(color = if (selected) colors.primaryContainer else Color.Transparent, shape = shape,
         border = BorderStroke(if (selected) 1.5.dp else .5.dp, if (selected) colors.primary else colors.outlineVariant),
         modifier = Modifier.clip(shape)

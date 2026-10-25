@@ -47,13 +47,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    val background = if (einkMode) { if (settings.nightMode) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White }
-        else if (settings.nightMode) colors.background else when (settings.background) {
-            ReaderBackground.WHITE -> androidx.compose.ui.graphics.Color.White
-            ReaderBackground.GREEN -> androidx.compose.ui.graphics.Color(0xFFE5EBD9)
-            else -> colors.background
-        }
-    val foreground = if (einkMode) { if (settings.nightMode) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black } else colors.onBackground
+    val palette = readerPalette(settings.background, settings.nightMode, colors, einkMode)
+    val background = palette.background
+    val foreground = palette.foreground
     val style = ReaderStyle(fontSize = settings.fontSize.toDouble(), lineHeight = settings.lineHeight.toDouble(),
         horizontalMargin = 0.0, leftMargin = settings.marginLeft.toDouble(), rightMargin = settings.marginRight.toDouble(),
         topMargin = settings.marginTop.toDouble(), bottomMargin = settings.marginBottom.toDouble(),
@@ -63,7 +59,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         letterSpacing = settings.letterSpacing.toDouble() / settings.fontSize.coerceAtLeast(1f),
         paragraphSpacing = settings.paragraphSpacing.toDouble(), bold = settings.bold,
         chineseConversion = ReaderChineseConversion.valueOf(settings.chineseConversion.name),
-        backgroundImagePath = settings.backgroundImagePath.takeIf { settings.background == ReaderBackground.IMAGE && !einkMode },
+        backgroundImagePath = settings.backgroundImagePath.takeIf {
+            settings.background == ReaderBackground.IMAGE && !settings.nightMode && !einkMode
+        },
         overridePublisherStyle = !settings.useSourceCss)
     var panel by remember(book.id) { mutableStateOf<String?>(null) }
     var chrome by remember(book.id) { mutableStateOf(false) }
@@ -364,9 +362,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 }
             }
             if (!chrome && panel == null) {
-                ReaderStatus(settings, chapter, foreground.copy(alpha = .5f), currentBookmarks.isNotEmpty())
+                ReaderStatus(settings, chapter, palette.secondary, currentBookmarks.isNotEmpty())
                 Text("${(progress * 100).toInt()}%", Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 6.dp),
-                    color = foreground.copy(alpha = .45f), style = MaterialTheme.typography.labelSmall)
+                    color = palette.secondary, style = MaterialTheme.typography.labelSmall)
             }
             EngineReaderChrome(book.title, chapter, progress, pageLabel, chrome, settings, currentBookmarks.isNotEmpty(), speechActive, playing,
                 ::closeReader, ::toggleBookmark, { onSettings(settings.copy(nightMode = !settings.nightMode)) }, { openPanel("search") },

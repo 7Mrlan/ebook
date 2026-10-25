@@ -7,7 +7,7 @@ enum class BookFormat { EPUB, TXT, MOBI, PDF, IMAGES }
 enum class ReadingMode { SCROLL, PAGED, VERTICAL_PAGED }
 enum class PageTurnStyle { DIRECT, PARALLAX, FOLD }
 enum class ChineseConversion { ORIGINAL, SIMPLIFIED, TRADITIONAL }
-enum class ReaderBackground { PAPER, WHITE, GREEN, DARK, IMAGE }
+enum class ReaderBackground { PAPER, WHITE, GREEN, DARK, IMAGE, PARCHMENT, GRAY }
 enum class AnnotationKind { BOOKMARK, NOTE, HIGHLIGHT, UNDERLINE }
 enum class UnderlineStyle { STRAIGHT, WAVY }
 enum class SpeechEngine { SYSTEM, AI }
