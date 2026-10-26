@@ -164,7 +164,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     var preview by remember(identity) { mutableStateOf<ReaderInteraction.Image?>(null) }
     var footnote by remember(identity) { mutableStateOf<String?>(null) }
     var externalLink by remember(identity) { mutableStateOf<String?>(null) }
-    val cache = rememberSpeechCacheStatus(book, speechCacheConfig, speechCacheRevision, commonVoiceRoles)
+    // Cache badges are only visible in the contents panel. Do not enumerate speech chapters
+    // during book opening, where that IO competes with the live page and font preparation.
+    val cache = if (panel == "contents") rememberSpeechCacheStatus(book, speechCacheConfig, speechCacheRevision, commonVoiceRoles)
+        else ReaderSpeechCacheStatus()
     LaunchedEffect(query, sessionRef) {
         val session = sessionRef ?: return@LaunchedEffect
         results = emptyList(); searching = false

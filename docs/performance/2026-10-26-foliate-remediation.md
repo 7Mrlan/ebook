@@ -478,3 +478,33 @@ E7源码稳定：metadata使用只读AbstractList+AtomicReferenceArray，首次g
 系统TTS惰性实现由另一writer仅改ReaderSpeech，构造零服务，start才ensureEngine，失败清pending/playing/paused和回调并shutdown，dispose后不复活。10组JVM生产类桩探针通过（含7类初始化失败、暂停/停止/迟到、最新source/speed、generation与完成回调）；Root只审该增量未发现P1/P2，未擅称真实中文出声已验收。统一规定构建及Debug诊断包在跑。
 
 E7最终生产类基线对照12784断言与独立增强15618断言分别通过（两者有重合，不相加冒称唯一用例数）；另生产目录展开协程9断言，unknown fallback在IO、取消1/500且不旧发布。规定三项与assembleDebug通过（1m39s，221tasks）。准备推送E7后安装最终Release，记录完整点击时间及其余两效果。
+
+E7发布源`37c4a55`，合入main仅manifest后`a88625caeb7597dc34173252e8df60bc1c05ca4d`已推送develop/main；正式工作流照常触发，不轮询。实际本地Release APK30,927,722bytes，SHA256 `02e243ce282dc85b277f0de3092b25b006d64528a4af3f67e579bfe7e12ba0b3`，本地debug证书验证通过；R8 mapping含新metadata lambda、惰性列表/朗读路径，确认不是旧产物。包体大小恰好相同不当性能证据。
+
+E7 Release首次新会话点击→reveal1858ms（尚未≤1s）：Native open→created223ms/hostReady464ms，JS archive206.9ms/字体320.6ms/首文档912.9ms/ready1069.1ms。原样本2384ms与此样本宿主负载不同，不声明百分比提速。系统仍有其他应用持续高CPU，保留测量条件。
+
+### E8：首屏不扫描不可见的朗读徽标
+
+源码确认EngineReaderScreen每次开书都会启动rememberSpeechCacheStatus，枚举朗读章节/可读性；其结果只在contents面板消费。改为仅panel==contents才创建该producer，普通开书不启动这条无关IO，关闭面板随组合生命周期取消；TXT及其他格式调用契约保持。不开新缓存/新状态协议，不写只复述if条件的测试，做增量复审、规定构建、真实目录与开书验证。
+
+**2026-10-27 用户实机反馈： “现在打开最近阅读的可以秒进了！”** 最近阅读复用体验由用户明确确认，标为该项设备验收通过；这是用户体感结论，不换算成虚构的精确毫秒或全设备FPS。当前保留已通过的复用路径。其他书首次冷开≤1s与章首白字分别等待用户反馈，不将本条反馈扩大为全部验收通过。
+
+E8独立只读复审无P1/P2：结果确实仅目录消费，离开组合会取消producer，原book/config/revision/roles依赖与取消异常重抛保留。已进入同步readability遍历时不能中途终止，属既有取消粒度，结果不会回写离开的组合。最终规定三项复核通过（8s增量，160tasks）；本地Release APK30,927,722bytes，SHA256 `76072a18599987ed4baaaa6ef8d1bf76add40510766d482250adee6bf71286c0`，debug证书核验通过。
+
+最终Release本次首书（1415章，翻页/轻折设置）实际request→reveal1705ms，仍未证明过程冷开≤1s。最近书三次受控恢复记录进行中；不以engine取得2–4ms取代完整交接耗时。
+
+用户随后补充实机验收：首次打开《诡秘之主》仍超过1s，重复打开秒进，翻页滚动“极其好”，小丑标签“已经正常”。最近复用、滚动/翻页体验与小标签兼容按用户反馈分别记通过；首次冷开仍是未完成指标。用户要求继续优化且保护其余功能，后续以该版本/样书为基线，只做增量审查与回归对照，不重写输入/renderer/进度条快路径。
+
+### E9：只收缩首次资源准备链路
+
+先调查并实现低风险的原生结构启动包：保留Foliate解析/CFI语义，把已知少量container/OPF/nav/NCX等启动XML随archive索引一次交给JS，减少串行本地请求。必须限制包大小、保留按条目fallback、未知/大条目不整包带入；原始资源字节和编码保持，关闭/取消/generation及session路径保护不变。该方案不更改后续滚动、翻页、远跳renderer及其缓存窗口。
+
+按同一真实样书分段评估收益；若主要成本仍在首章未使用的CSS资源，再单独设计按需资源方案，先验证混淆字体/原书CSS与资源寿命，不能贸然删除出版方资源或牺牲已有远跳表现。完成结构包前不扩大到这一步。
+
+### U-TXT-02 / U-FONT-03：用户新报正确性问题，优先修复
+
+用户build.57（Xiaomi23127PN0CC/Android16）疯狂切换示例书模式/进度，main线程StringIndexOutOfBoundsException begin0/end434/length0。示例源码明确BookFormat.TXT，旧原生排版加载显示“正在排版0%”，与EPUB翻书骨架不一致。优先统一加载组件、消除文本/页区间异步错配，保留取消/generation/owner保护；不以截断substring掩盖错误位置。
+
+已核实正式build57标签对应source `a88625c`，历史run40363341492完成且无mapping artifact。当前本地mapping id不同，不能冒称精确符号化；相同ReaderScreen源码的候选映射kx2.r0→readerPageText(1598)、gw2→restore coroutine，与substring 0..434对空text的源码吻合。并将补上后续CI mapping归档。
+
+用户另报EPUB字体切换：图片/章节标题仍在，内置仿宋/悠哉会导致正文与章首白字持续消失，仅系统字体恢复。该现象覆盖了前述“小丑初始排版正常”结论中的字体切换边界，单独记未解决；不否定原始缩进修复。由独立writer独占模拟器调查真实FontFace/DOM/extent，Root同期只改TXT/加载分支，避免同文件与设备冲突。E9启动包尚未编码，暂让位于这两项正确性修复。
