@@ -4,7 +4,7 @@ Upstream: https://github.com/johnfactotum/foliate-js
 Pinned baseline: `78914aef4466eb960965702401634c2cb348e9b1` (MIT; retain LICENSE).
 The eight core files below were byte-for-byte verified against that fixed upstream commit before remediation.
 
-Application modules: `host.html`, `host.js`, `native-loader.js`, `paged-touch.js`, `navigation-queue.js`, `surface-utils.js`, `continuous.js`, `page-deck.js`, `page-transition.js`. Android owns ZIP handles and supplies session-specific ordinary-200 archive entries; no Range reader or whole-book JS ZIP fetch is used by the host.
+Application modules: `host.html`, `host.js`, `native-loader.js`, `paged-touch.js`, `navigation-queue.js`, `surface-utils.js`, `continuous.js`, `page-deck.js`, `page-transition.js`. The host loads the selected non-CSS-connected FontFace in parallel with archive initialization and registers that same face in each live document before layout; failed/unready paged documents remain reachable for subsequent font replacement. Android owns ZIP handles and supplies session-specific ordinary-200 archive entries; no Range reader or whole-book JS ZIP fetch is used by the host.
 
 Local patches to preserve during upstream updates:
 

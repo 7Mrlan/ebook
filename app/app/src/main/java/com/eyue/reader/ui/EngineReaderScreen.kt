@@ -320,8 +320,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     if (anchor == null) { firstPainted = false; return@LaunchedEffect }
                     if (rendering != null && rendering.phase != ReaderRenderState.Phase.READY) return@LaunchedEffect
                     withFrameNanos { }
-                    withFrameNanos { }
-                    delay(40)
+                    if (rendering == null) {
+                        withFrameNanos { }
+                        delay(40)
+                    }
                     firstPainted = true
 
                 }

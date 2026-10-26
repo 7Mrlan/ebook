@@ -385,7 +385,7 @@ D轮发布前收口：D1独立GC复查通过（100/200/400依赖加载GC=0、roo
 详细增量计划：
 - [x] 源码定位：EngineReaderScreen仍将边缘Tap解释成翻页，章节iframe扩展坐标还可能把普通点击错判到边缘。移除该隐式导航，只由已识别手势/音量发起翻页。
 - [x] 在EreadPerf增加无正文的开书分段计时（archive/dictionary/renderer/style/navigation/ready）；词表请求与书结构解析并行，generation与失败处理保留。
-- [ ] 根据分段证据收缩真正阻塞首屏的链路，不先盲目引入整书DOM缓存，不恢复旧假页面截图。保留目标字体就绪、CFI定位和有界窗口。
+- [x] 根据分段证据收缩真正阻塞首屏的链路，不先盲目引入整书DOM缓存，不恢复旧假页面截图。保留目标字体就绪、CFI定位和有界窗口。
 - [ ] 每批做增量对抗性审查、规定构建、APK与签名核验，推送正式发布后进行Mac模拟器复验；用户真机验收继续开放。
 - [ ] 模拟器验证普通点击多位置不导航、开关菜单；冷/热开书、关闭中途退出、三效果计时、跨章和进度条远跳。记录设备范围与剩余限制。
 
@@ -394,3 +394,15 @@ D轮首个模拟器基线：Medium_Phone_API_36.0（1080×2400，60Hz），本�
 E1增量已由独立reviewer只读审查，无新增P1/P2；词表Promise早拒绝/close晚到loader/generation提交保护保留。规定三项Gradle构建通过（1m24s，159tasks），实际APK关键脚本与源字节一致、签名核验仍为本地debug。计时是从open起累计值，dictionary点不代表词表独立耗时。先推送E1修复及诊断，随后依据设备分段继续E2，不把并行词表等同于开书问题已全部解决。
 
 用户新增验收目标：点书→正文可见≤1s，且立即能正常滚动/翻页。冷启动与重复开书分别测；未达到前不作“秒开完成”声明，不用假快照或先显示后冻结输入来满足表面计时。
+
+E1已推送develop/main：`94ab39c`（含修复3654a21及main发布manifest合并），按原main push流程构建，不轮询Actions。已按先服务器发布、后模拟器顺序覆盖安装本地候选。模拟器E1首开分段累计：archive76.7ms、dictionary291.3、renderer306.2、style310.7、首个document-loaded358.5、navigation696.1、ready696.5；hostReady398ms、nativeopenACK707ms。shell marker→创建间隔含ADB输入命令传输，不能当实际点击事件耗时。
+
+E2首批源码：宿主在archive/词表之前启动选中FontFace加载，将同一个已解析FontFace注册进每个同源章节FontFaceSet；不再每个iframe独立CSS @font-face发起字体。CSS保留字体身份标记，切字体仍让几何失效；每个doc只持有自己当前face、host只保留当前选中face，迟到load不会回写新选择。读取失败仍由目标doc.fonts.load拒绝并阻止READY。该批待独立审查及实际Android证据，不预称1s达标。
+
+E2字体共享语义对照CSSWG官方CSS Font Loading Level 3（https://drafts.csswg.org/css-font-loading-3/）：手工构造的非CSS-connected FontFace可加入多个FontFaceSet；每个Set独立结算，不能把CSS声明产生的face搬去其他Set。临时直接抽取生产selectFont/bindFont的11断言通过（同URL single-flight、两doc同face、换字/系统删除、迟到旧load/关闭不回写、拒绝被处理），仅验证所有权逻辑，不冒充真实字体绘制。
+
+E2独立增量审查发现并修正P2：PageDeck字体B失败后active.ready=false，原getContents只返回ready页，后选有效C时旧doc未注册新face，会反复失败。增加仅用于字体更新的getLoadedDocuments，涵盖未ready但仍存活的有界slot；宿主先换face再让renderer按原规则失效，装饰/位置仍只取ready内容。并去掉已有明确READY会话后的第二帧+40ms等待，只保留一帧交接；没有渲染状态协议的其他路径仍保留原保护。待最终复查和重建。
+
+E2修正已由同一独立reviewer复查通过：生产函数抽取验证“失败B→有效C→系统字体”恢复、未ready活页参与、disposed排除、相同CSS去重，未见新增P1/P2；READY单帧仍受anchor/phase/identity与取消保护。E1模拟器左/右/中三次普通点击期间没有turnTiming，进度仍3%，菜单可显隐。最终构建完成后发布E2，再做字体真实渲染、开书与三动画设备计时。
+
+E2最终规定构建通过（2m，159tasks）；13个JS语法、core哈希、diff及APK脚本字节一致核验通过。本地APK30,857,608bytes，SHA256 `a25cdb641a4cc78f8c15e478f310609cfec07ced1df92746a06fdabb97121922`，证书仍是debug（`0f154b53…dd1038`）；不能把它称正式签名包。发布源提交后由GitHub既有main工作流正式签名。独立P2及恢复探针已闭合；开始推送E2，继续授权模拟器复验。

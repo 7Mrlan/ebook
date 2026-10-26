@@ -33,6 +33,30 @@ const paintedDocuments = new WeakMap()
 const appliedStyles = new WeakMap()
 const rendererHooks = new WeakSet()
 const fixedInputs = new Map()
+let selectedFont = null
+const documentFonts = new WeakMap()
+
+function selectFont(style) {
+  const url = style.font ? style.fontUrl : null
+  if ((selectedFont?.url ?? null) === (url ?? null)) return
+  // Only the selected face is retained by the host. Retired documents keep their own face until
+  // their bounded renderer slot is released; late loads never install themselves into new docs.
+  selectedFont = url ? { url, face: new FontFace('ERead', `url(${JSON.stringify(url)})`) } : null
+  if (selectedFont) {
+    const font = selectedFont
+    font.face.load().then(() => {
+      if (!closed && selectedFont === font) openTiming('font-loaded')
+    }).catch(() => {}) // The visible document's fonts.load remains the authoritative failure gate.
+  }
+}
+function bindFont(doc) {
+  if (!doc?.fonts) return
+  const previous = documentFonts.get(doc), face = selectedFont?.face
+  if (previous === face) return
+  if (previous) doc.fonts.delete(previous)
+  if (face) { doc.fonts.add(face); documentFonts.set(doc, face) }
+  else documentFonts.delete(doc)
+}
 
 // ---- 简繁转换 ------------------------------------------------------------
 
@@ -134,6 +158,7 @@ async function applyOperationStyle(style, operation) {
   const mode = style.conversion ?? 'ORIGINAL'
   const nextDictionary = await loadDictionary(mode)
   ensureCurrent(operation)
+  selectFont(style)
   const changed = mode !== conversion
   conversion = mode
   dictionary = nextDictionary
@@ -185,6 +210,7 @@ async function applyOperationStyle(style, operation) {
 function applyStyles() {
   const renderer = view.renderer
   if (!renderer) return
+  for (const doc of renderer.getLoadedDocuments?.() ?? (renderer.getContents?.() ?? []).map(content => content.doc)) bindFont(doc)
   if (appliedStyles.get(renderer) === styleCss) return
   renderer.setStyles?.(['', styleCss])
   appliedStyles.set(renderer, styleCss)
@@ -240,7 +266,7 @@ function attach(doc, index) {
       send('image', { src, alt: image.getAttribute('alt') || '' })
       return
     }
-    // 分页器自己负责触摸滑动翻页；这里只把点击位置交给宿主做工具栏显隐与翻页区判断。
+    // 分页器负责滑动翻页；普通点击只交给宿主开关工具栏。
     send('tap', {
       x: view.book?.dir === 'rtl' ? 1 - event.clientX / Math.max(1, doc.documentElement.clientWidth)
         : event.clientX / Math.max(1, doc.documentElement.clientWidth),
@@ -371,6 +397,7 @@ function paintDecorations() {
 
 view.addEventListener('load', event => {
   openTiming('document-loaded')
+  bindFont(event.detail?.doc)
   applyStyles()
   attach(event.detail?.doc, event.detail?.index)
   for (const content of view.renderer?.getContents?.() ?? []) attach(content.doc, content.index)
@@ -483,6 +510,7 @@ async function perform(operation) {
   }
   if (operation.kind === 'open') {
     openingClock = performance.now()
+    selectFont(operation.style)
     // Dictionary bytes are independent of the archive. Start both immediately, but commit the
     // dictionary only after the operation's generation check; chapter transforms read that commit.
     const dictionaryRequest = loadDictionary(operation.style.conversion ?? 'ORIGINAL')
@@ -531,6 +559,7 @@ async function drain() {
       pendingOperation = null
       try { await perform(operation) }
       catch (error) {
+        if (operation.kind === 'open') openingClock = null
         if (closed) { try { view.close() } finally { archiveLoader?.dispose(); archiveLoader = null } }
         send('complete', { id: operation.id, status: closed || operation.id !== latestId ? 'cancelled' : 'failed', message: String(error?.message ?? error) })
       }
@@ -559,6 +588,7 @@ window.eread = {
   close() {
     if (closed) return
     closed = true
+    selectedFont = null
     clearFixedInputs()
     if (pendingOperation) send('complete', { id: pendingOperation.id, status: 'cancelled' })
     pendingOperation = null

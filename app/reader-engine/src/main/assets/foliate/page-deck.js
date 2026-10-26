@@ -458,6 +458,9 @@ export class PageDeck extends HTMLElement {
         })
         this.#styleReady.catch(() => {})
     }
+    // A failed font can leave the active layout unready. Font replacement must still reach
+    // that live document so a subsequent valid family can recover without reopening the book.
+    getLoadedDocuments() { return [...this.#slots].filter(slot => !slot.disposed && slot.doc).map(slot => slot.doc) }
     getContents() {
         const active = this.#active
         return [...this.#slots].filter(slot => slot.ready && !slot.disposed)

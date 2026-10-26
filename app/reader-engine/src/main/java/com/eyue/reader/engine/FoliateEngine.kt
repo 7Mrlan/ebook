@@ -126,7 +126,9 @@ object FoliateEngine {
             append("body,body :not(img):not(svg):not(image){color:${hex(style.textColor)} !important;}")
         }
         if (fontIndex != null) {
-            append("@font-face{font-family:\"ERead\";src:url(\"$ORIGIN/font/${fontKey ?: fontIndex}\");font-display:swap;}")
+            // The host owns one decoded FontFace and registers it in each live document before
+            // layout. Keep its identity in CSS so a family change invalidates renderer geometry.
+            append("/* reader-font:${fontKey ?: fontIndex} */")
             append("body,body p,body div,body li,body h1,body h2,body h3{font-family:\"ERead\" !important;}")
         }
         if (style.overridePublisherStyle) {
@@ -455,6 +457,7 @@ object FoliateEngine {
                 fontRoutes = fontRoutes + (key to fonts[index])
             }
             return JSONObject().put("css", styleCss(snapshot, index, key)).put("font", index != null)
+                .put("fontUrl", key?.let { "$ORIGIN/font/$it" })
                 .put("fontSize", snapshot.fontSize.coerceIn(12.0, 40.0)).put("bold", snapshot.bold)
                 .put("scroll", snapshot.scroll).put("conversion", snapshot.chineseConversion.name)
                 .put("pageAxis", snapshot.pageAxis.name.lowercase()).put("animated", snapshot.animated)
