@@ -370,6 +370,7 @@ function paintDecorations() {
 // ---- 事件 ---------------------------------------------------------------
 
 view.addEventListener('load', event => {
+  openTiming('document-loaded')
   applyStyles()
   attach(event.detail?.doc, event.detail?.index)
   for (const content of view.renderer?.getContents?.() ?? []) attach(content.doc, content.index)
@@ -413,6 +414,10 @@ let working = false
 let pendingOperation = null
 let latestId = 0
 let committedId = 0
+let openingClock = null
+function openTiming(stage) {
+  if (openingClock !== null && !closed) send('openTiming', { stage, elapsedMs: performance.now() - openingClock })
+}
 const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
 function ensureCurrent(operation) {
   if (closed || operation.id !== latestId) throw new DOMException('操作已过期', 'AbortError')
@@ -477,26 +482,37 @@ async function perform(operation) {
     view.renderer.flushLocation?.()
   }
   if (operation.kind === 'open') {
+    openingClock = performance.now()
+    // Dictionary bytes are independent of the archive. Start both immediately, but commit the
+    // dictionary only after the operation's generation check; chapter transforms read that commit.
+    const dictionaryRequest = loadDictionary(operation.style.conversion ?? 'ORIGINAL')
+    dictionaryRequest.catch(() => {})
     const loader = await makeNativeBook(operation.base)
+    openTiming('archive')
     if (closed) { loader.dispose(); ensureCurrent(operation) }
     archiveLoader = loader
-    const nextDictionary = await loadDictionary(operation.style.conversion ?? 'ORIGINAL')
+    const nextDictionary = await dictionaryRequest
+    openTiming('dictionary')
     ensureCurrent(operation)
     conversion = operation.style.conversion ?? 'ORIGINAL'
     dictionary = nextDictionary
     await view.open(loader.book, { flow: operation.style.scroll ? 'scrolled' : 'paginated' })
+    openTiming('renderer')
     ensureCurrent(operation)
     installTransform()
   }
   const anchor = operation.target ?? (view.lastLocation?.cfi ? { cfi: view.lastLocation.cfi } : null)
   const previousMode = conversion
   await applyOperationStyle(operation.style, operation)
+  if (operation.kind === 'open') openTiming('style')
   ensureCurrent(operation)
   if (operation.kind === 'next') await view.next()
   else if (operation.kind === 'previous') await view.prev()
   else if (operation.kind === 'open' || operation.kind === 'navigate' || operation.target || previousMode !== conversion || !view.lastLocation)
     await navigateTo(anchor)
+  if (operation.kind === 'open') openTiming('navigation')
   await settle(operation, operation.kind === 'style' ? anchor?.cfi : view.lastLocation?.cfi)
+  if (operation.kind === 'open') { openTiming('ready'); openingClock = null }
   const location = locationPayload()
   pruneFixedInputs()
   committedId = operation.id

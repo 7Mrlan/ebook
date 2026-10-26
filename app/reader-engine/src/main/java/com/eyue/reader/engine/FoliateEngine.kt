@@ -229,6 +229,7 @@ object FoliateEngine {
                             json.optLong("requestId") == latestRequest) publish(json)
                         "gesture" -> events.tryEmit(ReaderInteraction.Gesture(if (json.has("forward")) json.optBoolean("forward") else null))
                         "turnTiming" -> android.util.Log.i("EreadPerf", "turn $json")
+                        "openTiming" -> android.util.Log.i("EreadPerf", "open $json")
                     "tap" -> events.tryEmit(ReaderInteraction.Tap(
                         json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
                         json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)))

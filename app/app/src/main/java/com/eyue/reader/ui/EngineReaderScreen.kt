@@ -272,14 +272,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     LaunchedEffect(current, settings.volumePaging) {
                         if (settings.volumePaging) volumeEvents.collect { latestTurnPage(it > 0) }
                     }
-                    val latestTap by rememberUpdatedState { tap: ReaderInteraction.Tap ->
+                    val latestTap by rememberUpdatedState { _: ReaderInteraction.Tap ->
                         when {
                             panel != null -> { panel = null; chrome = false }
                             chrome -> chrome = false
-                            book.format != BookFormat.PDF && (settings.readingMode != ReadingMode.SCROLL || current.metadata.fixedLayout) &&
-                                (if (settings.readingMode == ReadingMode.VERTICAL_PAGED && !current.metadata.fixedLayout) tap.yFraction else tap.xFraction) < .22f -> turnPage(false)
-                            book.format != BookFormat.PDF && (settings.readingMode != ReadingMode.SCROLL || current.metadata.fixedLayout) &&
-                                (if (settings.readingMode == ReadingMode.VERTICAL_PAGED && !current.metadata.fixedLayout) tap.yFraction else tap.xFraction) > .78f -> turnPage(true)
                             else -> chrome = true
                         }
                     }
