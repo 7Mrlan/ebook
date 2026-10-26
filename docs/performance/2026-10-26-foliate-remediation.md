@@ -436,3 +436,29 @@ E5实现者交付：ST52224映射/5100桶、TS3566映射/3070桶，与独立Java
 E3/E4/E5发布候选收口：E3独立审查四类新增边界（旧选区、惯性CFI、补偿中新鲜度、失效期间resume）均修正复查；E5另一reviewer全字典/UTF16/生成任务依赖/资产失败与许可证复核，无剩余P1/P2。规定compileDebugKotlin/lintVitalRelease/assembleRelease加本轮诊断assembleDebug通过（2m19s，221tasks）。13个JS语法、8个core哈希、两APK关键脚本/UPSTREAM/编译字典字节一致、四原txt未打包、NOTICE/license保留与diff检查通过。
 
 实际Release APK30,927,246bytes，SHA256 `ece69bd34db9aec1d67e056ec87ac21d67f8a64b23a22c220a768153923a4c2f`；本地version2.0.5/code46、debug签名，manifest未开放debuggable。诊断Debug APK141,648,103bytes，仅用于本地DOM/生命周期观察。远端正式包仍由main既有工作流递增版本并正式签名，本地APK不冒称远端成品。准备推送后继续设备验收。
+
+E3/E4/E5已发布源提交`5820111`，合入main仅更新manifest后`576ab0580991ac678fb45a79f2764a19b902f409`成功推送develop与main，按现有push工作流触发正式包，不持续监听。按先发布后测试安排，现在覆盖安装Debug做真实DOM/生命周期验证，再回到Release做时间与三动画测量。
+
+E3/E4真实API36 Debug设备证据：27.6MB/1415章样书第一章 p.chapter-head computed textIndent=0px、白色rgb(255,255,255)、首字Range.left=38.357px，临时加回旧!important规则变33.6px/71.952px，移除后精确恢复，普通正文缩进仍42px。这是同文档前后负对照，已隔离字体/缩放变量。一次带BENCH_E3_controlled_cycle标记的回书，WebView target前后均`6438839C185F89CBD9D74045E14BEC12`，只有recent parked/reused、没有新hostReady/open，确认复用的是live视图。该循环时间含ADB和书架停留，不当作开书毫秒值。Android UiAutomation单独Bad file descriptor崩溃与前述137对应，app pid仍存活；冻结后台进程时CDP无响应不算应用卡死，已恢复前台继续。
+
+### E6：按真实资源链路消除CSS串行等待
+
+Debug实际ResourceTiming显示字体与背景在Loader里逐项串行：gts.ttf113ms→HYRuiZhiW63ms→lzsz147ms→fzjt104ms，然后背景图逐项完成；即使选中字体先就绪，章节仍等完整CSS依赖链。原生ZIP无需替换，优先只把CSS url重写改为每次最多4并行，输出顺序与依赖图/循环/单生产者/关闭generation保护保留，quoted import和其他环节先维持原行为。worker唯一写epub.js，临时生产Loader并发/失败/循环/释放探针与独立审查完成后才发布。
+
+为避免用ADB命令启动开销冒充点击耗时，新一批加reader requested（实际点击处理）、reader reveal（READY后加载层交接决策）与recent->ready引擎计时；冷开引擎起点也前移至open入口，和旧“session构造后”计时边界区分。reveal仍不等于精确屏幕扫描显示时刻，保留约一帧合成边界。
+
+E3真实设备新发现并修正中：同一WebView虽成功复用，重新attach后浏览器可把Paginator外滚动位置重置到page0空白栏；实际DOM尺寸/字体均有效，page=0/sectionFraction负值，无用户翻页日志。直接按当前CFI goTo后page0→1，确认是重新挂载后的页位恢复而非字体失败。改为两阶段：挂载前只validateRetained，不开放输入；Native返回新lease后先置OPENING/position=null，ReaderWebView实际attach且非零尺寸后submit标准resume请求；JS等挂载布局后按保存CFI恢复，由原ACK/超时/取消/generation发布READY。计时recent->acquired只表示取回，resume#→stable与reader reveal才是恢复交接。该修正必须设备复验后才算通过。
+
+### 2026-10-27 续行：挂载恢复与最终验收
+
+E3挂载修正增量独立审查再确认两类P2并已修复复核：恢复期间普通style不能越过尚未发出的resume，改用每次恢复新建ready Deferred，除open/resume外全部等待新gate，最新style在恢复ACK后补交；初开30s watchdog捕获原initialGate并检查identity，不再用旧deadline误杀新恢复。close/fail会取消/失败当前gate，等待任务不会悬空。当前该增量无剩余P1/P2。
+
+E6实现者生产helper/Loader27断言通过；另一独立reviewer额外跑140组固定seed并发资源图（9个CSS×5随机依赖、4root含重复票据、互循环/共享资源/IO拒绝/destroy），均在期限内结束，全部root释放后0存活URL、0重复revoke、无复活。CSS每次替换cap4，嵌套CSS可各自展开；不误称全书全局cap4。模拟4×100ms仅证明调度重叠（约404→101ms），实际设备耗时仍待本轮Release测量。
+
+中断后模拟器已关闭；重新以同AVD冷启动但不清空用户数据、不加载旧快照、不保存新快照。Mac还有其他应用显著占用CPU，未擅自结束用户进程；设备数字须保留共享宿主负载限制。正在完成规定Release构建与新Debug恢复复验。
+
+挂载恢复设备负对照继续揭示更深根因：两帧后标准resume已ACK，但仍page0；实际保存CFI `epubcfi(/6/12!/4,/2,/16/1:27)` 还原Range.left=-1.958px（来自章首负margin浮动装饰），Paginator按floor(left/383)+1算出0。直接使用相同CFI而非page0新生成的bare-body CFI也持续复现；因此先前“浏览器重挂载重置”的解释只是时序假说，真正可闭合的是负边界CFI被映射到空白sentinel。新增#scrollToRect只把显式Range/元素导航限制在正文页1..pages-2，保留next/prev使用sentinel的跨章语义；竖排/RTL同用边界保护。仍保留真实attach后的CFI恢复协议，待复测。
+
+边界修正另一独立reviewer抽取生产#getRectMapper/#scrollToRect/#scrollToPage执行482组验证（LTR/RTL×横竖、1/2/3/20正文页、合法页内多位置/首末外悬/显式sentinel/原scrolled分支）通过，无新增P1/P2。最终Debug真实1415章样书连续3次回书均同WebView、同精确CFI、page=1（旧负坐标CFI负对照已失败）；engine获取3–26ms，resume ACK138–319ms。这些是Debug共享负载设备证据，不冒充Release毫秒承诺；实际点击到reveal约0.55–1.05s，仍须优化/实机判定“无感加载”，不能只拿获取耗时当完整回书时间。首次短滑已提交，后续动画数据另记。
+
+最终代码规定构建通过（先3m8s编译/R8，再23s资产/静态检查增量打包）；APK脚本/core哈希一致，最新paginator包含482例复核的正文边界修正。现在先推送修正供用户实机，再用Release继续测量；不恢复截图层，也不把已发布旧576ab05的页0问题留在最终版本。

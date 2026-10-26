@@ -146,6 +146,7 @@ object FoliateEngine {
         originalSha256: String? = initial?.originalSha256,
         fonts: List<ReaderFontResource> = emptyList(),
     ): ReaderSession {
+        val requestedAt = android.os.SystemClock.uptimeMillis()
         if (initial?.originalSha256 != null && originalSha256 != null && initial.originalSha256 != originalSha256) {
             throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "原文件身份已改变，原定位与批注已保留")
         }
@@ -168,7 +169,10 @@ object FoliateEngine {
                     ownedSession = candidate
                     val resumed = candidate.resumeRetained()
                     if (acquisition != reuseEpoch) throw CancellationException("开书请求已过期")
-                    if (resumed && retentionGeneration == retentionEpoch) lease(candidate, acquisition, retentionGeneration).also { ownedSession = it }
+                    if (resumed && retentionGeneration == retentionEpoch) lease(candidate, acquisition, retentionGeneration).also {
+                        ownedSession = it
+                        android.util.Log.i("EreadPerf", "recent->acquired ${android.os.SystemClock.uptimeMillis() - requestedAt}ms")
+                    }
                     else { candidate.close(); ownedSession = null; null }
                 } else { candidate?.close(); null }
             }
@@ -189,7 +193,7 @@ object FoliateEngine {
             }
             return withContext(Dispatchers.Main.immediate) {
                 if (acquisition != reuseEpoch) throw CancellationException("开书请求已过期")
-                lease(FoliateSession(application, source, prepared.first, prepared.second, initial, style, originalSha256, fonts, prepared.third, identity), acquisition)
+                lease(FoliateSession(application, source, prepared.first, prepared.second, initial, style, originalSha256, fonts, prepared.third, identity, requestedAt), acquisition)
                     .also { ownedSession = it }
             }
         } catch (error: Throwable) {
@@ -250,6 +254,7 @@ object FoliateEngine {
         private val fonts: List<ReaderFontResource>,
         private val fontKeys: List<String>,
         private val reuseIdentity: ReuseIdentity?,
+        private val requestedAt: Long,
     ) : ReaderSession, Closeable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val position = MutableStateFlow<ReaderAnchor?>(null)
@@ -273,7 +278,7 @@ object FoliateEngine {
         }
 
         // 性能埋点：logcat -s EreadPerf。只打时间差，不做判断，方便改前改后对比。
-        private val startedAt = android.os.SystemClock.uptimeMillis()
+        private val startedAt = requestedAt
         private var requestSequence = 0L
         private var latestRequest = 0L
         private data class Pending(val completion: CompletableDeferred<Unit>, val style: ReaderStyle,
@@ -287,7 +292,7 @@ object FoliateEngine {
             android.util.Log.i("EreadPerf", "${android.os.SystemClock.uptimeMillis() - startedAt}ms $label")
         private fun perfSince(label: String, from: Long) =
             android.util.Log.i("EreadPerf", "  +${android.os.SystemClock.uptimeMillis() - from}ms $label")
-        private val ready = CompletableDeferred<Unit>()
+        private var ready = CompletableDeferred<Unit>()
         @Volatile private var pageLoaded = false
         @Volatile private var hostLoaded = false
         @Volatile private var sized = false
@@ -296,6 +301,7 @@ object FoliateEngine {
         @Volatile private var active = true
         @Volatile private var eventEpoch = 0L
         private var retainedReady = false
+        private var resumeAnchor: ReaderAnchor.Publication? = null
         @Volatile private var style = initialStyle
         @Volatile private var lastSelection: ReaderSelection? = null
         private var decorations: List<ReaderDecoration> = emptyList()
@@ -311,7 +317,8 @@ object FoliateEngine {
             settings.textZoom = 100
             setBackgroundColor(initialStyle.backgroundColor)
             onHighlight = { emitSelection() }
-            onSized = { sized = true; start() }
+            onSized = { sized = true; start(); if (resumeAnchor != null) resumeAfterAttachment() }
+            onAttached = { resumeAfterAttachment() }
             addJavascriptInterface(Bridge(), "EreadBridge")
             webViewClient = Client()
             perf("webview created")
@@ -437,9 +444,10 @@ object FoliateEngine {
                 pageLoaded = true
                 perf("sized")
                 webView.post { webView.loadUrl("$ORIGIN/host.html") }
+                val initialGate = ready
                 scope.launch {
                     delay(30_000)
-                    if (!ready.isCompleted && !closed) failCurrent("阅读引擎初始化超时，请重试")
+                    if (ready === initialGate && !initialGate.isCompleted && !closed) failCurrent("阅读引擎初始化超时，请重试")
                 }
                 return
             }
@@ -495,6 +503,16 @@ object FoliateEngine {
             }, modifier = modifier)
         }
 
+        private fun resumeAfterAttachment() {
+            webView.post {
+                if (closed || !webView.isAttachedToWindow || webView.width <= 0 || webView.height <= 0) return@post
+                val anchor = resumeAnchor ?: return@post
+                resumeAnchor = null
+                webView.onResume()
+                launchOperation { submit("resume", navigationTarget(anchor)) }
+            }
+        }
+
         fun canReuse(identity: ReuseIdentity?, initial: ReaderAnchor.Publication?, style: ReaderStyle): Boolean =
             !closed && !active && retainedReady && identity != null && identity == reuseIdentity &&
                 this.style == style && initial != null && position.value == initial &&
@@ -531,14 +549,20 @@ object FoliateEngine {
             webView.onResume()
             val resumed = withTimeoutOrNull(300) {
                 suspendCancellableCoroutine { continuation ->
-                    webView.evaluateJavascript("window.eread?.resume($expected) === true") { result ->
+                    webView.evaluateJavascript("window.eread?.validateRetained($expected) === true") { result ->
                         if (continuation.isActive) continuation.resume(result == "true" && !closed && epoch == eventEpoch)
                     }
                 }
             } == true
             if (!resumed) return false
             retainedReady = false; eventEpoch++; active = true
-            perf("recent reused")
+            resumeAnchor = position.value as ReaderAnchor.Publication
+            // A retained document is not presented until its NEW attachment restores the CFI.
+            // All style/navigation/evaluate callers wait this fresh gate, exactly as on first open.
+            ready = CompletableDeferred()
+            position.value = null
+            renderState.value = ReaderRenderState(ReaderRenderState.Phase.OPENING, latestRequest, operation = "resume")
+            perf("recent acquired")
             return true
         }
 
@@ -616,7 +640,7 @@ object FoliateEngine {
         }
 
         private suspend fun submit(kind: String, target: JSONObject? = null) {
-            if (kind != "open") ready.await()
+            if (kind != "open" && kind != "resume") ready.await()
             val completion = withContext(Dispatchers.Main.immediate) {
                 check(!closed)
                 if (target != null) desiredNavigation = target
@@ -624,7 +648,7 @@ object FoliateEngine {
                 latestRequest = id
                 val request = Pending(CompletableDeferred(), style, kind, android.os.SystemClock.uptimeMillis(), desiredNavigation)
                 requests[id] = request
-                renderState.value = ReaderRenderState(if (kind == "open") ReaderRenderState.Phase.OPENING
+                renderState.value = ReaderRenderState(if (kind == "open" || kind == "resume") ReaderRenderState.Phase.OPENING
                     else ReaderRenderState.Phase.UPDATING, id, operation = kind)
                 // Once accepted, the session owns the ACK and deadline. A speech/follow caller may
                 // stop awaiting without orphaning UPDATING; closing the session still cancels all work.

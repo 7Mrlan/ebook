@@ -324,7 +324,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         withFrameNanos { }
                         delay(40)
                     }
-                    firstPainted = true
+                    if (!firstPainted) {
+                        firstPainted = true
+                        android.util.Log.i("EreadPerf", "reader reveal")
+                    }
 
                 }
                 if (!firstPainted) {

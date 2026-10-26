@@ -22,8 +22,8 @@ Recent-reader reuse retains at most one quiescent live rendition behind a fresh 
 SHA-256 of current core files at the remediation checkpoint:
 
 - `view.js`: `e96f1e472f751dd99d6472076fedbc487672756dc2cc0e8b78b70670841c05ba`
-- `paginator.js`: `ec7cac1987287a3f1de761292a2ce877697a7479c2800f4e03dee62de28ed294`
-- `epub.js`: `a41d5490c79572696dd7c2519a42f141935178be55304d2b2fd9dfb3aa08100f`
+- `paginator.js`: `827cd74b61aac267a9734af9d80f8e5b9f943b3dd55d81e6cff3a7300042239b`
+- `epub.js`: `eac71d2b87f5f5134d11f935833d9d8b9892b918e87926ca5b137370b9890a0c`
 - `progress.js`: `571145891570b4e4a8a3876ef5ed22d8283a3cc3822a4c06833eea51fbc9655e`
 - `epubcfi.js`: `e1a688ad5c84bf31f33cef467f92c7a6d060a0f17ec37c1d3c048e9c7b1cf645`
 - `fixed-layout.js`: `2de8d7fbc2931e9390ea9cd93a47822b6ca1fea69c85daafdb1ca2f68128b6d3`

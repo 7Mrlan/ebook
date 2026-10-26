@@ -16,6 +16,12 @@ internal class ReaderWebView(context: Context) : WebView(context) {
 
     /** 首次拿到非零尺寸时通知宿主：foliate 的分栏必须知道视口大小，0×0 分出来是空页。 */
     var onSized: (() -> Unit)? = null
+    var onAttached: (() -> Unit)? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        onAttached?.invoke()
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)

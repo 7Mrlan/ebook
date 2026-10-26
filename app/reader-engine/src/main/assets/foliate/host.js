@@ -503,6 +503,9 @@ async function settle(operation, cfi) {
   ensureCurrent(operation)
 }
 async function perform(operation) {
+  // Chromium can reset an iframe's outer scroller to its leading blank column on reattachment.
+  // Only restore the exact saved CFI after the real attached viewport has reached layout.
+  if (operation.kind === 'resume') { await frame(); await frame(); ensureCurrent(operation) }
   if (view.renderer) {
     view.renderer.inputEnabled = false
     await view.renderer.whenIdle?.()
@@ -577,10 +580,11 @@ async function drain() {
 window.eread = {
   execute(json) {
     const operation = JSON.parse(json)
-    if (closed || parked || operation.id <= latestId) {
+    if (closed || (parked && operation.kind !== 'resume') || operation.id <= latestId) {
       send('complete', { id: operation.id, status: 'cancelled' }); return
     }
     latestId = operation.id
+    if (operation.kind === 'resume') parked = false
     view.renderer?.interrupt?.()
     if (pendingOperation) send('complete', { id: pendingOperation.id, status: 'cancelled' })
     pendingOperation = operation
@@ -600,16 +604,13 @@ window.eread = {
     for (const { doc } of renderer.getContents?.() ?? []) doc.getSelection?.()?.removeAllRanges()
     return true
   },
-  resume(expected) {
+  validateRetained(expected) {
     if (closed || !parked || working || committedId !== latestId || view.renderer?.canRetain !== true) return false
     // Compositor inertia/resize may settle after detachment. Never call an old saved anchor
     // ready if the actual live document drifted while native position events were fenced out.
     view.renderer.flushLocation?.()
     const location = locationPayload()
     if (view.renderer.canRetain !== true || !expected?.cfi || location.cfi !== expected.cfi || location.index !== expected.index) return false
-    parked = false
-    view.renderer.inputEnabled = true
-    view.style.pointerEvents = ''
     return true
   },
   close() {

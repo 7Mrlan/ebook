@@ -633,6 +633,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun open(book: Book) {
         if (book.cloudOnly) { message = "请点击封面的云端图标，手动下载《${book.title}》后阅读"; return }
+        android.util.Log.i("EreadPerf", "reader requested")
         openJob?.cancel()
         openJob = null
         if (!book.sourceLinked) {

@@ -919,7 +919,10 @@ export class Paginator extends HTMLElement {
             return this.#scrollTo(offset, reason)
         }
         const offset = this.#getRectMapper()(rect).left
-        return this.#scrollToPage(Math.floor(offset / this.size) + (this.#rtl ? -1 : 1), reason)
+        // Hanging chapter ornaments can extend a few pixels outside the first text column.
+        // Their CFI range still belongs to the text, never to a leading/trailing turn sentinel.
+        const page = Math.floor(offset / this.size) + (this.#rtl ? -1 : 1)
+        return this.#scrollToPage(Math.max(1, Math.min(Math.max(1, this.pages - 2), page)), reason)
     }
     async #scrollTo(offset, reason, smooth) {
         const element = this.#container

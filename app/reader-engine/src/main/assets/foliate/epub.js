@@ -119,14 +119,28 @@ const pathRelative = (from, to) => {
 
 const pathDirname = str => str.slice(0, str.lastIndexOf('/') + 1)
 
-// replace asynchronously and sequentially
+// Replace asynchronously, sequentially unless a caller opts into bounded concurrency.
 // same technique as https://stackoverflow.com/a/48032528
-const replaceSeries = async (str, regex, f) => {
+const replaceSeries = async (str, regex, f, concurrency = 1) => {
     const matches = []
     str.replace(regex, (...args) => (matches.push(args), null))
-    const results = []
-    for (const args of matches) results.push(await f(...args))
-    return str.replace(regex, () => results.shift())
+    const results = new Array(matches.length)
+    let next = 0, failed = false, failure
+    const worker = async () => {
+        while (!failed && next < matches.length) {
+            const index = next++
+            try { results[index] = await f(...matches[index]) }
+            catch (error) {
+                if (!failed) { failed = true; failure = error }
+            }
+        }
+    }
+    // A CSS producer owns its dependency edges until every started read settles. Returning
+    // early on rejection would let root cleanup race a sibling that is still creating URLs.
+    await Promise.all(Array.from({ length: Math.min(concurrency, matches.length) }, worker))
+    if (failed) throw failure
+    let index = 0
+    return str.replace(regex, () => results[index++])
 }
 
 const regexEscape = str => str.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')
@@ -962,7 +976,7 @@ class Loader {
         const replacedUrls = await replaceSeries(str,
             /url\(\s*["']?([^'"\n]*?)\s*["']?\s*\)/gi,
             (_, url) => this.loadHref(url, href, parents, generation)
-                .then(url => `url("${url}")`))
+                .then(url => `url("${url}")`), 4)
         // apart from `url()`, strings can be used for `@import` (but why?!)
         return replaceSeries(replacedUrls,
             /@import\s*["']([^"'\n]*?)["']/gi,
