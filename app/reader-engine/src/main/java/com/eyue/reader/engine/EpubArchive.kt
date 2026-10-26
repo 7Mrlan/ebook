@@ -11,7 +11,21 @@ import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 import java.security.MessageDigest
+import java.util.RandomAccess
+import java.util.concurrent.atomic.AtomicReferenceArray
 import java.util.zip.ZipFile
+
+/** Read-only list: an index publishes one value even when background consumers race the UI. */
+private class ImmutableMemoizedList<T : Any>(override val size: Int, private val create: (Int) -> T) : AbstractList<T>(), RandomAccess {
+    private val values = AtomicReferenceArray<T>(size)
+
+    override fun get(index: Int): T {
+        if (index < 0 || index >= size) throw IndexOutOfBoundsException("index: $index, size: $size")
+        return values.get(index) ?: synchronized(values) {
+            values.get(index) ?: create(index).also { values.set(index, it) }
+        }
+    }
+}
 
 /** Immutable package data may be shared; every session owns and closes its own ZIP handle. */
 internal class EpubArchive(file: File) : Closeable {
@@ -95,21 +109,21 @@ internal class EpubArchive(file: File) : Closeable {
     }
 
     fun metadata(sha256: String?): ReaderMetadata {
-        val readingOrder = spine.mapIndexed { index, item -> ReaderEntry(item.title, anchorAt(index, 0.0, sha256)!!) }
-        val indices = spine.withIndex().associate { it.value.href to it.index }
-        fun entries(items: List<TocItem>): List<ReaderEntry> = items.map { item ->
-            val index = indices[item.href.substringBefore('#')] ?: -1
-            val locator = JSONObject().put("href", item.href).put("index", index).put("epubPathVersion", 2).put("readingOrderSize", spine.size)
-            ReaderEntry(item.title, ReaderAnchor.Publication(locator.toString(), sha256), entries(item.children))
+        // Each metadata owns its SHA-bound anchors. Factories capture package values only, so
+        // even an unvisited index remains valid after this session closes its ZIP handle.
+        val snapshot = structure
+        val order = snapshot.spine
+        val readingOrder = ImmutableMemoizedList(order.size) { index ->
+            val item = order[index]
+            ReaderEntry(item.title, publicationAnchor(item, index, order.size, 0.0, sha256))
         }
-        return ReaderMetadata(structure.title, structure.author, entries(structure.toc).ifEmpty { readingOrder }, structure.fixedLayout, readingOrder)
+        val indices = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { order.withIndex().associate { it.value.href to it.index } }
+        val entries = if (snapshot.toc.isEmpty()) readingOrder else tocEntries(snapshot.toc, order.size, indices, sha256)
+        return ReaderMetadata(snapshot.title, snapshot.author, entries, snapshot.fixedLayout, readingOrder)
     }
 
     fun anchorAt(index: Int, progression: Double, sha256: String?): ReaderAnchor.Publication? = spine.getOrNull(index)?.let { item ->
-        ReaderAnchor.Publication(JSONObject().put("href", item.href).put("type", item.mediaType).put("index", index)
-            .put("legacyHref", item.legacyHref)
-            .put("epubPathVersion", 2).put("readingOrderSize", spine.size)
-            .put("locations", JSONObject().put("progression", progression.coerceIn(0.0, 1.0))).toString(), sha256)
+        publicationAnchor(item, index, spine.size, progression, sha256)
     }
 
     /** Resolve historical OPF-relative paths only at the compatibility boundary, never by suffix. */
@@ -154,6 +168,20 @@ internal class EpubArchive(file: File) : Closeable {
     override fun close() = synchronized(zip) { zip.close() }
 
     companion object {
+        private fun publicationAnchor(item: SpineItem, index: Int, orderSize: Int, progression: Double, sha256: String?) =
+            ReaderAnchor.Publication(JSONObject().put("href", item.href).put("type", item.mediaType).put("index", index)
+                .put("legacyHref", item.legacyHref)
+                .put("epubPathVersion", 2).put("readingOrderSize", orderSize)
+                .put("locations", JSONObject().put("progression", progression.coerceIn(0.0, 1.0))).toString(), sha256)
+
+        private fun tocEntries(items: List<TocItem>, orderSize: Int, indices: Lazy<Map<String, Int>>, sha256: String?): List<ReaderEntry> =
+            if (items.isEmpty()) emptyList() else ImmutableMemoizedList(items.size) { position ->
+                val item = items[position]
+                val index = indices.value[item.href.substringBefore('#')] ?: -1
+                val locator = JSONObject().put("href", item.href).put("index", index).put("epubPathVersion", 2).put("readingOrderSize", orderSize)
+                ReaderEntry(item.title, ReaderAnchor.Publication(locator.toString(), sha256), tocEntries(item.children, orderSize, indices, sha256))
+            }
+
         private val structures = object : LinkedHashMap<String, Structure>(4, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Structure>) = size > 4
         }

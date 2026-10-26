@@ -462,3 +462,19 @@ E6实现者生产helper/Loader27断言通过；另一独立reviewer额外跑140�
 边界修正另一独立reviewer抽取生产#getRectMapper/#scrollToRect/#scrollToPage执行482组验证（LTR/RTL×横竖、1/2/3/20正文页、合法页内多位置/首末外悬/显式sentinel/原scrolled分支）通过，无新增P1/P2。最终Debug真实1415章样书连续3次回书均同WebView、同精确CFI、page=1（旧负坐标CFI负对照已失败）；engine获取3–26ms，resume ACK138–319ms。这些是Debug共享负载设备证据，不冒充Release毫秒承诺；实际点击到reveal约0.55–1.05s，仍须优化/实机判定“无感加载”，不能只拿获取耗时当完整回书时间。首次短滑已提交，后续动画数据另记。
 
 最终代码规定构建通过（先3m8s编译/R8，再23s资产/静态检查增量打包）；APK脚本/core哈希一致，最新paginator包含482例复核的正文边界修正。现在先推送修正供用户实机，再用Release继续测量；不恢复截图层，也不把已发布旧576ab05的页0问题留在最终版本。
+
+修正发布：源码`cc91bfa`，合入main仅发布manifest后`01abcecb39b93332d79099af2d27d989258e2b45`已推送develop/main。实际Release APK30,927,722bytes，SHA256 `5280a77487bfeaf9aaa7902a16e3477617f8283587761b937792930431c571fe`，本地debug证书已核；远端正式workflow自行递增/正式签名，不持续监听。Debug三次恢复后的第一下短滑受理，DIRECT收束116ms，8个rAF/7间隔，max16.7ms、over25ms=0；这是该次Debug rAF采样，不外推GPU或所有设备。现在覆盖安装Release继续完整时间验收。
+
+Release首个新会话真实点击处理→reveal 2384ms，尚未到1s：Native open→WebView创建654ms、hostReady940ms；JS archive240.7ms、字体471ms、首文档1009.3ms、ready1210ms。这次reveal起点是实际reader requested，不含ADB进程启动时间；仍有约一帧显示交接误差。
+
+### E7：减少首屏前不必要的原生工作
+
+- [ ] Native metadata按需生成定位：首屏不急建1415 readingOrder+TOC的全部JSONObject/Publication；稳定immutable、可并发memoized列表，捕获不可变package快照，禁止保留ZIP/Archive或把SHA元数据塞共享LRU。目录遍历改IO取消安全，不能把成本转成打开目录时主线程卡顿。
+- [ ] 系统朗读延迟初始化：阅读界面构造ReaderSpeech不立即bind TextToSpeech，首次用户朗读才初始化；保留pendingStart/暂停/停止/关闭/迟到回调与错误恢复，未使用时零TTS服务创建。
+- [ ] 两项分别唯一writer和独立增量审查，最终合并规定构建后再发布；设备三效果时间继续按已发布01ab记录，不混成新Native批次性能。
+
+E7源码稳定：metadata使用只读AbstractList+AtomicReferenceArray，首次get同步唯一发布，size/subList size不构造；readingOrder/嵌套TOC factory捕获值快照，不留Archive/ZIP/stream，SHA仍按metadata实例绑定。目录flatten、href及unknown TOC的chapter fallback全放IO，并随session/chapters重建空State、检查取消。独立reviewer以旧字段表达式（不复用新helper）全1415项精确对照，连同并发96线程/失败重试/关闭后访问/SHA等共15618断言通过，无P1/P2；主线程只剩已解码行字符串比较，不再全量JSON/定位构造。
+
+系统TTS惰性实现由另一writer仅改ReaderSpeech，构造零服务，start才ensureEngine，失败清pending/playing/paused和回调并shutdown，dispose后不复活。10组JVM生产类桩探针通过（含7类初始化失败、暂停/停止/迟到、最新source/speed、generation与完成回调）；Root只审该增量未发现P1/P2，未擅称真实中文出声已验收。统一规定构建及Debug诊断包在跑。
+
+E7最终生产类基线对照12784断言与独立增强15618断言分别通过（两者有重合，不相加冒称唯一用例数）；另生产目录展开协程9断言，unknown fallback在IO、取消1/500且不旧发布。规定三项与assembleDebug通过（1m39s，221tasks）。准备推送E7后安装最终Release，记录完整点击时间及其余两效果。

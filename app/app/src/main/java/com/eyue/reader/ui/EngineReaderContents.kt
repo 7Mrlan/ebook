@@ -12,17 +12,47 @@ import androidx.compose.ui.unit.dp
 import com.eyue.reader.data.AiSpeechBatchProgress
 import com.eyue.reader.data.Book
 import com.eyue.reader.engine.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
-private data class EngineContentsRow(val entry: ReaderEntry, val depth: Int)
+private data class EngineContentsRow(val entry: ReaderEntry, val depth: Int, val href: String?, val chapter: Int)
 
 @Composable
 internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, book: Book,
     onGenerate: ((Set<Int>) -> Unit)?, busy: Boolean, generation: AiSpeechBatchProgress?,
     onCancel: (() -> Unit)?, cache: ReaderSpeechCacheStatus, onNavigate: (ReaderAnchor) -> Unit) {
-    val rows = remember(session) {
-        fun flatten(entries: List<ReaderEntry>, depth: Int): List<EngineContentsRow> =
-            entries.flatMap { listOf(EngineContentsRow(it, depth)) + flatten(it.children, (depth + 1).coerceAtMost(8)) }
-        flatten(session?.metadata?.entries.orEmpty(), 0)
+    val chapters = book.chapters
+    val rows by key(session, chapters) {
+        produceState<List<EngineContentsRow>>(emptyList(), session, chapters) {
+            // Opening the panel may materialize a large lazy TOC. Keep its anchor construction
+            // and href decoding off the UI thread; a new session gets a separate empty state.
+            val flattened = withContext(Dispatchers.IO) {
+                val context = currentCoroutineContext()
+                buildList<EngineContentsRow> {
+                    fun flatten(entries: List<ReaderEntry>, depth: Int) {
+                        for (index in entries.indices) {
+                            context.ensureActive()
+                            val entry = entries[index]
+                            val href = entry.anchor.publicationHref()
+                            val chapter = when (val target = entry.anchor) {
+                                is ReaderAnchor.Publication -> {
+                                    val indexed = session?.takeIf { it.metadata.readingOrder.size == chapters.size }?.publicationEntryIndex(target)
+                                    indexed ?: chapters.indexOfFirst { it.publicationHref?.substringBefore('#')?.removePrefix("/") == href }
+                                }
+                                else -> -1
+                            }
+                            add(EngineContentsRow(entry, depth, href, chapter))
+                            flatten(entry.children, (depth + 1).coerceAtMost(8))
+                        }
+                    }
+                    flatten(session?.metadata?.entries.orEmpty(), 0)
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            value = flattened
+        }
     }
     var selected by remember(book.id) { mutableStateOf<Set<Int>>(emptySet()) }
     // The pick checkboxes are a tool, not furniture: they only appear while the user is actively
@@ -54,7 +84,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
     val currentHref = session?.metadata?.readingOrder?.getOrNull(currentEntry)?.anchor.publicationHref()
     fun isCurrent(row: EngineContentsRow): Boolean = when (val anchor = row.entry.anchor) {
         is ReaderAnchor.Pdf -> anchor.page == currentEntry
-        else -> currentHref != null && anchor.publicationHref() == currentHref
+        else -> currentHref != null && row.href == currentHref
     }
     // Open at the chapter the reader is actually in: a 1415-entry TOC starting at the cover is a
     // dead end — the user asked "where am I", and the answer must be visible without scrolling.
@@ -69,13 +99,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
     }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 500.dp), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
         items(rows) { row ->
-            val chapter = when (val target = row.entry.anchor) {
-                is ReaderAnchor.Publication -> {
-                    val indexed = session?.takeIf { it.metadata.readingOrder.size == book.chapters.size }?.publicationEntryIndex(target)
-                    indexed ?: book.chapters.indexOfFirst { it.publicationHref?.substringBefore('#')?.removePrefix("/") == target.publicationHref() }
-                }
-                else -> -1
-            }
+            val chapter = row.chapter
             val isCurrent = isCurrent(row)
             Row(Modifier.fillMaxWidth().padding(start = (12 + row.depth * 14).dp, end = 12.dp).heightIn(min = 44.dp),
                 verticalAlignment = Alignment.CenterVertically) {

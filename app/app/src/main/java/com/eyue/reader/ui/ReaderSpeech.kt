@@ -48,6 +48,7 @@ internal val LocalReaderSpeechFactory = staticCompositionLocalOf<(Context) -> Re
 
 /** Keeps one utterance in the engine at a time so long books do not fill its queue. */
 internal class ReaderSpeech(context: Context) : ReaderSpeechController {
+    private val applicationContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private val playingState = MutableStateFlow(false)
     private val errorState = MutableStateFlow<String?>(null)
@@ -69,66 +70,91 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
     private var completion: (() -> Unit)? = null
     private var engine: TextToSpeech? = null
 
-    init {
-        engine = TextToSpeech(context.applicationContext) { status ->
-            handler.post {
-                if (!disposed) {
-                    if (status == TextToSpeech.SUCCESS) {
-                        val language = engine?.setLanguage(Locale.SIMPLIFIED_CHINESE)
-                        ready = language != TextToSpeech.LANG_MISSING_DATA &&
-                            language != TextToSpeech.LANG_NOT_SUPPORTED
-                        if (!ready) initializationError = "系统缺少中文语音，请先在系统文字转语音设置中安装。"
-                    } else {
-                        initializationError = "系统朗读引擎不可用，请检查系统文字转语音设置。"
-                    }
-                    pendingStart?.let { start ->
-                        if (!ready) {
-                            pendingStart = null
-                            errorState.value = initializationError
-                            playingState.value = false
-                        } else if (!paused) {
+    // A reader can exist without audio. Only the first playback request owns service creation;
+    // callbacks may finish after stop/pause, but release and failed initialization retire them.
+    private fun ensureEngine() {
+        if (disposed || engine != null || initializationError != null) return
+        try {
+            engine = TextToSpeech(applicationContext) { status ->
+                handler.post {
+                    if (disposed || engine == null || initializationError != null || ready) return@post
+                    val requested = pendingStart != null
+                    try {
+                        if (status == TextToSpeech.SUCCESS) {
+                            val language = engine!!.setLanguage(Locale.SIMPLIFIED_CHINESE)
+                            if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                failInitialization("系统缺少中文语音，请先在系统文字转语音设置中安装。")
+                                return@post
+                            }
+                            ready = true
+                        } else {
+                            failInitialization("系统朗读引擎不可用，请检查系统文字转语音设置。")
+                            return@post
+                        }
+                        if (!paused) pendingStart?.let { start ->
                             pendingStart = null
                             start()
                         }
+                    } catch (_: Exception) {
+                        failInitialization("系统朗读引擎初始化失败，请检查系统文字转语音设置。", requested)
                     }
                 }
             }
+            engine?.setAudioAttributes(readerAudioAttributes())
+            engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    handler.post {
+                        if (utteranceId == "$generation:$segmentIndex:$segmentOffset" && playingState.value) {
+                            segments.getOrNull(segmentIndex)?.let { segment ->
+                                val relative = start.coerceIn(0, pendingEnd - segmentOffset)
+                                spokenOffset = segmentOffset + relative
+                                location?.invoke(segment, segment.offset + segmentOffset + relative)
+                            }
+                        }
+                    }
+                }
+                override fun onDone(utteranceId: String?) {
+                    handler.post {
+                        if (utteranceId == "$generation:$segmentIndex:$segmentOffset" && playingState.value) {
+                            segments.getOrNull(segmentIndex)?.let { segment ->
+                                location?.invoke(segment, segment.offset + pendingEnd)
+                            }
+                            segmentOffset = pendingEnd
+                            speakNext()
+                        }
+                    }
+                }
+                @Deprecated("Required by Android")
+                override fun onError(utteranceId: String?) {
+                    handler.post {
+                        if (utteranceId == "$generation:$segmentIndex:$segmentOffset" && playingState.value) {
+                            errorState.value = "朗读失败，请检查系统语音是否安装完整。"
+                            playingState.value = false
+                        }
+                    }
+                }
+            })
+        } catch (_: Exception) {
+            failInitialization("系统朗读引擎初始化失败，请检查系统文字转语音设置。")
         }
-        engine?.setAudioAttributes(readerAudioAttributes())
-        engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) = Unit
-            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                handler.post {
-                    if (utteranceId == "$generation:$segmentIndex:$segmentOffset" && playingState.value) {
-                        segments.getOrNull(segmentIndex)?.let { segment ->
-                            val relative = start.coerceIn(0, pendingEnd - segmentOffset)
-                            spokenOffset = segmentOffset + relative
-                            location?.invoke(segment, segment.offset + segmentOffset + relative)
-                        }
-                    }
-                }
-            }
-            override fun onDone(utteranceId: String?) {
-                handler.post {
-                    if (utteranceId == "$generation:$segmentIndex:$segmentOffset" && playingState.value) {
-                        segments.getOrNull(segmentIndex)?.let { segment ->
-                            location?.invoke(segment, segment.offset + pendingEnd)
-                        }
-                        segmentOffset = pendingEnd
-                        speakNext()
-                    }
-                }
-            }
-            @Deprecated("Required by Android")
-            override fun onError(utteranceId: String?) {
-                handler.post {
-                    if (utteranceId == "$generation:$segmentIndex:$segmentOffset" && playingState.value) {
-                        errorState.value = "朗读失败，请检查系统语音是否安装完整。"
-                        playingState.value = false
-                    }
-                }
-            }
-        })
+    }
+
+    private fun failInitialization(message: String, requested: Boolean = pendingStart != null || playingState.value) {
+        initializationError = message
+        ready = false
+        generation++
+        pendingStart = null
+        paused = false
+        playingState.value = false
+        segments = emptyList()
+        location = null
+        completion = null
+        val failed = engine
+        engine = null
+        runCatching { failed?.stop() }
+        runCatching { failed?.shutdown() }
+        if (requested) errorState.value = message
     }
 
     override fun start(
@@ -143,6 +169,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
 
     private fun startPlayback(source: List<ReaderSpeechSegment>, speed: Float,
         onLocation: (ReaderSpeechSegment, Int) -> Unit, onComplete: (() -> Unit)?) {
+        if (disposed) return
         stop()
         if (!ready) {
             if (initializationError != null) { errorState.value = initializationError; return }
@@ -150,6 +177,7 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
             errorState.value = null
             pendingStart = { startPlayback(source, this.speed, onLocation, onComplete) }
             playingState.value = true
+            ensureEngine()
             return
         }
         segments = source.filter { it.text.isNotBlank() }
@@ -238,10 +266,11 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
     }
 
     override fun setSpeed(speed: Float) {
+        if (disposed) return
         val rate = speed.coerceIn(0.5f, 2f)
         val changed = this.speed != rate
         this.speed = rate
-        engine?.setSpeechRate(rate)
+        if (ready) engine?.setSpeechRate(rate)
         if (changed && playingState.value && pendingStart == null) {
             generation++
             engine?.stop()
@@ -265,9 +294,13 @@ internal class ReaderSpeech(context: Context) : ReaderSpeechController {
     }
 
     override fun release() {
+        if (disposed) return
         disposed = true
-        stop()
-        engine?.shutdown()
-        engine = null
+        ready = false
+        val released = engine
+        try { stop() } finally {
+            engine = null
+            runCatching { released?.shutdown() }
+        }
     }
 }
