@@ -322,7 +322,7 @@ C4 手势语义收口：保留原先“一次识别滑动只翻一页”的约�
 - [ ] 临时纯逻辑探针加桌面真实 Chromium 合成书功能验证：连续滚过多个章节后返回、远跳/换字形/字体、滑动跨章、取消/快速反向和三效果 DOM 几何、关闭无复活。仅创建自己的后台页，清理临时样章和页面，不作为设备 FPS 证据。
 - [ ] 执行项目规定 compileDebugKotlin/lintVitalRelease/assembleRelease，核实际 APK/脚本/版本/签名、更新 UPSTREAM。
 - [ ] 用户真实流畅度/帧率/发热/设备内存验收保持开放；本轮不输出无测量的“超高帧率已达成”。
-- [ ] 全部本地实现/审查/授权的 Mac 模拟器测试结束后，推送到允许分支并按仓库现有流程触发远端正式包；保留正式签名/版本/私有发布约束。给提交/工作流链接与触发证据，不持续监听 Actions 或创建自动化。
+- [ ] 本地关键修复/增量审查/构建完成后先推送到允许分支（Mac 模拟器测试后置）并按仓库现有流程触发远端正式包；保留正式签名/版本/私有发布约束。给提交/工作流链接与触发证据，不持续监听 Actions 或创建自动化。
 
 ### D1 资源 worker 进展
 
@@ -353,3 +353,19 @@ view 已开始按 flow 选择 Continuous/PageDeck，保留 FXL renderer；重复
 D1 worker的GC回归47断言及100/200/400资源线性回收探针通过，独立reviewer只复核该增量中。D3实现者只改page-deck.js：完整wanted/pin、warm dirty续排与已松手turn ownership修复，133项生产类替身断言通过；已安排另一独立reviewer审该文件，原reviewer转实现不算独立验收。每文件唯一writer保持。
 
 写入分工更新：D2审查者转为两文件 continuous.js/surface-utils.js 的收口实现者，主 Agent 不同时写这两文件，完成后另安排独立复查；D3 PageDeck writer 已交付，主 Agent 接回其集成与真实输入修正。独立审查新确认活跃surface指针命中与动画promotion丢第二触摸，正在修复，不发布带这些已知基本操作问题的中间包。
+
+D2复验完成且无需额外改源码（因此仍为独立验证）：visible 20ms异步分支普通前插同Range 16→16px；预备前章goTo最终0章/top0；远跳失败同doc/同694.5px；100个11px极短章可到99章/top1089；关闭/interrupt迟到load全部成对释放、0重复unload/0存活。D3活页显式恢复pointer/inert，并加入永久stage输入owner；旧doc若仍捕获当前触摸则保留监听与透明非inert表面到up/cancel，防promotion清掉第二次滑动。冷目标/完整预热133断言和新的输入修正将分别独立复核。
+
+发布流程检查发现历史Readium字体变体表已删除，但正式workflow仍cmp该路径，将必然阻断服务器正式包。已删除该过时生成/比对步骤，保留正式签名指纹、版本递增、过期源保护与完整草稿发布流程；实际推送前做本地workflow结构检查。
+
+### D轮发布候选验证完成（模拟器后置）
+
+关键源码发现已收口：D1 47回归/复杂度复查；D2真实DOM五类失败/短章/异步补偿/迟到释放场景通过；D3完整窗口和冷快连133断言、独立输入交接32断言通过。最后的pointer/stage/捕获doc修正已独立复查，当前无未处理的重要已确认发现。共享Chrome连接断开，最后真实computed命中补查未完成，未把逻辑证据冒充Android帧率。
+
+最终本地命令 `:app:compileDebugKotlin :app:lintVitalRelease :app:assembleRelease --console=plain` 通过（1m44s，159tasks）；13个相关JS语法、UPSTREAM哈希、diff检查通过。实际APK10个核心/新renderer脚本及UPSTREAM与最终源逐字节匹配，30,856,740bytes，SHA-256 `f572f054deccb320b16a3ac4ab2fd585474b45815c0314d5dde5af9ba4dd6c3e`，本地仍Debug证书。正式workflow YAML和所有run块bash语法通过，正式证书指纹/版本/过期源检查均保留；Python/Ruby工具兼容差异已纠正，没有算作产品失败。
+
+准备在develop提交最后输入/CI收口，合入origin/main仅两份已发布update manifest后，推送develop与main触发正式签名发布。按最新授权，先触发GitHub流程再模拟器，不实时监听；真机由用户自测。实际远端提交/工作流URL触发后回填。
+
+D轮发布前收口：D1独立GC复查通过（100/200/400依赖加载GC=0、root释放1次）；D2三类真实DOM反例复验通过、0存活lease；D3 pool/冷快连133断言及另一独立reviewer的输入交接32断言通过，doc/stage两条第二触摸路径均到第3页、无残留动画回调。活页显式pointer:auto/inert=false，退休捕获doc保留到up/cancel，纸层不透明避免正文透叠。Chrome共享服务此时断连，最终computed命中补查未完成，不将逻辑32断言冒充实机；用户最新安排先服务器发布供自己体验，模拟器后置。
+
+检测到工作区已存在集成提交 `d31ea4b`（含D1–D3主体），保留该提交及历史；当前主Agent追加输入收口/CI修正，不重置或改写它。最终构建/提交/推送证据将继续追加。

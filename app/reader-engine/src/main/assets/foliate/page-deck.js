@@ -99,6 +99,10 @@ export class PageDeck extends HTMLElement {
         if (this.#input === !!value) return
         this.#input = !!value
         if (!this.#input) { this.#touch.cancel(); this.#queue.clearGesture(); this.interrupt() }
+        for (const slot of this.#slots) if (slot === this.#active && !this.#preview) {
+            slot.element.style.pointerEvents = this.#input ? 'auto' : 'none'
+            slot.element.inert = !this.#input
+        }
         this.#bindInput()
     }
     interrupt() {
@@ -130,13 +134,18 @@ export class PageDeck extends HTMLElement {
         for (const doc of [...this.#inputDocuments]) if ((!this.#input || doc !== this.#touchDocument) && !this.#touch.owns(doc)) {
             this.#touch.unbind(doc); this.#inputDocuments.delete(doc)
         }
+        for (const slot of this.#slots) if (slot !== this.#active && !this.#touch.owns(slot.doc) && !this.#preview) {
+            slot.element.style.visibility = 'hidden'; slot.element.style.opacity = '1'; slot.element.inert = true
+        }
     }
     #showActive() {
         for (const slot of this.#slots) {
             const active = slot === this.#active
-            slot.element.style.visibility = active ? 'visible' : 'hidden'
+            const captured = this.#touch.owns(slot.doc)
+            slot.element.style.visibility = active || captured ? 'visible' : 'hidden'
+            slot.element.style.opacity = captured && !active ? '0' : '1'
             slot.element.style.pointerEvents = active && this.#input ? 'auto' : 'none'
-            slot.element.inert = !active
+            slot.element.inert = (!active && !captured) || !this.#input
             slot.element.setAttribute('aria-hidden', String(!active))
             slot.element.style.transform = ''; slot.element.style.clipPath = ''
         }

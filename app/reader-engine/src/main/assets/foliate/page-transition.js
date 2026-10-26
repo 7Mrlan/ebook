@@ -37,8 +37,10 @@ export class PageTransition {
         this.#effect = effect; this.#vertical = vertical; this.#sign = sign
         const bounds = stage.getBoundingClientRect(); this.#width = bounds.width; this.#height = bounds.height
         for (const [slot, z] of [[to, 1], [from, 2], [back, 3]]) if (slot) {
-            Object.assign(slot.element.style, { visibility: 'visible', zIndex: String(z), willChange: 'transform', pointerEvents: 'none' })
-            slot.element.inert = true
+            Object.assign(slot.element.style, { visibility: 'visible', opacity: '1', zIndex: String(z), willChange: 'transform', pointerEvents: 'none' })
+            // Existing touches stay targeted at their document until up/cancel. New touches hit
+            // the stable deck stage; making the outgoing browsing context inert could cancel them.
+            slot.element.inert = slot !== from
         }
         Object.assign(this.#shadow.style, { position: 'absolute', pointerEvents: 'none', zIndex: '4', opacity: '0',
             background: `linear-gradient(${vertical ? 'to bottom' : sign > 0 ? 'to right' : 'to left'},transparent,rgba(0,0,0,.26))` })
