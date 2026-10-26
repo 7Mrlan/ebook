@@ -55,6 +55,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         scroll = settings.readingMode == ReadingMode.SCROLL,
         pageAxis = if (settings.readingMode == ReadingMode.VERTICAL_PAGED) ReaderPageAxis.VERTICAL else ReaderPageAxis.HORIZONTAL,
         animated = motion && settings.readingMode != ReadingMode.SCROLL,
+        pageEffect = ReaderPageEffect.valueOf(settings.pageTurnStyle.name),
         dark = settings.nightMode, backgroundColor = background.toArgb(), textColor = foreground.toArgb(),
         letterSpacing = settings.letterSpacing.toDouble() / settings.fontSize.coerceAtLeast(1f),
         paragraphSpacing = settings.paragraphSpacing.toDouble(), bold = settings.bold,
@@ -383,7 +384,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             "interface" -> ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
                 onSettings, onImportFont, onImportBackground, { panel = "fonts" }, fontSelection,
                 layoutControls = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true,
-                backgroundImageAvailable = book.format != BookFormat.PDF, pageTurnEffects = false)
+                backgroundImageAvailable = book.format != BookFormat.PDF)
             "preferences" -> ReaderPreferencesPanel(settings, onSettings, onResetDefaults,
                 sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true)
             "contents" -> EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,

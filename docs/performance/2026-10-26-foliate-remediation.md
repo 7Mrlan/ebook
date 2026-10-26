@@ -2,7 +2,11 @@
 
 日期：2026-10-26。唯一执行记录：本文件。每批代码修改后立即补充状态、增量对抗性审查、验证、剩余问题和下一步；恢复任务先读本文和 `git status`，不得用聊天记忆替代。
 
-**当前状态：B1–B4 与 U-FOLIATE-01 专项 C1–C4 的源码修复、增量审查和最终构建完成。U-FOLIATE-01 仍待用户实机验收，Mac 模拟器未启动。** 最新证据在文末“专项最终交付”；历史条目保留原始失败/修正，不沿用其旧 APK 哈希。当前本地 APK 为 Android Debug 证书签名，未作为正式更新发布。
+**当前状态：D1–D4 连续跨章与三动画专项执行中（基线 develop@6d5a788）。用户补充：现有章内滚动帧率很好，应优先保留，体验重点是跨章；已授权本轮优化完成后启动 Mac Android 模拟器测试滚动/翻页并测三种动画时间。** B1–C4 是先前源码/逻辑验证，不代表本次体验通过。每文件单 writer、每批更新、只增量审查；真机仍交用户，模拟器成绩不外推真机。最新本地 APK 在本轮完成前仍为旧构建。
+
+**最新交付授权：全部修复、增量审查和 Mac 模拟器测试收口后，推送代码并触发远端正式打包。用户不需要实时监听，自行查看 GitHub Actions；本轮不创建 watcher/automation，也不持续轮询远端构建。** 原文历史“不推送/不启动模拟器”仅代表当时边界，已被这两次当前明确授权覆盖。
+
+**最新顺序覆盖：用户随后要求模拟器测试之前先在 GitHub 发布，并以自己的实机体验优先。** 先收口关键源码问题与本地构建、推送并触发正式发布流程，再做模拟器；不让模拟器挡发布，不持续监听 Actions。用户也明确允许扩展其他优化；与跨章/手势/动画直接相关的扩展继续纳入逐项记录和验证，不降低可用性门槛。
 
 ## Goal（B1–B4 代码阶段已完成）
 
@@ -274,3 +278,78 @@ C4 手势语义收口：保留原先“一次识别滑动只翻一页”的约�
 - 未启动实机或模拟器，未操作浏览器页面作为验收，未改 design/，未推送/发布；临时探针均为 stdin/内存运行，无测试夹具残留。构建产物/mapping 保留供后续验收。
 
 用户后续重点验收：初次滚动不出现分页吸附；滚动↔横向/上下手势切换后旧动作不执行；短慢滑/长滑均一页，回起点/长按/多指不翻；连续快滑不重复/不积压；首尾/跨章不跳错；边缘链接与正文 tap、固定版式、墨水屏/禁动画、朗读手动干预和退出重进。只有这些设备验证完成后才关闭 U-FOLIATE-01 的体验状态。
+
+## D1–D4 连续跨章、敏感翻页与三效果（2026-10-26，执行中）
+
+当前用户要求：滚动可连续跨章；跨章分页不先等待空白哨兵页/重建；手势及时跟手；恢复历史 DIRECT/PARALLAX/FOLD 三效果。用户没有授权此刻启动设备；桌面真实 Chromium 可用于功能性 DOM/几何验证，不能替代 Android 帧率验收。起点 `develop@6d5a788`，工作区干净。
+
+后续授权更新：用户明确要求**本轮优化完成后**使用 Mac Android 模拟器测试，分别测三动画时长、连续滚动跨章与分页跨章的帧时间/交接成本。用户确认章内滚动帧率已很好；新的滚动窗口仍使用原生滚动，不能把布局/CFI/桥接放到每像素路径。待源码与增量审查收口再启动模拟器，保留已有数据，不以模拟器宣称真机“帧率超高”。
+
+### 调研证据与实现边界
+
+- 官方基线 `78914aef` 明确没有 continuous scrolling；Readest fork `4735e67932578d4f3510276412a1a196d482d66b` 有多 View 窗口、邻章预排版与 offset 补偿，MIT。但其 paginator 4429 行、长章分块另依赖多文件 CFI 改造，且不提供本项目 inputEnabled/whenIdle/flushLocation/swipe-axis 协议，不直接覆盖本地内核。
+- 参考：<https://github.com/johnfactotum/foliate-js/blob/78914aef4466eb960965702401634c2cb348e9b1/README.md#the-paginator>；<https://github.com/readest/foliate-js/blob/4735e67932578d4f3510276412a1a196d482d66b/paginator.js>；<https://github.com/readest/foliate-js/blob/4735e67932578d4f3510276412a1a196d482d66b/epub.js#L970>。
+- 历史 `f2dc3a8` / `2b17168`：DIRECT 120ms，PARALLAX 140ms、底页 12dp 归位，FOLD 260ms、前缘 18% 与镜像字面；旧 EPUB 截图 PARALLAX 并不完整，阴影方向/折边镜像也不能盲目复用。
+- 当前跨章 `finishGesture → scrollTo(300ms) → section.load → destroy old View → iframe load/layout` 依次执行；只有 raw byte 预取。D 轮必须删除这一串行交接，而不是再加固定延时或截图。
+
+### D1：资源和布局槽位基础
+
+写入所有权细化：`epub.js` 的独立资源契约交由 D1 worker 唯一写入，其余渲染/宿主/文档由主 Agent 写入；不同时写同一文件。worker 每批源码完成立即回报，由主 Agent 更新本文并集成验证；最终仍由不同 reviewer 增量审查。
+
+- [ ] 修正根章节重复 lease 引用；资源生成 single-flight 含 parent 引用登记、循环依赖与 generation 保护。多个真实文档并存后每个 load 都有唯一 unload，不能让镜像/邻章提早 revoke 共用 URL。
+- [ ] 增加统一的受限异步布局槽位工具：目标优先、后台准备可取消、CSS/字体/viewport revision 失效、失败保留当前文档，关闭释放全部。
+- [ ] 维持 raw 预取与 transformed Blob/布局缓存分层；不将全部章节 DOM 或全书占位高度带入开书。
+
+### D2：真实连续跨章滚动
+
+- [ ] 增加独立 scroller renderer，在 view/host 按 flow 选择；保持原始 spine index 和 CFI，不将窗口索引当书内位置。
+- [ ] 同一原生滚动容器保留可见章及前后窗口，邻章提前插入；双向回收和前插/图片字体尺寸变化以可见锚点剩余位移补偿，避免浏览器 anchoring 双补。
+- [ ] 窗口按 viewport 覆盖与方向扩展，同时限定驻留章数；远跳重建局部窗口。相邻 writing-mode 变化按统一轴安全处理，不悄悄改出版方正文方向。
+- [ ] 滚动热路径只安排一帧读取/有上限的位置同步，章名/CFI/章内比例来自同一参考章；停滚/显式导航/关闭保留 flush。
+- [ ] 多文档批注、选区与样式按各文档处理；前台就绪仅等待实际目标文档，后台预排版不能反向拖慢开书。
+
+### D3：相邻页预排版与三种真实动画
+
+- [ ] 保留单一 JS 手势所有者，提前准备相邻页（含跨章首尾），复用真正已排版的文档表面，不再先动画空白页再加载。
+- [ ] 同一 WebView 的受限 live page surfaces：DIRECT 真实双页平移；PARALLAX 出页移整幅、底页 12 CSS px 归位；FOLD 使用独立镜像表面/裁剪折线、正确前后/RTL方向。上下/双页轻折按历史明确降级，禁动画/墨水屏静态提交。
+- [ ] move 只更新缓存几何对应的 transform/clip，rAF 合并写入；不做 PixelCopy/位图读回，不在每帧解析/布局/桥接。
+- [ ] 触摸开始可打断已接受动作的剩余动画；松手只做剩余收束（120/140/260ms按剩余进度缩短），短滑一页、回起点/取消不提交，显式导航能使过期预备/动画失效。
+- [ ] 恢复 EPUB 三效果设置并把当前选择进入 ReaderStyle/布局呈现，不把三个选项映射成同一效果；TXT/原位置/简繁与字体保护保留。
+
+### D4：增量对抗性审查、真实 DOM 功能验证和构建
+
+- [ ] 每批更新此记录，独立 reviewer 只审 D 轮差异，重点 lease、single-flight、关闭/模式/字体失效、窗口有界/前插补偿、CFI与多文档、快速反向/取消/三效果方向。
+- [ ] 临时纯逻辑探针加桌面真实 Chromium 合成书功能验证：连续滚过多个章节后返回、远跳/换字形/字体、滑动跨章、取消/快速反向和三效果 DOM 几何、关闭无复活。仅创建自己的后台页，清理临时样章和页面，不作为设备 FPS 证据。
+- [ ] 执行项目规定 compileDebugKotlin/lintVitalRelease/assembleRelease，核实际 APK/脚本/版本/签名、更新 UPSTREAM。
+- [ ] 用户真实流畅度/帧率/发热/设备内存验收保持开放；本轮不输出无测量的“超高帧率已达成”。
+- [ ] 全部本地实现/审查/授权的 Mac 模拟器测试结束后，推送到允许分支并按仓库现有流程触发远端正式包；保留正式签名/版本/私有发布约束。给提交/工作流链接与触发证据，不持续监听 Actions 或创建自动化。
+
+### D1 资源 worker 进展
+
+`epub.js` 两批修改已落盘：root lease 计数独立于 parent→child Set，pending URL single-flight/generation 与循环检测；取消的唯一 root 在生产中卸载后不会向旧 slot 返回已 revoke URL。语法通过，真实 Loader 探针仍进行中，未标完成。集成继续遵守先释放旧 renderer slots、再 clearCache；API 仍按 href unload，不允许旧 generation 再卸载新 root。
+
+D1 worker 最终源码完成：采用独立 root 票据、parent Set、single-flight/generation 与可达性回收；`section.unload(src?)` 已加可选 URL guard，旧 URL 不会释放新 generation 的同名 root。真实 Loader 44 断言通过，17 URL 创建/17 回收/0 存活；旧基线负对照确认并发重复 URL、三 root 提前 revoke 和 clear 后复活均存在。仅改 `epub.js`，临时探针已清理；独立 reviewer 正在只审此增量，尚未标整批完成。
+
+### D2 首批源码（未集成）
+
+新增 surface-utils.js 的 URL lease/字体就绪/可变高度 frame，以及 continuous.js 原生跨章滚动窗口；普通窗口限定12章，极短章可扩至64以覆盖视口，优先回收不可见反方向章。前插/回收/尺寸变化按同一可见 Range 的预期 viewport 位移补偿，scroll热路径只读缓存extents并有限频率求CFI，不恢复阻塞touchmove。远跳、换样式、尺寸与关闭有独立generation/清理。当前尚未接入view/host，不能作为已可用功能。
+
+旧Paginator作为后续分页表面的布局子组件，改为每个成功src持有一次URL lease，失败/关闭幂等释放，去掉加载失败返回空对象；surface-only关闭其选区自动翻页。D1 reviewer另指出逐资源全图GC会O(N²)，已交worker定向优化，未当完成项。
+
+### D3 首批源码（未完成验证）
+
+新增 PageDeck 与 PageTransition：同一 Android WebView 内最多6个受限 live viewport surfaces（当前/前后页、前后章首尾与轻折镜像），提前等待各自样式/字体/排版；章节切换 promotion 不重载已就绪目标。恢复120/140/260ms及剩余进度收束，直移/12px纸叠/镜像字面折边有独立呈现；不做PixelCopy。手势candidate可加速结束已接受动画，取消与显式操作清理旧预备/动画，后台暖页不能回收前台借用目标。
+
+view 已开始按 flow 选择 Continuous/PageDeck，保留 FXL renderer；重复激活已驻留文档不会重复注册链接处理。宿主多文档批注/选区、mode/style接线及实际浏览器验证仍未完成，不能标功能已通过。
+
+真实桌面 Chromium 合成书首轮发现并定位：加载完成后将 iframe wrapper 在同一 stack 内 append/insertBefore，会重建 browsing context，导致保存的 doc.defaultView=null、旧 Range/高度失效。已改为 src 赋值前按 spine 排好空 wrapper，ready promotion 只改 position/visibility、不移动已载入 iframe。该问题不会被纯 DOM 替身发现；正在重跑真实浏览器功能验证，未启动 Android 模拟器。
+
+真实 DOM 第二轮定位窗口回收补偿错误：删除上方章会先触发浏览器 scrollTop 自动clamp，不能把该clamp当用户惯性位移。已改以 DOM变更后的scroll基线只计后续用户移动，回收/前插等待补偿完成再续建窗口；补偿中不发布临时错误位置。预备 iframe 保持最终DOM位置，以零extent裁剪wrapper参与真实布局，ready仅展开尺寸，避免隐藏绝对定位大章提前扩大可滚动空白。仍在真实浏览器回归中，不将中间轨迹当完成证据。
+
+桌面真实 Chromium 合成书回归：45次每次600px前进已从0章连续读到7章，驻留2–3真实文档、全部defaultView存活、无浏览器异常；窗口回收只改变局部scrollTop，书内位置持续前进。后台标签页使用真实DOM/字体和相同代码的hidden分支，不据此测帧率。继续做回滚/远跳/样式/分页与动画检验，Android模拟器仍待源码/审查收口后启动。
+
+独立D2审查确认三类重要边界并正在收口：远跳需目标就绪后才销毁旧窗口；极短章要按视口覆盖动态扩窗且尾章留足对齐空间，不能64章硬停；可见rAF下未mounted预备frame不补偿、同轮变更合并成唯一补偿任务，显式操作先收口补偿再取消旧warming，防前插与goTo相互推回旧位置。源码已按事务goTo、合并补偿/取消owner、可见上限与书尾对齐落盘，待原reviewer真实DOM复验，不当成已通过。
+
+D1 worker的GC回归47断言及100/200/400资源线性回收探针通过，独立reviewer只复核该增量中。D3实现者只改page-deck.js：完整wanted/pin、warm dirty续排与已松手turn ownership修复，133项生产类替身断言通过；已安排另一独立reviewer审该文件，原reviewer转实现不算独立验收。每文件唯一writer保持。
+
+写入分工更新：D2审查者转为两文件 continuous.js/surface-utils.js 的收口实现者，主 Agent 不同时写这两文件，完成后另安排独立复查；D3 PageDeck writer 已交付，主 Agent 接回其集成与真实输入修正。独立审查新确认活跃surface指针命中与动画promotion丢第二触摸，正在修复，不发布带这些已知基本操作问题的中间包。

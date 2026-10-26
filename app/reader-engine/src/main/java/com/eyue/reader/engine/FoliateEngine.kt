@@ -228,6 +228,7 @@ object FoliateEngine {
                         "relocate" -> if (renderState.value.phase == ReaderRenderState.Phase.READY &&
                             json.optLong("requestId") == latestRequest) publish(json)
                         "gesture" -> events.tryEmit(ReaderInteraction.Gesture(if (json.has("forward")) json.optBoolean("forward") else null))
+                        "turnTiming" -> android.util.Log.i("EreadPerf", "turn $json")
                     "tap" -> events.tryEmit(ReaderInteraction.Tap(
                         json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
                         json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)))
@@ -456,6 +457,7 @@ object FoliateEngine {
                 .put("fontSize", snapshot.fontSize.coerceIn(12.0, 40.0)).put("bold", snapshot.bold)
                 .put("scroll", snapshot.scroll).put("conversion", snapshot.chineseConversion.name)
                 .put("pageAxis", snapshot.pageAxis.name.lowercase()).put("animated", snapshot.animated)
+                .put("pageEffect", snapshot.pageEffect.name).put("paper", hex(snapshot.backgroundColor))
         }
 
         private suspend fun submit(kind: String, target: JSONObject? = null) {
@@ -552,9 +554,12 @@ object FoliateEngine {
             val array = JSONArray()
             decorations.forEach { decoration ->
                 val anchor = decoration.anchor as? ReaderAnchor.Publication ?: return@forEach
-                val text = runCatching { JSONObject(anchor.locator).optJSONObject("text") }.getOrNull() ?: return@forEach
+                val locator = runCatching { JSONObject(anchor.locator) }.getOrNull() ?: return@forEach
+                val text = locator.optJSONObject("text") ?: JSONObject()
                 array.put(JSONObject()
                     .put("id", decoration.id)
+                    .put("index", locator.optInt("index", -1))
+                    .put("cfi", locator.optString("cfi"))
                     .put("color", decoration.color)
                     .put("underline", decoration.underline)
                     .put("highlight", text.optString("highlight"))

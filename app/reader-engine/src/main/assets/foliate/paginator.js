@@ -92,7 +92,7 @@ const getBoundingClientRect = target => {
     return new DOMRect(left, top, right - left, bottom - top)
 }
 
-const getVisibleRange = (doc, start, end, mapRect) => {
+export const getVisibleRange = (doc, start, end, mapRect) => {
     // first get all visible nodes
     const acceptNode = node => {
         const name = node.localName?.toLowerCase()
@@ -450,6 +450,8 @@ export class Paginator extends HTMLElement {
     #rtl = false
     #margin = 0
     #index = -1
+    #leases = new Set()
+    #currentLease = null
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
     #justAnchored = false
     #navigation = new NavigationQueue()
@@ -622,6 +624,7 @@ export class Paginator extends HTMLElement {
             }
         })
         const checkPointerSelection = debounce((range, sel) => {
+            if (this.hasAttribute('surface-only')) return
             if (!sel.rangeCount) return
             const selRange = sel.getRangeAt(0)
             const backward = selectionIsBackward(sel)
@@ -1036,19 +1039,25 @@ export class Paginator extends HTMLElement {
     async #goTo({ index, anchor, select}) {
         if (index === this.#index) await this.#display({ index, anchor, select })
         else {
-            const oldIndex = this.#index
+            const section = this.sections[index]
+            const src = await section.load()
+            if (!src) throw new Error('章节正文不可用')
+            let released = false
+            const lease = { release: () => {
+                if (released) return
+                released = true; section.unload?.(src); this.#leases.delete(lease)
+            } }
+            if (this.#destroyed) { lease.release(); throw new DOMException('阅读器已关闭', 'AbortError') }
+            this.#leases.add(lease)
+            const previousLease = this.#currentLease
             const onLoad = detail => {
-                this.sections[oldIndex]?.unload?.()
+                previousLease?.release()
+                this.#currentLease = lease
                 this.setStyles(this.#styles)
                 this.dispatchEvent(new CustomEvent('load', { detail }))
             }
-            await this.#display(Promise.resolve(this.sections[index].load())
-                .then(src => ({ index, src, anchor, onLoad, select }))
-                .catch(e => {
-                    console.warn(e)
-                    console.warn(new Error(`Failed to load section ${index}`))
-                    return {}
-                }))
+            try { await this.#display({ index, src, anchor, onLoad, select }) }
+            catch (error) { lease.release(); throw error }
         }
     }
     goTo(target) {
@@ -1155,7 +1164,8 @@ export class Paginator extends HTMLElement {
         this.#transformTarget?.removeEventListener('data', this.#transformData)
         this.#view?.destroy()
         this.#view = null
-        this.sections[this.#index]?.unload?.()
+        for (const lease of [...this.#leases]) lease.release()
+        this.#currentLease = null
         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)
     }
 }

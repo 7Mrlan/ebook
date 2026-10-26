@@ -222,6 +222,7 @@ export class View extends HTMLElement {
         this.hasAttribute('autohide-cursor'))
     isFixedLayout = false
     lastLocation
+    #loadedDocuments = new WeakSet()
     history = new History()
     constructor() {
         super()
@@ -230,7 +231,7 @@ export class View extends HTMLElement {
             this.renderer.goTo(resolved)
         })
     }
-    async open(book) {
+    async open(book, { flow = 'paginated' } = {}) {
         if (typeof book === 'string'
         || typeof book.arrayBuffer === 'function'
         || book.isDirectory) book = await makeBook(book)
@@ -254,10 +255,14 @@ export class View extends HTMLElement {
         if (this.isFixedLayout) {
             await import('./fixed-layout.js')
             this.renderer = document.createElement('foliate-fxl')
+        } else if (flow === 'scrolled') {
+            await import('./continuous.js')
+            this.renderer = document.createElement('foliate-continuous')
         } else {
-            await import('./paginator.js')
-            this.renderer = document.createElement('foliate-paginator')
+            await import('./page-deck.js')
+            this.renderer = document.createElement('foliate-page-deck')
         }
+        this.renderer.setAttribute('flow', flow)
         this.renderer.setAttribute('exportparts', 'head,foot,filter')
         this.renderer.addEventListener('load', e => this.#onLoad(e.detail))
         this.renderer.addEventListener('relocate', e => this.#onRelocate(e.detail))
@@ -297,6 +302,7 @@ export class View extends HTMLElement {
     close() {
         this.renderer?.destroy()
         this.renderer?.remove()
+        this.renderer = null
         this.#sectionProgress = null
         this.#tocProgress = null
         this.#pageProgress = null
@@ -337,6 +343,8 @@ export class View extends HTMLElement {
         this.#emit('relocate', this.lastLocation)
     }
     #onLoad({ doc, index }) {
+        if (this.#loadedDocuments.has(doc)) { this.#emit('load', { doc, index }); return }
+        this.#loadedDocuments.add(doc)
         // set language and dir if not already set
         doc.documentElement.lang ||= this.language.canonical ?? ''
         if (!this.language.isCJK)

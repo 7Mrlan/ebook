@@ -706,7 +706,10 @@ class Resources {
 class Loader {
     #cache = new Map()
     #children = new Map()
-    #refCount = new Map()
+    #roots = new Map()
+    #pending = new Map()
+    #generation = 0
+    #collectionNeeded = false
     eventTarget = new EventTarget()
     constructor({ loadText, loadBlob, resources }) {
         this.loadText = loadText
@@ -714,10 +717,13 @@ class Loader {
         this.manifest = resources.manifest
         this.manifestByHref = new Map(resources.manifest.map(item => [item.href, item]))
         this.assets = resources.manifest
-        // needed only when replacing in (X)HTML w/o parsing (see below)
-        //.filter(({ mediaType }) => ![MIME.XHTML, MIME.HTML].includes(mediaType))
     }
-    async createURL(href, data, type, parent) {
+    #assertCurrent(generation) {
+        if (generation !== this.#generation)
+            throw new DOMException('资源缓存已失效', 'AbortError')
+    }
+    async createURL(href, data, type, _parent, generation = this.#generation) {
+        this.#assertCurrent(generation)
         if (!data) return ''
         const detail = { data, type }
         Object.defineProperty(detail, 'name', { value: href }) // readonly
@@ -725,86 +731,161 @@ class Loader {
         this.eventTarget.dispatchEvent(event)
         const newData = await event.detail.data
         const newType = await event.detail.type
+        this.#assertCurrent(generation)
         const url = URL.createObjectURL(new Blob([newData], { type: newType }))
         this.#cache.set(href, url)
-        this.#refCount.set(href, 1)
-        if (parent) {
-            const childList = this.#children.get(parent)
-            if (childList) childList.push(href)
-            else this.#children.set(parent, [href])
-        }
         return url
     }
-    ref(href, parent) {
-        const childList = this.#children.get(parent)
-        if (!childList?.includes(href)) {
-            this.#refCount.set(href, this.#refCount.get(href) + 1)
-            //console.log(`referencing ${href}, now ${this.#refCount.get(href)}`)
-            if (childList) childList.push(href)
-            else this.#children.set(parent, [href])
+    #reaches(from, target, seen = new Set()) {
+        if (from === target) return true
+        if (seen.has(from)) return false
+        seen.add(from)
+        for (const child of this.#children.get(from) ?? [])
+            if (this.#reaches(child, target, seen)) return true
+        return false
+    }
+    ref(href, parent, root = {}) {
+        if (parent != null) {
+            let children = this.#children.get(parent)
+            if (!children) this.#children.set(parent, children = new Set())
+            children.add(href)
+        } else {
+            let roots = this.#roots.get(href)
+            if (!roots) this.#roots.set(href, roots = new Set())
+            roots.add(root)
         }
         return this.#cache.get(href)
     }
-    unref(href) {
-        if (!this.#refCount.has(href)) return
-        const count = this.#refCount.get(href) - 1
-        //console.log(`unreferencing ${href}, now ${count}`)
-        if (count < 1) {
-            //console.log(`unloading ${href}`)
-            URL.revokeObjectURL(this.#cache.get(href))
-            this.#cache.delete(href)
-            this.#refCount.delete(href)
-            // unref children
-            const childList = this.#children.get(href)
-            if (childList) while (childList.length) this.unref(childList.pop())
-            this.#children.delete(href)
-        } else this.#refCount.set(href, count)
+    #collectWhenSettled() {
+        this.#collectionNeeded = true
+        if (!this.#pending.size) this.#collect()
     }
-    // load manifest item, recursively loading all resources as needed
-    async loadItem(item, parents = []) {
+    #collect() {
+        // Pending builders may still retain an abandoned root's subtree. Coalesce that
+        // deferred cleanup until the last producer settles, rather than walking the
+        // growing resource graph after every successful image/font/CSS production.
+        this.#collectionNeeded = this.#pending.size > 0
+        // A root is one live rendition/slot, even when another slot uses the same URL. A
+        // parent owns each dependency once; pending builders temporarily retain their subtree.
+        const retained = new Set()
+        const visit = href => {
+            if (retained.has(href)) return
+            retained.add(href)
+            for (const child of this.#children.get(href) ?? []) visit(child)
+        }
+        for (const href of this.#roots.keys()) visit(href)
+        for (const href of this.#pending.keys()) visit(href)
+        for (const [href, url] of this.#cache) if (!retained.has(href)) {
+            URL.revokeObjectURL(url)
+            this.#cache.delete(href)
+        }
+        for (const href of this.#children.keys())
+            if (!retained.has(href)) this.#children.delete(href)
+    }
+    unref(href, root) {
+        const roots = this.#roots.get(href)
+        if (!roots) return
+        if (!roots.delete(root ?? Array.from(roots).find(root => root.url) ?? roots.values().next().value)) return
+        if (!roots.size) this.#roots.delete(href)
+        this.#collect()
+    }
+    // Every public root acquisition owns a release. Dependency edges are unique per parent,
+    // while the URL producer is shared across roots and concurrent document preparations.
+    async loadItem(item, parents = [], generation = this.#generation) {
+        this.#assertCurrent(generation)
         if (!item) return null
         const { href, mediaType } = item
-
-        const isScript = MIME.JS.test(item.mediaType)
-        const detail = { type: mediaType, isScript, allow: true}
-        const event = new CustomEvent('load', { detail })
-        this.eventTarget.dispatchEvent(event)
-        const allow = await event.detail.allow
-        if (!allow) return null
-
         const parent = parents.at(-1)
-        if (this.#cache.has(href)) return this.ref(href, parent)
-
-        const shouldReplace =
-            (isScript || [MIME.XHTML, MIME.HTML, MIME.CSS, MIME.SVG].includes(mediaType))
-            // prevent circular references
-            && parents.every(p => p !== href)
-        if (shouldReplace) return this.loadReplaced(item, parents)
-        // NOTE: this can be replaced with `Promise.try()`
-        const tryLoadBlob = Promise.resolve().then(() => this.loadBlob(href))
-        return this.createURL(href, tryLoadBlob, mediaType, parent)
+        const root = parent == null ? {} : null
+        if (root) this.ref(href, undefined, root)
+        let linked = false
+        try {
+            const isScript = MIME.JS.test(mediaType)
+            const detail = { type: mediaType, isScript, allow: true }
+            this.eventTarget.dispatchEvent(new CustomEvent('load', { detail }))
+            const allow = await detail.allow
+            this.#assertCurrent(generation)
+            if (root && !this.#roots.get(href)?.has(root))
+                throw new DOMException('资源已被释放', 'AbortError')
+            if (!allow) {
+                if (root) this.unref(href, root)
+                return null
+            }
+            // Do not wait on an ancestor's producer (including separately started roots).
+            // Omitting a recursive import also avoids retaining a reference cycle forever.
+            if (parent != null) {
+                if (this.#reaches(href, parent)) return ''
+                this.ref(href, parent)
+                linked = true
+            }
+            if (this.#cache.has(href)) {
+                const url = this.#cache.get(href)
+                if (root) root.url = url
+                return url
+            }
+            let pending = this.#pending.get(href)
+            if (!pending) {
+                pending = Promise.resolve().then(async () => {
+                    this.#assertCurrent(generation)
+                    if (isScript || [MIME.XHTML, MIME.HTML, MIME.CSS, MIME.SVG].includes(mediaType))
+                        return this.loadReplaced(item, parents, generation)
+                    return this.createURL(href, Promise.resolve().then(() => this.loadBlob(href)),
+                        mediaType, parent, generation)
+                }).finally(() => {
+                    if (generation === this.#generation && this.#pending.get(href) === pending) {
+                        this.#pending.delete(href)
+                        if (this.#collectionNeeded && !this.#pending.size) this.#collect()
+                    }
+                })
+                this.#pending.set(href, pending)
+            }
+            const url = await pending
+            this.#assertCurrent(generation)
+            if (url) {
+                if ((root && !this.#roots.get(href)?.has(root)) || this.#cache.get(href) !== url)
+                    throw new DOMException('资源已被释放', 'AbortError')
+                if (root) root.url = url
+                return url
+            }
+            if (linked) {
+                this.#children.get(parent)?.delete(href)
+                this.#collectWhenSettled()
+            } else if (root) this.unref(href, root)
+            return null
+        } catch (error) {
+            if (generation === this.#generation) {
+                if (linked) {
+                    this.#children.get(parent)?.delete(href)
+                    this.#collectWhenSettled()
+                } else if (root) this.unref(href, root)
+            }
+            throw error
+        }
     }
-    async loadHref(href, base, parents = []) {
+    async loadHref(href, base, parents = [], generation = this.#generation) {
+        this.#assertCurrent(generation)
         if (isExternal(href)) return href
         const path = resolveURL(href, base)
         const item = this.manifestByHref.get(path)
         if (!item) return href
-        return this.loadItem(item, parents.concat(base))
+        return this.loadItem(item, parents.concat(base), generation)
     }
-    async loadReplaced(item, parents = []) {
+    async loadReplaced(item, parents = [], generation = this.#generation) {
+        this.#assertCurrent(generation)
         const { href, mediaType } = item
         const parent = parents.at(-1)
         let str = ''
         try {
             str = await this.loadText(href)
         } catch (e) {
-            return this.createURL(href, Promise.reject(e), mediaType, parent)
+            this.#assertCurrent(generation)
+            return this.createURL(href, Promise.reject(e), mediaType, parent, generation)
         }
         if (!str) return null
 
         // note that one can also just use `replaceString` for everything:
         // ```
-        // const replaced = await this.replaceString(str, href, parents)
+        // const replaced = await this.replaceString(str, href, parents, generation)
         // return this.createURL(href, replaced, mediaType, parent)
         // ```
         // which is basically what Epub.js does, which is simpler, but will
@@ -836,7 +917,7 @@ class Loader {
                     if (child.data) {
                         const replacedData = await replaceSeries(child.data,
                             /(?:^|\s*)(href\s*=\s*['"])([^'"]*)(['"])/i,
-                            (_, p1, p2, p3) => this.loadHref(p2, href, parents)
+                            (_, p1, p2, p3) => this.loadHref(p2, href, parents, generation)
                                 .then(p2 => `${p1}${p2}${p3}`))
                         child.replaceWith(doc.createProcessingInstruction(
                             child.target, replacedData))
@@ -846,49 +927,51 @@ class Loader {
             }
             // replace hrefs (excluding anchors)
             const replace = async (el, attr) => el.setAttribute(attr,
-                await this.loadHref(el.getAttribute(attr), href, parents))
+                await this.loadHref(el.getAttribute(attr), href, parents, generation))
             for (const el of doc.querySelectorAll('link[href]')) await replace(el, 'href')
             for (const el of doc.querySelectorAll('[src]')) await replace(el, 'src')
             for (const el of doc.querySelectorAll('[poster]')) await replace(el, 'poster')
             for (const el of doc.querySelectorAll('object[data]')) await replace(el, 'data')
             for (const el of doc.querySelectorAll('[*|href]:not([href])'))
                 el.setAttributeNS(NS.XLINK, 'href', await this.loadHref(
-                    el.getAttributeNS(NS.XLINK, 'href'), href, parents))
+                    el.getAttributeNS(NS.XLINK, 'href'), href, parents, generation))
             for (const el of doc.querySelectorAll('[srcset]'))
                 el.setAttribute('srcset', await replaceSeries(el.getAttribute('srcset'),
                     /(\s*)(.+?)\s*((?:\s[\d.]+[wx])+\s*(?:,|$)|,\s+|$)/g,
-                    (_, p1, p2, p3) => this.loadHref(p2, href, parents)
+                    (_, p1, p2, p3) => this.loadHref(p2, href, parents, generation)
                         .then(p2 => `${p1}${p2}${p3}`)))
             // replace inline styles
             for (const el of doc.querySelectorAll('style'))
                 if (el.textContent) el.textContent =
-                    await this.replaceCSS(el.textContent, href, parents)
+                    await this.replaceCSS(el.textContent, href, parents, generation)
             for (const el of doc.querySelectorAll('[style]'))
                 el.setAttribute('style',
-                    await this.replaceCSS(el.getAttribute('style'), href, parents))
+                    await this.replaceCSS(el.getAttribute('style'), href, parents, generation))
             // TODO: replace inline scripts? probably not worth the trouble
             const result = new XMLSerializer().serializeToString(doc)
-            return this.createURL(href, result, item.mediaType, parent)
+            return this.createURL(href, result, item.mediaType, parent, generation)
         }
 
         const result = mediaType === MIME.CSS
-            ? await this.replaceCSS(str, href, parents)
-            : await this.replaceString(str, href, parents)
-        return this.createURL(href, result, mediaType, parent)
+            ? await this.replaceCSS(str, href, parents, generation)
+            : await this.replaceString(str, href, parents, generation)
+        return this.createURL(href, result, mediaType, parent, generation)
     }
-    async replaceCSS(str, href, parents = []) {
+    async replaceCSS(str, href, parents = [], generation = this.#generation) {
+        this.#assertCurrent(generation)
         const replacedUrls = await replaceSeries(str,
             /url\(\s*["']?([^'"\n]*?)\s*["']?\s*\)/gi,
-            (_, url) => this.loadHref(url, href, parents)
+            (_, url) => this.loadHref(url, href, parents, generation)
                 .then(url => `url("${url}")`))
         // apart from `url()`, strings can be used for `@import` (but why?!)
         return replaceSeries(replacedUrls,
             /@import\s*["']([^"'\n]*?)["']/gi,
-            (_, url) => this.loadHref(url, href, parents)
+            (_, url) => this.loadHref(url, href, parents, generation)
                 .then(url => `@import "${url}"`))
     }
     // find & replace all possible relative paths for all assets without parsing
-    replaceString(str, href, parents = []) {
+    replaceString(str, href, parents = [], generation = this.#generation) {
+        this.#assertCurrent(generation)
         const assetMap = new Map()
         const urls = this.assets.map(asset => {
             // do not replace references to the file itself
@@ -906,16 +989,27 @@ class Loader {
         const regex = new RegExp(urls.map(regexEscape).join('|'), 'g')
         return replaceSeries(str, regex, async match =>
             this.loadItem(assetMap.get(match.replace(/^\//, '')),
-                parents.concat(href)))
+                parents.concat(href), generation))
     }
-    unloadItem(item) {
-        this.unref(item?.href)
+    unloadItem(item, expectedURL) {
+        const href = item?.href
+        // A discarded slot may finish after clearCache and a new rendition load. Its old
+        // URL releases only that generation, never a newly acquired root with the same href.
+        if (typeof expectedURL === 'string') {
+            if (this.#cache.get(href) !== expectedURL) return
+            const root = Array.from(this.#roots.get(href) ?? []).find(root => root.url === expectedURL)
+            if (root) this.unref(href, root)
+        } else this.unref(href)
     }
     destroy() {
+        // In-flight transforms belong to the old generation and must not repopulate this cache.
+        this.#generation++
+        this.#collectionNeeded = false
         for (const url of this.#cache.values()) URL.revokeObjectURL(url)
         this.#cache.clear()
-        this.#refCount.clear()
+        this.#roots.clear()
         this.#children.clear()
+        this.#pending.clear()
     }
 }
 
@@ -997,7 +1091,7 @@ ${doc.querySelector('parsererror').innerText}`)
             return {
                 id: item.href,
                 load: () => this.#loader.loadItem(item),
-                unload: () => this.#loader.unloadItem(item),
+                unload: src => this.#loader.unloadItem(item, src),
                 createDocument: () => this.loadDocument(item),
                 size: this.getSize(item.href),
                 cfi: this.resources.cfis[index],

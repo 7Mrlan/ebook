@@ -29,7 +29,7 @@ let decorations = []
 let archiveLoader = null
 const transformedBooks = new WeakSet()
 const attached = new WeakSet()
-const painted = new Set()
+const paintedDocuments = new WeakMap()
 const appliedStyles = new WeakMap()
 const rendererHooks = new WeakSet()
 const fixedInputs = new Map()
@@ -115,11 +115,16 @@ function installTransform() {
   if (!target || transformedBooks.has(target)) return
   transformedBooks.add(target)
   target.addEventListener('data', event => {
-    if (conversion === 'ORIGINAL' || !dictionary) return
     const detail = event.detail
-    if (!/xhtml|html/i.test(String(detail.type ?? ''))) return
-    detail.data = Promise.resolve(detail.data)
-      .then(data => (typeof data === 'string' ? convertHtml(data) : data))
+    if (detail.type === 'text/css') {
+      detail.data = Promise.resolve(detail.data).then(data => typeof data !== 'string' ? data : data
+        .replace(/(?<=[{\s;])-epub-/gi, '')
+        .replace(/(\d*\.?\d+)vw/gi, (_, value) => parseFloat(value) * window.innerWidth / 100 + 'px')
+        .replace(/(\d*\.?\d+)vh/gi, (_, value) => parseFloat(value) * window.innerHeight / 100 + 'px'))
+      return
+    }
+    if (conversion === 'ORIGINAL' || !dictionary || !/xhtml|html/i.test(String(detail.type ?? ''))) return
+    detail.data = Promise.resolve(detail.data).then(data => typeof data === 'string' ? convertHtml(data) : data)
   })
 }
 
@@ -134,13 +139,13 @@ async function applyOperationStyle(style, operation) {
   dictionary = nextDictionary
   styleCss = style.css ?? ''
   currentScroll = !!style.scroll
-  if (changed && view.book) {
+  const flowChanged = !view.isFixedLayout && view.renderer && view.renderer.getAttribute('flow') !== (currentScroll ? 'scrolled' : 'paginated')
+  if ((changed || flowChanged) && view.book) {
     const book = view.book
     clearFixedInputs()
     view.close()
-    book.clearCache?.()
-    archiveLoader?.clear()
-    await view.open(book)
+    if (changed) { book.clearCache?.(); archiveLoader?.clear() }
+    await view.open(book, { flow: currentScroll ? 'scrolled' : 'paginated' })
     ensureCurrent(operation)
     installTransform()
   }
@@ -149,6 +154,10 @@ async function applyOperationStyle(style, operation) {
     renderer.inputEnabled = false
     if (!rendererHooks.has(renderer)) {
       rendererHooks.add(renderer)
+      renderer.addEventListener('turn-timing', event => send('turnTiming', event.detail))
+      renderer.addEventListener('surface-tap', event => {
+        if (!working && !closed && renderer === view.renderer) send('tap', event.detail)
+      })
       renderer.addEventListener('user-navigation', () => {
         if (!working && !closed && renderer === view.renderer) send('gesture', {})
       })
@@ -163,6 +172,8 @@ async function applyOperationStyle(style, operation) {
     if (renderer.getAttribute('flow') !== flow) renderer.setAttribute('flow', flow)
     const axis = style.pageAxis === 'vertical' ? 'vertical' : 'horizontal'
     if (renderer.getAttribute('swipe-axis') !== axis) renderer.setAttribute('swipe-axis', axis)
+    renderer.setAttribute('page-effect', style.pageEffect ?? 'DIRECT')
+    renderer.setAttribute('paper', style.paper ?? '#f6f1e5')
     if (style.animated && !currentScroll) renderer.setAttribute('animated', '')
     else renderer.removeAttribute('animated')
   }
@@ -327,47 +338,47 @@ function cssColor(argb) {
 }
 
 function paintDecorations() {
-  const contents = view.renderer?.getContents?.() ?? []
-  if (!contents.length) return
-  const { doc } = contents[0]
-  const highlights = doc.defaultView?.CSS?.highlights
-  if (!highlights) return
-
-  for (const name of painted) highlights.delete(name)
-  painted.clear()
-
-  let css = ''
-  for (const decoration of decorations) {
-    const range = findRange(doc, decoration)
-    if (!range) continue
-    const name = 'eread-' + String(decoration.id).replace(/[^a-zA-Z0-9_-]/g, '')
-    const color = cssColor(decoration.color ?? 0x33FFC800)
-    highlights.set(name, new doc.defaultView.Highlight(range))
-    painted.add(name)
-    css += `::highlight(${name}){background-color:${color};` +
-      (decoration.underline ? `text-decoration:underline;text-decoration-color:${color};` : '') + '}'
+  for (const { doc, index } of view.renderer?.getContents?.() ?? []) {
+    const highlights = doc.defaultView?.CSS?.highlights
+    if (!highlights || !doc.body) continue
+    const previous = paintedDocuments.get(doc) ?? new Set()
+    for (const name of previous) highlights.delete(name)
+    const painted = new Set()
+    let css = ''
+    for (const decoration of decorations) {
+      if (decoration.index >= 0 && decoration.index !== index) continue
+      let range = null
+      if (decoration.cfi) try {
+        const resolved = view.resolveCFI(decoration.cfi)
+        if (resolved.index === index) range = resolved.anchor(doc)
+      } catch (_) { /* old records retain the quote/context fallback */ }
+      range ??= findRange(doc, decoration)
+      if (!range) continue
+      const name = 'eread-' + String(decoration.id).replace(/[^a-zA-Z0-9_-]/g, '')
+      const color = cssColor(decoration.color ?? 0x33FFC800)
+      highlights.set(name, new doc.defaultView.Highlight(range)); painted.add(name)
+      css += '::highlight(' + name + '){background-color:' + color + ';' +
+        (decoration.underline ? 'text-decoration:underline;text-decoration-color:' + color + ';' : '') + '}'
+    }
+    paintedDocuments.set(doc, painted)
+    let style = doc.getElementById('eread-decoration')
+    if (!style) { style = doc.createElement('style'); style.id = 'eread-decoration'; doc.head.append(style) }
+    style.textContent = css
   }
-
-  let style = doc.getElementById('eread-decoration')
-  if (!style) {
-    style = doc.createElement('style')
-    style.id = 'eread-decoration'
-    doc.head.append(style)
-  }
-  style.textContent = css
 }
 
 // ---- 事件 ---------------------------------------------------------------
 
-view.addEventListener('load', () => {
+view.addEventListener('load', event => {
   applyStyles()
+  attach(event.detail?.doc, event.detail?.index)
   for (const content of view.renderer?.getContents?.() ?? []) attach(content.doc, content.index)
   paintDecorations()
 })
 
 let currentScroll = false
 
-/** 跨章翻页的 ~200ms 主要是「现加载现排版」；提前把下一章解出成 blob，翻过去时直接用。 */
+/** Raw bytes are only the IO tier. Each renderer owns its separate bounded, font-ready layout window. */
 function prefetchAround(index) {
   const next = view.book?.sections?.slice(index + 1).find(section => section.linear !== 'no')
   archiveLoader?.prefetch(next?.id)
@@ -433,7 +444,14 @@ async function navigateTo(target) {
   await displayResolved({ index, anchor: Math.max(0, Math.min(1, target.fraction)) })
 }
 async function settle(operation, cfi) {
-  const contents = view.renderer?.getContents?.() ?? []
+  await view.renderer?.prepareVisible?.()
+  ensureCurrent(operation)
+  if (view.renderer?.readyForPresentation) {
+    if (operation.kind === 'style' && cfi) await displayResolved(view.resolveCFI(cfi))
+    return
+  }
+  const all = view.renderer?.getContents?.() ?? []
+  const contents = all.filter(content => content.visible !== false)
   for (const { doc } of contents) {
     if (!doc) continue
     if (operation.style.font && !view.isFixedLayout) {
@@ -466,7 +484,7 @@ async function perform(operation) {
     ensureCurrent(operation)
     conversion = operation.style.conversion ?? 'ORIGINAL'
     dictionary = nextDictionary
-    await view.open(loader.book)
+    await view.open(loader.book, { flow: operation.style.scroll ? 'scrolled' : 'paginated' })
     ensureCurrent(operation)
     installTransform()
   }
@@ -476,9 +494,9 @@ async function perform(operation) {
   ensureCurrent(operation)
   if (operation.kind === 'next') await view.next()
   else if (operation.kind === 'previous') await view.prev()
-  else if (operation.kind === 'open' || operation.kind === 'navigate' || operation.target || previousMode !== conversion)
+  else if (operation.kind === 'open' || operation.kind === 'navigate' || operation.target || previousMode !== conversion || !view.lastLocation)
     await navigateTo(anchor)
-  await settle(operation, view.lastLocation?.cfi)
+  await settle(operation, operation.kind === 'style' ? anchor?.cfi : view.lastLocation?.cfi)
   const location = locationPayload()
   pruneFixedInputs()
   committedId = operation.id
@@ -517,6 +535,7 @@ window.eread = {
       send('complete', { id: operation.id, status: 'cancelled' }); return
     }
     latestId = operation.id
+    view.renderer?.interrupt?.()
     if (pendingOperation) send('complete', { id: pendingOperation.id, status: 'cancelled' })
     pendingOperation = operation
     void drain()
@@ -538,12 +557,13 @@ window.eread = {
   selection() {
     const contents = view.renderer?.getContents?.() ?? []
     if (!contents.length) { send('selection', { text: '', cfi: '' }); return }
-    const doc = contents[0].doc
+    const content = contents.find(content => content.doc.getSelection?.()?.isCollapsed === false) ?? contents[0]
+    const doc = content.doc
     const selection = doc.getSelection?.()
     const text = selection && !selection.isCollapsed ? selection.toString().trim() : ''
     let cfi = ''
-    try { cfi = text ? view.getCFI(contents[0].index, selection.getRangeAt(0)) : '' } catch (_) { /* 同上 */ }
-    send('selection', { text, cfi, index: contents[0].index })
+    try { cfi = text ? view.getCFI(content.index, selection.getRangeAt(0)) : '' } catch (_) { /* 同上 */ }
+    send('selection', { text, cfi, index: content.index })
   },
 
   clearSelection() {

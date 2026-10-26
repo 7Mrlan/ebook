@@ -30,8 +30,10 @@ data class ReaderStyle(
     val backgroundImageBlur: Double = 0.0,
     val pageAxis: ReaderPageAxis = ReaderPageAxis.HORIZONTAL,
     val animated: Boolean = false,
+    val pageEffect: ReaderPageEffect = ReaderPageEffect.DIRECT,
 )
 enum class ReaderPageAxis { HORIZONTAL, VERTICAL }
+enum class ReaderPageEffect { DIRECT, PARALLAX, FOLD }
 enum class ReaderChineseConversion { ORIGINAL, SIMPLIFIED, TRADITIONAL }
 sealed interface ReaderInteraction {
     data class Tap(val xFraction: Float, val yFraction: Float) : ReaderInteraction

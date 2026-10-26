@@ -19,6 +19,7 @@ export class PagedTouchController {
     #clickTargets = new Set()
     #suppressClick = false
     get dragging() { return this.#state?.dragging ?? false }
+    owns(target) { return !!target && this.#state?.owner === target }
     constructor(options) { this.#options = options }
     #start = event => {
         this.cancel()
@@ -29,9 +30,10 @@ export class PagedTouchController {
         if (!this.#options.enabled()) return
         if (event.target?.closest?.('input,textarea,select,button,video,audio,[contenteditable="true"]')) return
         const touch = event.touches[0]
-        this.#state = { id: touch.identifier, x: touch.screenX, y: touch.screenY,
+        this.#state = { owner: event.currentTarget, id: touch.identifier, x: touch.screenX, y: touch.screenY,
             last: this.#options.axis() === 'vertical' ? touch.screenY : touch.screenX,
             time: event.timeStamp, distance: 0, velocity: 0, dragging: false, busy: false }
+        this.#options.prepare?.()
     }
     #move = event => {
         const state = this.#state
@@ -69,11 +71,15 @@ export class PagedTouchController {
         }
         if (!Array.from(event.changedTouches ?? []).some(touch => touch.identifier === state.id)) { this.cancel(true); return }
         this.#state = null
-        if (!state.dragging) { if (event.timeStamp - state.time >= 500) this.#suppressClick = true; return }
+        if (!state.dragging) {
+            if (event.timeStamp - state.time >= 500) this.#suppressClick = true
+            this.#options.finished?.(); return
+        }
         this.#suppressClick = true
-        if (Math.abs(state.distance) <= 8) { this.#options.cancel(state.busy); return }
+        if (Math.abs(state.distance) <= 8) { this.#options.cancel(state.busy); this.#options.finished?.(); return }
         if (event.timeStamp - state.time > 80) state.velocity = 0
         this.#options.end({ velocity: state.velocity, distance: state.distance, busy: state.busy })
+        this.#options.finished?.()
     }
     #cancel = () => this.cancel(true)
     #click = event => {
@@ -111,13 +117,14 @@ export class PagedTouchController {
         target.removeEventListener('touchmove', this.#move)
         target.removeEventListener('touchend', this.#end)
         target.removeEventListener('touchcancel', this.#cancel)
-        this.cancel()
+        if (!this.#state?.owner || this.#state.owner === target) this.cancel()
     }
     cancel(suppressClick = false) {
         const state = this.#state
         this.#state = null
         if (suppressClick || state?.dragging) this.#suppressClick = true
         if (state?.dragging) this.#options.cancel(state.busy)
+        if (state) this.#options.finished?.()
     }
     destroy() {
         for (const target of Array.from(this.#targets)) this.unbind(target)
