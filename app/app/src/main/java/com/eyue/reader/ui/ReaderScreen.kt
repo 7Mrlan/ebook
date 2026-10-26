@@ -140,6 +140,9 @@ internal fun ReaderScreen(
     onSaveText: () -> Unit = {},
     onReaderAnchor: (String) -> Unit = {}
 ) {
+    if (book.format !in setOf(BookFormat.EPUB, BookFormat.MOBI) || book.hasTextEdits) {
+        LaunchedEffect(book.id, book.contentVersion) { com.eyue.reader.engine.FoliateEngine.discardRecent() }
+    }
     if (book.format in setOf(BookFormat.EPUB, BookFormat.MOBI, BookFormat.PDF) && !book.hasTextEdits &&
         (book.sourcePath != null || book.sourceUri != null)) {
         EngineReaderScreen(book, settings, annotations, onClose, onReaderAnchor, onSettings,

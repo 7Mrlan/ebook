@@ -116,6 +116,7 @@ export class PageDeck extends HTMLElement {
     whenIdle() { return this.#queue.idle }
     async prepareVisible() { await this.#styleReady; await this.#active?.readyPromise }
     get readyForPresentation() { return !!this.#active?.ready }
+    get canRetain() { return !!this.#active?.ready && !this.#queue.busy && !this.#touch.dragging && !this.#accepted && !this.#preparingPreview }
     get layoutStats() { return { active: this.#active?.index, page: this.#active?.renderer.page, warming: this.#warming,
         slots: [...this.#slots].map(slot => ({ index: slot.index, page: slot.page, ready: slot.ready, disposed: slot.disposed })) } }
     attributeChangedCallback(name, old, value) {

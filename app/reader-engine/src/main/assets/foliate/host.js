@@ -425,7 +425,7 @@ function locationPayload() {
   }
 }
 view.addEventListener('relocate', () => {
-  if (working || pendingOperation || closed) return
+  if (working || pendingOperation || closed || parked) return
   const payload = locationPayload()
   prefetchAround(payload.index)
   send('relocate', { ...payload, requestId: committedId })
@@ -437,6 +437,7 @@ view.addEventListener('error', event => {
 
 // ---- Serialized operations ------------------------------------------------
 let closed = false
+let parked = false
 let working = false
 let pendingOperation = null
 let latestId = 0
@@ -566,7 +567,7 @@ async function drain() {
     }
   } finally {
     working = false
-    const enabled = !closed && committedId === latestId
+    const enabled = !closed && !parked && committedId === latestId
     if (view.renderer) view.renderer.inputEnabled = enabled
     view.style.pointerEvents = enabled ? '' : 'none'
   }
@@ -576,7 +577,7 @@ async function drain() {
 window.eread = {
   execute(json) {
     const operation = JSON.parse(json)
-    if (closed || operation.id <= latestId) {
+    if (closed || parked || operation.id <= latestId) {
       send('complete', { id: operation.id, status: 'cancelled' }); return
     }
     latestId = operation.id
@@ -584,6 +585,32 @@ window.eread = {
     if (pendingOperation) send('complete', { id: pendingOperation.id, status: 'cancelled' })
     pendingOperation = operation
     void drain()
+  },
+  park(expected) {
+    const renderer = view.renderer
+    // Native READY alone cannot see a JS-owned gesture. Reuse only a quiescent live page, and
+    // require the exact saved CFI after flushing rather than silently returning at a newer place.
+    if (closed || working || pendingOperation || renderer?.canRetain !== true || !expected?.cfi) return false
+    renderer.inputEnabled = false
+    renderer.flushLocation?.()
+    const location = locationPayload()
+    if (location.cfi !== expected.cfi || location.index !== expected.index) return false
+    parked = true
+    view.style.pointerEvents = 'none'
+    for (const { doc } of renderer.getContents?.() ?? []) doc.getSelection?.()?.removeAllRanges()
+    return true
+  },
+  resume(expected) {
+    if (closed || !parked || working || committedId !== latestId || view.renderer?.canRetain !== true) return false
+    // Compositor inertia/resize may settle after detachment. Never call an old saved anchor
+    // ready if the actual live document drifted while native position events were fenced out.
+    view.renderer.flushLocation?.()
+    const location = locationPayload()
+    if (view.renderer.canRetain !== true || !expected?.cfi || location.cfi !== expected.cfi || location.index !== expected.index) return false
+    parked = false
+    view.renderer.inputEnabled = true
+    view.style.pointerEvents = ''
+    return true
   },
   close() {
     if (closed) return

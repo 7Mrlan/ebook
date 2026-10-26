@@ -7,6 +7,45 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+abstract class CompileOpenCcTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDirectory: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val compilerScript: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:javax.inject.Inject
+    abstract val execOperations: org.gradle.process.ExecOperations
+
+    @TaskAction
+    fun compile() {
+        execOperations.exec {
+            commandLine("python3", compilerScript.get().asFile.absolutePath,
+                "--source-dir", sourceDirectory.get().asFile.absolutePath,
+                "--output-dir", outputDirectory.get().asFile.absolutePath)
+        }
+    }
+}
+
+val compileOpenCc = tasks.register<CompileOpenCcTask>("compileOpenCc") {
+    sourceDirectory.set(layout.projectDirectory.dir("src/main/assets/opencc"))
+    compilerScript.set(rootProject.layout.projectDirectory.file("../scripts/compile-opencc.py"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/openccAssets"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        // Generated-source registration makes every variant's asset merge depend on compilation.
+        // Raw source tables stay in Git; only compiled dictionaries and NOTICE ship in the APK.
+        variant.sources.assets?.addGeneratedSourceDirectory(compileOpenCc) { it.outputDirectory }
+    }
+}
+
 // Signing identity is explicit and lives outside the checkout. A build must never
 // silently generate a new key, since future updates must retain this certificate.
 val productionSigning = Properties().apply {
@@ -58,8 +97,8 @@ android {
         // The UI is Chinese-only; the 87 locales come from androidx libraries and only
         // inflate resources.arsc. The app itself declares no values-<locale> dirs.
         localeFilters += listOf("zh")
-        // foliate-js 以源码形式随 assets 打包，只需要剔掉开发期的 source map。
-        ignoreAssetsPattern = "!.svn:!.git:*.map"
+        // Keep foliate sources, omit source maps and raw OpenCC tables replaced by generated JSON.
+        ignoreAssetsPattern = "!.svn:!.git:*.map:STCharacters.txt:STPhrases.txt:TSCharacters.txt:TSPhrases.txt"
     }
     packaging {
         resources.excludes += setOf(

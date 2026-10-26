@@ -4,12 +4,15 @@ package com.eyue.reader.engine
 
 import android.app.Application
 import android.content.Context
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.ViewGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -25,6 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -41,6 +46,9 @@ import java.io.InputStream
 import java.util.UUID
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import kotlin.coroutines.resume
 
 /**
  * EPUB 渲染引擎：解析在 [EpubArchive]（Kotlin），排版在 WebView 里的 foliate-js。
@@ -57,6 +65,69 @@ object FoliateEngine {
     private const val HOST = "eread.local"
     private const val ORIGIN = "https://$HOST"
     private const val HIGHLIGHT_ACTION = 0x0EAD + 1
+    private data class ReuseIdentity(val path: String, val size: Long, val modified: String,
+        val fileKey: String?, val originalSha256: String, val fonts: List<ReaderFontResource>,
+        val localFontStamps: List<String>, val configuration: Configuration)
+    // Main-thread ownership: at most one detached rendition. Active renditions belong exclusively
+    // to their UI leases. This never shares an already-closed archive or keeps whole-book DOM.
+    private var recent: FoliateSession? = null
+    private var callbacksRegistered = false
+    private var reuseEpoch = 0L
+    private var retentionEpoch = 0L
+
+    fun discardRecent() {
+        val discard = { reuseEpoch++; invalidateRecent() }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) discard()
+        else android.os.Handler(android.os.Looper.getMainLooper()).post { discard() }
+    }
+
+    private fun clearRecent() { val previous = recent; recent = null; previous?.close() }
+    private fun invalidateRecent() { retentionEpoch++; clearRecent() }
+    private fun registerCallbacks(application: Application) {
+        if (callbacksRegistered) return
+        callbacksRegistered = true
+        application.registerComponentCallbacks(object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) = invalidateRecent()
+            override fun onLowMemory() = invalidateRecent()
+            override fun onTrimMemory(level: Int) {
+                // UI_HIDDEN alone is not memory pressure: returning from the launcher should
+                // still reuse the last book. Real pressure releases the inactive rendition.
+                if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) invalidateRecent()
+            }
+        })
+    }
+    private fun reuseIdentity(application: Application, source: File, originalSha256: String?,
+        fonts: List<ReaderFontResource>): ReuseIdentity? {
+        if (originalSha256.isNullOrBlank()) return null
+        val file = source.canonicalFile
+        if (!file.toPath().startsWith(File(application.filesDir, "books").canonicalFile.toPath())) return null
+        // Private imported fonts have immutable UUID paths. Include file stamps as well so a
+        // restore/replacement invalidates the live rendition without hashing every TTF on reopen.
+        val fontRoot = File(application.filesDir, "fonts").canonicalFile.toPath()
+        val localFontStamps = fonts.mapNotNull { (it.source as? ReaderFontSource.LocalFile)?.path }.map { path ->
+            val font = File(path).canonicalFile
+            if (!font.toPath().startsWith(fontRoot)) return null
+            val stamp = Files.readAttributes(font.toPath(), BasicFileAttributes::class.java)
+            if (!stamp.isRegularFile) return null
+            "${font.path}:${stamp.size()}:${stamp.lastModifiedTime()}:${stamp.fileKey()}"
+        }
+        val stamp = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+        if (!stamp.isRegularFile) return null
+        return ReuseIdentity(file.path, stamp.size(), stamp.lastModifiedTime().toString(), stamp.fileKey()?.toString(),
+            originalSha256, fonts.toList(), localFontStamps, Configuration(application.resources.configuration))
+    }
+    private fun lease(session: FoliateSession, acquisition: Long, retentionGeneration: Long = retentionEpoch): ReaderSession = ReaderSessionLease(session) {
+        val release = {
+            if (acquisition != reuseEpoch || retentionGeneration != retentionEpoch) session.close()
+            else {
+                clearRecent()
+                if (session.beginRetention()) recent = session else session.close()
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) release()
+        else android.os.Handler(android.os.Looper.getMainLooper()).post { release() }
+    }
 
     suspend fun inspect(context: Context, source: File): ReaderMetadata =
         withContext(Dispatchers.IO) { EpubArchive(source).use { it.metadata(null) } }
@@ -81,6 +152,27 @@ object FoliateEngine {
         var ownedArchive: EpubArchive? = null
         var ownedSession: ReaderSession? = null
         try {
+            val acquisition = withContext(Dispatchers.Main.immediate) {
+                registerCallbacks(application)
+                ++reuseEpoch
+            }
+            val identity = withContext(Dispatchers.IO) { runCatching { reuseIdentity(application, source, originalSha256, fonts) }.getOrNull() }
+            val retained = withContext(Dispatchers.Main.immediate) {
+                if (acquisition != reuseEpoch) throw CancellationException("开书请求已过期")
+                val candidate = recent
+                recent = null
+                val retentionGeneration = retentionEpoch
+                if (candidate != null && candidate.canReuse(identity, initial, style)) {
+                    // Own the detached rendition across the asynchronous JS acknowledgement.
+                    // Cancellation must not discard it before a new UI lease exists.
+                    ownedSession = candidate
+                    val resumed = candidate.resumeRetained()
+                    if (acquisition != reuseEpoch) throw CancellationException("开书请求已过期")
+                    if (resumed && retentionGeneration == retentionEpoch) lease(candidate, acquisition, retentionGeneration).also { ownedSession = it }
+                    else { candidate.close(); ownedSession = null; null }
+                } else { candidate?.close(); null }
+            }
+            if (retained != null) return retained
             // Register ownership inside the dispatched block: cancellation can discard its return
             // value before the caller resumes, but must never discard an unclosed ZIP or WebView.
             val prepared = withContext(Dispatchers.IO) {
@@ -96,7 +188,8 @@ object FoliateEngine {
                 })
             }
             return withContext(Dispatchers.Main.immediate) {
-                FoliateSession(application, source, prepared.first, prepared.second, initial, style, originalSha256, fonts, prepared.third)
+                if (acquisition != reuseEpoch) throw CancellationException("开书请求已过期")
+                lease(FoliateSession(application, source, prepared.first, prepared.second, initial, style, originalSha256, fonts, prepared.third, identity), acquisition)
                     .also { ownedSession = it }
             }
         } catch (error: Throwable) {
@@ -135,7 +228,9 @@ object FoliateEngine {
             // 只归一标题层级与缩进。**不要**再把所有元素背景置透明：出版方的色块、
             // 底纹、卡片都靠 background-color 实现，一条 !important 就能把它们全抹掉。
             append("h1,h2,h3,h4{font-size:1.25em !important;letter-spacing:0 !important;}")
-            append("p{text-indent:2em !important;}")
+            // A chapter badge can be a paragraph with its own zero-indent geometry. Treat the
+            // reading indent as a default so explicit publisher classes/inline rules still fit.
+            append("p{text-indent:2em;}")
         }
     }
 
@@ -154,6 +249,7 @@ object FoliateEngine {
         private val originalSha256: String?,
         private val fonts: List<ReaderFontResource>,
         private val fontKeys: List<String>,
+        private val reuseIdentity: ReuseIdentity?,
     ) : ReaderSession, Closeable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val position = MutableStateFlow<ReaderAnchor?>(null)
@@ -167,7 +263,8 @@ object FoliateEngine {
         private val resourceBase = "/session/" + UUID.randomUUID().toString()
 
         init {
-            // 词表现在编译约百毫秒且在 WebView 的取线程上发生；提前到会话建立时在 IO 预热当前字形。
+            // Read the build-time dictionary on IO while Chromium starts. Its immutable process
+            // cache is shared with the HTTP route, so the first request does not repeat the read.
             if (initialStyle.chineseConversion != ReaderChineseConversion.ORIGINAL) {
                 scope.launch(Dispatchers.IO) {
                     runCatching { openCc.json(if (initialStyle.chineseConversion == ReaderChineseConversion.SIMPLIFIED) "TS" else "ST") }
@@ -196,6 +293,9 @@ object FoliateEngine {
         @Volatile private var sized = false
         @Volatile private var started = false
         @Volatile private var closed = false
+        @Volatile private var active = true
+        @Volatile private var eventEpoch = 0L
+        private var retainedReady = false
         @Volatile private var style = initialStyle
         @Volatile private var lastSelection: ReaderSelection? = null
         private var decorations: List<ReaderDecoration> = emptyList()
@@ -220,10 +320,11 @@ object FoliateEngine {
         private inner class Bridge {
             @JavascriptInterface
             fun post(type: String, payload: String) {
-                if (closed) return
+                val epoch = eventEpoch
+                if (closed || !active) return
                 val json = runCatching { JSONObject(payload) }.getOrNull() ?: JSONObject()
                 scope.launch {
-                    if (closed) return@launch
+                    if (closed || !active || epoch != eventEpoch) return@launch
                     when (type) {
                         "hostReady" -> { perf("hostReady"); hostLoaded = true; start() }
                         "complete" -> completeRequest(json)
@@ -388,7 +489,57 @@ object FoliateEngine {
 
         @Composable
         override fun Content(modifier: Modifier) {
-            AndroidView(factory = { webView }, modifier = modifier)
+            AndroidView(factory = {
+                (webView.parent as? ViewGroup)?.removeView(webView)
+                webView
+            }, modifier = modifier)
+        }
+
+        fun canReuse(identity: ReuseIdentity?, initial: ReaderAnchor.Publication?, style: ReaderStyle): Boolean =
+            !closed && !active && retainedReady && identity != null && identity == reuseIdentity &&
+                this.style == style && initial != null && position.value == initial &&
+                renderState.value.phase == ReaderRenderState.Phase.READY && requests.isEmpty()
+
+        fun beginRetention(): Boolean {
+            if (closed || reuseIdentity == null || requests.isNotEmpty() || position.value == null ||
+                renderState.value.phase != ReaderRenderState.Phase.READY) return false
+            val locator = JSONObject((position.value as ReaderAnchor.Publication).locator)
+            val expected = JSONObject().put("cfi", locator.optString("cfi")).put("index", locator.optInt("index", -1))
+            if (expected.optString("cfi").isBlank()) return false
+            lastSelection = null
+            active = false; retainedReady = false
+            val epoch = ++eventEpoch
+            webView.evaluateJavascript("window.eread?.park($expected) === true") { result ->
+                if (closed || epoch != eventEpoch || active) return@evaluateJavascript
+                if (result == "true" && recent === this) {
+                    retainedReady = true
+                    webView.onPause()
+                    perf("recent parked")
+                } else {
+                    if (recent === this) recent = null
+                    close()
+                }
+            }
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            return true
+        }
+
+        suspend fun resumeRetained(): Boolean {
+            val epoch = eventEpoch
+            val locator = JSONObject((position.value as ReaderAnchor.Publication).locator)
+            val expected = JSONObject().put("cfi", locator.optString("cfi")).put("index", locator.optInt("index", -1))
+            webView.onResume()
+            val resumed = withTimeoutOrNull(300) {
+                suspendCancellableCoroutine { continuation ->
+                    webView.evaluateJavascript("window.eread?.resume($expected) === true") { result ->
+                        if (continuation.isActive) continuation.resume(result == "true" && !closed && epoch == eventEpoch)
+                    }
+                }
+            } == true
+            if (!resumed) return false
+            retainedReady = false; eventEpoch++; active = true
+            perf("recent reused")
+            return true
         }
 
         private fun navigationTarget(publication: ReaderAnchor.Publication): JSONObject {
@@ -422,7 +573,7 @@ object FoliateEngine {
         override suspend fun previous() { submit("previous") }
 
         override fun applyStyle(style: ReaderStyle) {
-            if (this.style == style || closed) return
+            if (this.style == style || closed || !active) return
             this.style = style
             if (ready.isCompleted && !ready.isCancelled) launchOperation { submit("style") }
         }
@@ -599,7 +750,7 @@ object FoliateEngine {
 
         private suspend fun evaluate(script: String) {
             ready.await()
-            withContext(Dispatchers.Main.immediate) { if (!closed) webView.evaluateJavascript(script, null) }
+            withContext(Dispatchers.Main.immediate) { if (!closed && active) webView.evaluateJavascript(script, null) }
         }
 
         override fun close() {

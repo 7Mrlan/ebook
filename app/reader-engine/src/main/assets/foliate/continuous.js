@@ -75,6 +75,7 @@ export class Continuous extends HTMLElement {
     whenIdle() { return Promise.all([this.#queue.idle, this.#fillDone]) }
     async prepareVisible() { await this.#styleReady; await this.#active?.frame.ready }
     get readyForPresentation() { return !!this.#active?.ready }
+    get canRetain() { return !!this.#active?.ready && !this.#queue.busy && !this.#seeking && !this.#compensating }
     get scrollElement() { return this.#viewport }
     get layoutStats() { return { active: this.#active?.index, warming: this.#warming, generation: this.#generation,
         slots: [...this.#slots.values()].map(slot => ({ index: slot.index, ready: slot.ready, mounted: slot.mounted, extent: slot.frame.extent })) } }

@@ -406,3 +406,33 @@ E2独立增量审查发现并修正P2：PageDeck字体B失败后active.ready=fal
 E2修正已由同一独立reviewer复查通过：生产函数抽取验证“失败B→有效C→系统字体”恢复、未ready活页参与、disposed排除、相同CSS去重，未见新增P1/P2；READY单帧仍受anchor/phase/identity与取消保护。E1模拟器左/右/中三次普通点击期间没有turnTiming，进度仍3%，菜单可显隐。最终构建完成后发布E2，再做字体真实渲染、开书与三动画设备计时。
 
 E2最终规定构建通过（2m，159tasks）；13个JS语法、core哈希、diff及APK脚本字节一致核验通过。本地APK30,857,608bytes，SHA256 `a25cdb641a4cc78f8c15e478f310609cfec07ced1df92746a06fdabb97121922`，证书仍是debug（`0f154b53…dd1038`）；不能把它称正式签名包。发布源提交后由GitHub既有main工作流正式签名。独立P2及恢复探针已闭合；开始推送E2，继续授权模拟器复验。
+
+E2发布源`f173297`，合入main仅发布manifest后`ac9884cb70eb09170c02c16bee082e538011441a`已成功推送develop/main。触发既有main push正式构建（https://github.com/7Mrlan/ebook/actions/workflows/android-release.yml），未轮询；现在进行已授权Mac模拟器测量，不把本地debug APK作为远端正式签名成品。
+
+### E3/E4：最近阅读保活与章首小标签兼容（用户新增目标）
+
+用户进一步要求：最近一本回书不出现重建加载；其他书冷开目标≤1s。进程死亡/内存压力需分开记录，不能靠旧截图假页。指定Readest可借鉴，但现有滚动、手势和远跳实测更好，禁止整体换回其renderer。
+
+- [ ] E3设计并实现只保留一份已READY、有准确位置、无在途操作的最近会话；新lease隔离旧UI，源文件/完整style/字体/config/位置不匹配即销毁重开；另书、内存压力、失败、取消和资源所有权需增量独立审查。
+- [x] E4只读样书定位：/tmp/guimi.epub的Chapter_0002.xhtml小标签为p.chapter-head，首行“小”后br再“丑”；出版CSS text-indent:0被native全p{text-indent:2em !important}盖过，精确导致首字右移出色块。全书1401处标签。最小修复去掉缩进规则!important，让明确class/inline优先，普通正文仍用2em；不改出版字号/字体、不改滑动布局。待真实渲染验证。
+- [ ] Readest独立只读研究最新固定main/fork、启动/字体/样式与可借鉴点，保留精确来源及不宜复制的部分。
+
+E2真实Android首个新会话：hostReady748ms、openACK1025ms；字体并行在open979ms加载完成，首个文档894ms，navigation1005ms。当前样本仍未达到完整1s目标，不能用E1不同负载样本声称加速比例。READY后立即提交首个短滑，预备0.1ms/动画121.7ms、成功跨章；该样本rAF最大间隔83.4ms，不能称高帧率。uiautomator dump随后137失败，取数步骤未完成，应用仍运行，不能标为产品崩溃。继续检查设备，证据不抹去。
+
+E3首批已落盘：一个inactive ready FoliateSession由进程槽持有，UI只持原子关闭的ReaderSessionLease；旧UI的异步调用在lease释放时取消，同步更新在Main重新判lease。Source/字体/Configuration/完整style/保存位置参与失效，reuseEpoch防旧开书/旧lease晚到；另格式打开会discard最近槽。NativeBridge用active+eventEpoch隔离旧回调；JS park必须无在途操作/手势且flush后CFI一致，再异步确认可保留。仅从books私有原件和fonts私有UUID导入字体复用，其他源冷开；内存压力/config变化销毁inactive。当前仅源码与编译证据，尚未设备通过。
+
+E3独立审查先后确认并修正三项：清lastSelection避免旧选区跨开书产生批注；resume仍禁输入时重新flush并核CFI，惯性漂移就冷开；resume前后重新核canRetain，不能在异步补偿让flush提前返回时把旧lastLocation当新鲜位置。native异步resume等待期间先持有candidate所有权，取消/300ms超时/旧acquisition都关闭，不丢弃ZIP/WebView。最后一项待复查。
+
+E5根据实测词表阻塞新增独立实现：将静态OpenCC的等长映射编译从设备首开移到Gradle生成assets，运行时只读编译JSON。UTF16等长/首个code unit分桶、长词优先、Characters后Phrases覆盖必须保持；不放弃CFI与字符偏移保护。worker只写脚本、app Gradle和OpenCc，不与E3共享文件写入。
+
+E3最后新增独立retentionEpoch，配置/压力失效不仅清槽，也让await中的candidate与早先active lease无法重新入槽；不同于开书reuseEpoch，不会让普通冷开因内存通知无声取消。该P2已独立复核闭合，目前E3无未处理P1/P2；仍待真实设备早关快开/复用/惯性位置/样式失效。
+
+Readest研究固定来源：main `f1e1836d019b94061e7363a54bf27ea65a54c358`，其Foliate fork仍为 `4735e67932578d4f3510276412a1a196d482d66b`，并非更换到未知更新内核。可借鉴原生结构预取、低specificity默认样式、精确ZIP路径补漏；本项目已有pending去重/有界raw预取与更完整generation资源图，不复制其renderer/先fallback后字体重排/开书前全量nav。其BookDoc复用仍重建view，不能称现成零加载会话。来源：[document.ts](https://github.com/readest/readest/blob/f1e1836d019b94061e7363a54bf27ea65a54c358/apps/readest-app/src/libs/document.ts#L612)、[style.ts](https://github.com/readest/readest/blob/f1e1836d019b94061e7363a54bf27ea65a54c358/apps/readest-app/src/utils/style.ts#L128)、[readerStore.ts](https://github.com/readest/readest/blob/f1e1836d019b94061e7363a54bf27ea65a54c358/apps/readest-app/src/store/readerStore.ts#L152)。本轮优先实测词表与唯一ready会话，不扩做OPF漏列兼容功能。
+
+E5实现者交付：ST52224映射/5100桶、TS3566映射/3070桶，与独立Java旧逻辑全字典一致；UTF16/补充平面/覆盖/真实短句通过；Gradle生成、debug/release mergeAssets、增量UP-TO-DATE与脚本变更失效通过。实际压缩资产估算约多52,898bytes，无新运行库，未冒充实际APK/真机耗时。另一reviewer正在只审三文件增量。
+
+为已授权Mac模拟器的真实DOM/样式/生命周期验收，Application仅在FLAG_DEBUGGABLE时启用WebView调试；正式Release仍不开放调试。后续使用debug APK保留数据作设备验证，其计时需与正式Release测量分开，不拿debug速度承诺正式性能。
+
+E3/E4/E5发布候选收口：E3独立审查四类新增边界（旧选区、惯性CFI、补偿中新鲜度、失效期间resume）均修正复查；E5另一reviewer全字典/UTF16/生成任务依赖/资产失败与许可证复核，无剩余P1/P2。规定compileDebugKotlin/lintVitalRelease/assembleRelease加本轮诊断assembleDebug通过（2m19s，221tasks）。13个JS语法、8个core哈希、两APK关键脚本/UPSTREAM/编译字典字节一致、四原txt未打包、NOTICE/license保留与diff检查通过。
+
+实际Release APK30,927,246bytes，SHA256 `ece69bd34db9aec1d67e056ec87ac21d67f8a64b23a22c220a768153923a4c2f`；本地version2.0.5/code46、debug签名，manifest未开放debuggable。诊断Debug APK141,648,103bytes，仅用于本地DOM/生命周期观察。远端正式包仍由main既有工作流递增版本并正式签名，本地APK不冒称远端成品。准备推送后继续设备验收。

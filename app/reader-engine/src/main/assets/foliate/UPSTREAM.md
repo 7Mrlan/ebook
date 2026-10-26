@@ -17,6 +17,8 @@ Local patches to preserve during upstream updates:
 
 Upgrade checks must cover listener lifecycle, Blob load/unload ownership, canonical URI/CFI contracts, pre-layout style insertion, font completion, touch cancellation/click order/RTL projection and fixed-layout location reporting. Read `docs/performance/2026-10-26-foliate-remediation.md` in the repository for implementation evidence and outstanding device acceptance. The continuous window and adjacency principles were researched against Readest fork `4735e67932578d4f3510276412a1a196d482d66b`; its large paginator/chunker was not copied wholesale. Do not infer performance from these hashes.
 
+Recent-reader reuse retains at most one quiescent live rendition behind a fresh UI lease. Host park/resume must validate readiness and the exact persisted CFI on both boundaries; scrolling compensation, stale callbacks, configuration changes and memory pressure invalidate reuse. A cached metadata object alone is not a ready rendition.
+
 SHA-256 of current core files at the remediation checkpoint:
 
 - `view.js`: `e96f1e472f751dd99d6472076fedbc487672756dc2cc0e8b78b70670841c05ba`

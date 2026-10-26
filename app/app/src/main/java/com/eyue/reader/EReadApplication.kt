@@ -22,6 +22,9 @@ class EReadApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
         // The open-snapshot mechanism is gone; old captures are dead weight on disk and used to be
         // counted against each book's storage. One silent sweep, best effort, off the main thread.
         Thread {
