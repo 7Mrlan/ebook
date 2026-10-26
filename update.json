@@ -1,7 +1,7 @@
 {
-  "versionCode": 52,
-  "versionName": "2.0.5+build.52",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.5+build.52",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.5+build.52/ERead-2.0.5+build.52-release.apk",
-  "changelog": "本次代码更新：\n\n- Merge remote-tracking branch 'origin/main' into develop\n- fix(reader): preserve touch ownership across live page transitions\n- feat(reader): continuous cross-chapter scrolling and live page-turn effects\n- fix(reader): give Foliate sole ownership of touch navigation\n- fix(reader): preserve legacy chapter identity across Foliate boundaries\n- fix(reader): acknowledge stable Foliate operations by request identity\n- perf(reader): load EPUB entries through session-owned ZIP resources\n- fix(reader): normalize EPUB structure and anchor compatibility\n- feat(ui): 顶栏图标按设计稿重绘 + 书架列表滑杆式排版\n- docs(perf): 修正文档自相矛盾——旧「未修」清单与第二轮处置并存；补上 WebViews=2 的真正答案\n- feat(shelf): 首页移除最近阅读，书架列表行去图标改长按呼出\n- perf(reader): 六项审查待办落地与流式方案否决记录\n- perf(reader): foliate 引擎实测与对抗性审查修复\n- feat(reader): EPUB 简繁转换 + 设备端修好整条排版链路\n- refactor(reader): 用 foliate-js 替换 Readium 渲染 EPUB\n- chore(ui): 保存主题与封面在途改动\n- docs(research): EPUB 渲染引擎替代调研与 foliate-js 实测\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
+  "versionCode": 53,
+  "versionName": "2.0.5+build.53",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.5+build.53",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.5+build.53/ERead-2.0.5+build.53-release.apk",
+  "changelog": "本次代码更新：\n\n- Merge remote-tracking branch 'origin/main' into develop\n- fix(reader): reserve ordinary taps for menus and profile first presentation\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
