@@ -1,7 +1,7 @@
 {
-  "versionCode": 56,
-  "versionName": "2.0.5+build.56",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.5+build.56",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.5+build.56/ERead-2.0.5+build.56-release.apk",
-  "changelog": "本次代码更新：\n\n- Merge remote-tracking branch 'origin/main' into develop\n- fix(reader): restore retained pages after attachment and bound CFI targets\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
+  "versionCode": 57,
+  "versionName": "2.0.5+build.57",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.5+build.57",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.5+build.57/ERead-2.0.5+build.57-release.apk",
+  "changelog": "本次代码更新：\n\n- Merge remote-tracking branch 'origin/main' into develop\n- perf(reader): materialize publication anchors on demand and defer TTS startup\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
