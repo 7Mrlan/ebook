@@ -602,3 +602,5 @@ E10设备专项发现并纠正：首次固定sheet把fillMaxHeight(.5f)放ModalB
 最后保护参数合入后的规定三项再次全部通过（2m20s，160 tasks / 21 executed）。最终交付本地APK 31,406,162bytes，SHA256 `5752903f7b694174922f5ed60e6fc5378991d89cf0a39150780b7229b079e463`，签名仍为上文debug证书；assets/foliate/host.js逐字节等于最终冻结源码。以上条目替代前面中间包hash，远端正式包独立由CI签名。
 
 E10交付源码提交 `dea8b79`。本轮仅合回origin/main的build58发布清单（update.json、release/update.json），不引入其他分支源码。规定检查/最后APK见上述最终条目，首次其他书≤1s和手机帧级无闪仍未宣称达标。设备已关闭阅读、保留书库数据，恢复SCROLL/DIRECT及动画倍率原值0，移除自用ADB 58441转发与设备XML，关闭本任务模拟器；临时UI/DOM/截图与构建日志在汇总证据后清理，不提交探针/夹具/design文件。推送develop/main后由既有main工作流正式打包，不重复手动dispatch、不持续监听Actions。
+
+E10推送结果（2026-10-27）：远端已接受develop/main至 `4a6d0ad`，源码修复为 `dea8b79`；main变更满足Android Release触发条件。未查询/轮询该Actions运行结果，未冒称正式APK已生成。本条纯文档补记不另触发打包。
