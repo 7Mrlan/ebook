@@ -546,3 +546,11 @@ OpenCC补丁已另行独立增量复审：两个实际APK的完整native映射�
 上游对照补充：当前DocumentImporter.importEpub只检查Foliate metadata并建立章节href/朗读占位路径，上游v1.11.10则在导入时落实完整章节HTML、样式与正文。因此后续可借鉴的重点是持久化稳定出版物结构/资源准备结果，保持当前引擎的原始章节、CFI和出版方排版语义；不是直接把上游章节渲染器替换进来。避免只见旧epubLazyChapters同名残留函数，就误认当前生产导入也做了同等准备。
 
 最后补验上下翻页模式8次物理滑动，正文就绪、PID4361未变；恢复阅读模式SCROLL与效果DIRECT。本轮该PID日志FATAL EXCEPTION / StringIndexOutOfBoundsException / FileNotFoundException / ANR标记均为0。统一等待层实际UI语义为“正在打开书籍”，不再出现旧“正在排版0%”；快速打开不强制停留。模拟器未覆盖所有调度交错，用户Xiaomi实机复验仍待完成。
+
+#### 本轮交付
+
+源码修复提交 `a60dae6`，`aff5a86`只合回远端build57发布清单（update.json与release/update.json），没有引入其他分支源码变动。最终APK再做《诡秘之主》第87章仿宋→悠哉两次真实UI换装，截图核对正文与白色红祭司标签均正常，当前章及CFI保留；该项在此前6次验证之外额外完成。固定版式排除未使用字体等待由独立状态探针验证，未另造设备样书声称实测。
+
+本轮推送目标为origin/develop与origin/main，main的Android Release工作流自动正式签名打包；不持续监听Actions，不把触发工作流写成远端APK已产出。正式签名证书继续由CI既有SHA256门禁强制验证。首次其他书≤1s尚未完成，E9稳定出版物结构准备/导入持久化仍为下一阶段，未改输入/跨章滚动/远跳实现。
+
+模拟器原始截图、UI XML、临时探针与本轮日志在提取上述证据后清理；阅读模式恢复SCROLL、效果DIRECT，动画倍率恢复原值0，关闭本任务启动的模拟器，移除自用ADB转发与设备XML。设备书库与导入内容保留。用户手机验收仍待新版复测，尤其示例书疯狂seek/切模式与两种自定义字体换装。
