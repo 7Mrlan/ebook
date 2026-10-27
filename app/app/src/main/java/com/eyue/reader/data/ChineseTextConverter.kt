@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /** Offline OpenCC dictionaries; conversion affects display only, never the stored book. */
 internal class ChineseTextConverter private constructor(
@@ -91,15 +92,12 @@ internal class ChineseTextConverter private constructor(
                 lock.withLock {
                     loaded.getOrPut(mode) {
                         val prefix = if (mode == ChineseConversion.SIMPLIFIED) "TS" else "ST"
-                        val values = HashMap<String, String>()
-                        listOf("Characters", "Phrases").forEach { suffix ->
-                            context.assets.open("opencc/$prefix$suffix.txt").bufferedReader().useLines { lines ->
-                                lines.filter { it.isNotBlank() && !it.startsWith('#') }.forEach { line ->
-                                    val parts = line.split('\t', limit = 2)
-                                    if (parts.size == 2) values[parts[0]] = parts[1].substringBefore(' ')
-                                }
-                            }
-                        }
+                        // Native conversion retains length-changing mappings and owns source/display
+                        // offset maps; the separate JS asset intentionally contains equal lengths only.
+                        val compiled = JSONObject(context.assets.open("opencc/native/$prefix.json")
+                            .bufferedReader().use { it.readText() })
+                        val values = HashMap<String, String>(compiled.length())
+                        compiled.keys().forEach { source -> values[source] = compiled.getString(source) }
                         ChineseTextConverter(values, values.keys.groupBy { it[0] }.mapValues { (_, keys) ->
                             keys.map { it.length }.distinct().sortedDescending().toIntArray()
                         })

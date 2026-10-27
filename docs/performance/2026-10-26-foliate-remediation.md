@@ -508,3 +508,41 @@ E8独立只读复审无P1/P2：结果确实仅目录消费，离开组合会取�
 已核实正式build57标签对应source `a88625c`，历史run40363341492完成且无mapping artifact。当前本地mapping id不同，不能冒称精确符号化；相同ReaderScreen源码的候选映射kx2.r0→readerPageText(1598)、gw2→restore coroutine，与substring 0..434对空text的源码吻合。并将补上后续CI mapping归档。
 
 用户另报EPUB字体切换：图片/章节标题仍在，内置仿宋/悠哉会导致正文与章首白字持续消失，仅系统字体恢复。该现象覆盖了前述“小丑初始排版正常”结论中的字体切换边界，单独记未解决；不否定原始缩进修复。由独立writer独占模拟器调查真实FontFace/DOM/extent，Root同期只改TXT/加载分支，避免同文件与设备冲突。E9启动包尚未编码，暂让位于这两项正确性修复。
+
+#### U-TXT-02 / U-FONT-03 实施与增量复审（2026-10-27）
+
+TXT 根因已收敛：章节驻留窗口回收正文后仍保留分页区间，而恢复协程混用了新 document 与旧 composition 的 currentText/currentPages；翻页退出动画也可能比章节正文驻留更长。新增 ReaderPageSource 绑定同一驻留文档的正文、页区间、章节与样式，恢复前后检查 owner/generation/navigation/source identity；退出动画仅持有自身已就绪不可变页源，退出即释放，不以 substring 截断伪造成功。常规/模式准备任务增加导航 token 防过期。独立增量复审发现同章连续 seek 会取消旧任务却不重启：两个准备 effect 增加 restoreRequest key，准备产物自身不再递增该 token，避免自重启。正常页码、正文页表与 reflowing 变更已足以唤醒恢复任务。
+
+所有格式正常等待态统一到既有 ReaderLoadingSkeleton 风吹书页组件，保留纸色/边距/禁动画/墨水屏行为，不增加最低等待时间；错误仍明确显示并可退出。移除无显示用途的旧排版百分比与逐批主线程更新。
+
+字体问题已在 Android API36 / WebView133 的《诡秘之主》第87章“要有光”（spine1045）复现：DOM文本、颜色、范围均正常，但加载中的 host-realm FontFace 加入 iframe font set 后永久无字；仅将同一已加载 face 删除重加即可恢复。修复将 requested 与 committed face 分离，预加载保持并行，当前操作 await face.load + ensureCurrent 后才提交。旧文档继续持有上一个已加载字体，过期/失败/关闭不能提交。该修复在模拟器仿宋→悠哉→系统两轮6次切换均显示正文和白色红祭司标签，无JS错误。独立复审另发现固定版式不使用阅读字体，不应被失败字体阻塞；现已对 isFixedLayout 跳过此等待，正在最终核验。
+
+build57的正式R8 mapping未归档，不能宣称完整精确 retrace；后续发布CI补上按版本与source SHA命名的mapping artifact，缺失时报错、保留90天。以上改动正在本轮规定构建与TXT模拟器压力验证，不把历史构建通过标为本轮通过。
+
+#### 上游 v1.11.10 调研结论
+
+参考版本固定为 byonesheart/ERead 的 v1.11.10 / 67613c1bd475cec21210dbc6fc5b8578277eff93。它的导入阶段已经将章节正文、出版方样式与资源索引落盘，开书目标章按需准备；不是让所有书的WebView无限驻留。不同书切换会释放旧会话，活动DOM缓存有界。因此值得借鉴的是把稳定解析结果移到导入事务并复用，以及减少首次目标章的资源串行请求，不能把用户的秒进体验解释成所有章节预排完或假截图。
+
+源码锚点：[导入章节与持久化](https://github.com/byonesheart/ERead/blob/67613c1bd475cec21210dbc6fc5b8578277eff93/app/app/src/main/java/com/eyue/reader/data/DocumentImporter.kt#L463)、[章节文件](https://github.com/byonesheart/ERead/blob/67613c1bd475cec21210dbc6fc5b8578277eff93/app/app/src/main/java/com/eyue/reader/data/LazyChapterContent.kt#L82)。上游还延迟约180ms才显示等待态，但仍等待字体/图片/实际绘制；不能据此声称冷开耗时为0。当前不会抄其全局body字体覆盖，避免再次破坏出版方章首白字；也不替换已被用户验证优秀的滚动、翻页与远跳路径。E9尚未编码，优先完成当前正确性修复。
+
+本轮规定构建（含模拟器所需assembleDebug）成功：compileDebugKotlin、lintVitalRelease、assembleRelease、assembleDebug，2m39s，221 tasks。随后真实API36模拟器打开示例TXT时发现此前E5遗漏：Native ChineseTextConverter仍读取被排除出APK的opencc/STCharacters.txt，开启繁体时直接FileNotFoundException（main, ChineseTextConverter.kt:96）。该新增路径已实际复现，不属于原substring堆栈；正在补生成原生完整词典并修改消费者，保留原生不等长替换/offset mapping，不复用JS仅等长词典。修正后必须重新构建并继续设备验证，本条成功不代表最终补丁构建通过。
+
+原生词典修复完成：生产编译增加opencc/native/ST.json与TS.json，ChineseTextConverter只替换加载入口，算法/缓存/Mutex未变。真实Kotlin临时探针用实际新load加载，对照旧runtime parser全量相等：ST53076、TS4391；逐条比较convert/convertRange文字与forward/reverse数组。保留ST852/TS825条变长映射，辅助平面字符ST1177/TS1150条；覆盖优先级、首候选、CRLF、最长匹配与明确偏移数组均通过。旧编译器缺native资产为负对照，回归断言确实失败。两份JS资产逐字节不变。没有新增永久测试框架或夹具。
+
+最终源码构建：规定三项与assembleDebug再次全部成功（1m18s，221 tasks / 37 executed）。实物Release APK31,389,366bytes，SHA256 `76b59908f1d8a9cd1bfd8b1993db6270320320eefd1296de87211b2563073e5f`，version2.0.5/code46；本地为debug签名，证书 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`，不能冒充远端正式签名包。APK中host.js与本轮源字节一致，native词典ST53076/TS4391条齐全，JS资产SHA与修复前相同（ST78b241ce…8f65，TScd9f25b7…920c），mapping.txt实际存在83,954,439bytes。
+
+API36模拟器（数据保留）本轮已确认示例TXT繁体正文可读，不再因原始词典缺失退出。SCROLL阶段实际发送48次进度点击、8次快速进度拖动，含跨远章及同章相邻位置，PID前后均4361，最终正文与菜单可读；其他模式与转换仍在继续。本轮构建与模拟器同时运行导致宿主CPU争用，不据此评估冷开耗时/FPS。
+
+#### 补记前一轮已完成的 Release 模拟器计时（E8，非本轮新补丁重测）
+
+《诡秘之主》1415章：request→reveal首次1705ms，最近书受控重开3次321/165/210ms；不以engine取得2–36ms替代完整交接。用户已实机确认重开秒进，首次≤1s仍未达标。
+
+三种Foliate动画各24次已接受翻页、各含2次跨章，160ms物理短划后计时，名义配置120/140/260ms按剩余行程折算。DIRECT动画中位112.9ms/P95 159.8ms/最大171.6ms，准备最大0.1ms；PARALLAX中位130.1ms/P95 132.1ms/最大514.9ms，准备最大180.3ms；FOLD中位232.0ms/P95 249.6ms/最大257.3ms，准备最大0.1ms。rAF最大间隔分别149.9/49.9/66.7ms，超过25ms分别4/155、1/177、37/272个间隔。轻折仍有慢帧，不能宣称全程高帧率；PARALLAX最大值包含首次rAF等待。该统计是API36/60Hz软件模拟器、宿主有后台CPU负载，rAF不是GPU呈现帧率，亦不能外推用户手机。此前原始记录未汇总，本次从保存日志重算后补入；本轮字体/原生TXT补丁不能拿这组历史数字当新增验证。
+
+本轮模拟器继续完成：原文/简体/繁体共6次切换；滚动→翻页→上下反复共10次模式切换；翻页的直位移/纸叠视差/轻折各8次物理滑动+12次进度点击，合计24次翻页滑动、36次额外seek。每组结束检查真实UI正文可读、没有停在加载层，PID始终4361。与前阶段合计84次进度点击+8次拖动。此处统计实际发送的物理输入和结束态，不将输入数量冒充每次都被引擎接受的导航次数；精确竞态边界另由源码所有权审查和实际转换探针支撑。
+
+OpenCC补丁已另行独立增量复审：两个实际APK的完整native映射均与旧原始表解析等价，原始txt不进包、NOTICE保留，JS两份与HEAD旧编译器字节一致，无新增可行动问题。字体及TXT的增量审查均已完成，审查额外发现的同章seek卡住与固定版式字体等待问题均已修正。
+
+上游对照补充：当前DocumentImporter.importEpub只检查Foliate metadata并建立章节href/朗读占位路径，上游v1.11.10则在导入时落实完整章节HTML、样式与正文。因此后续可借鉴的重点是持久化稳定出版物结构/资源准备结果，保持当前引擎的原始章节、CFI和出版方排版语义；不是直接把上游章节渲染器替换进来。避免只见旧epubLazyChapters同名残留函数，就误认当前生产导入也做了同等准备。
+
+最后补验上下翻页模式8次物理滑动，正文就绪、PID4361未变；恢复阅读模式SCROLL与效果DIRECT。本轮该PID日志FATAL EXCEPTION / StringIndexOutOfBoundsException / FileNotFoundException / ANR标记均为0。统一等待层实际UI语义为“正在打开书籍”，不再出现旧“正在排版0%”；快速打开不强制停留。模拟器未覆盖所有调度交错，用户Xiaomi实机复验仍待完成。

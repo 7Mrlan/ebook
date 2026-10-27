@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile APK OpenCC assets without changing JavaScript UTF-16 offsets."""
+"""Compile full native OpenCC mappings and JavaScript mappings with stable UTF-16 offsets."""
 
 import argparse
 import json
@@ -47,26 +47,48 @@ def compile_dictionary(source_dir, prefix):
     return serialized.encode("utf-8", errors="backslashreplace") + b"\n"
 
 
+def compile_native_dictionary(source_dir, prefix):
+    entries = {}
+    # Native conversion owns forward/reverse offset maps, so unlike JavaScript it must retain
+    # length-changing replacements. Preserve its Characters -> Phrases overrides and first choice.
+    for suffix in ("Characters", "Phrases"):
+        with (source_dir / f"{prefix}{suffix}.txt").open(
+            encoding="utf-8", errors="replace", newline=None
+        ) as source_file:
+            for raw_line in source_file:
+                line = raw_line.removesuffix("\n")
+                if kotlin_blank(line) or line.startswith("#") or "\t" not in line:
+                    continue
+                source, replacements = line.split("\t", 1)
+                entries[source] = replacements.split(" ", 1)[0]
+    return json.dumps(entries, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8") + b"\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
-    destination = args.output_dir / "opencc" / "compiled"
-    destination.mkdir(parents=True, exist_ok=True)
+    destinations = {
+        "compiled": compile_dictionary,
+        "native": compile_native_dictionary,
+    }
+    for folder in destinations:
+        (args.output_dir / "opencc" / folder).mkdir(parents=True, exist_ok=True)
     staged = []
     try:
         # Stage complete files before publishing. A failed task never packages partial JSON.
         for prefix in ("ST", "TS"):
-            data = compile_dictionary(args.source_dir, prefix)
-            # Stage outside the registered assets root, so even a killed build cannot ship a
-            # temporary partial file. Its sibling location keeps os.replace on one filesystem.
-            with tempfile.NamedTemporaryFile(dir=args.output_dir.parent, prefix=".opencc-", delete=False) as file:
-                staged.append((Path(file.name), destination / f"{prefix}.json"))
-                file.write(data)
-                file.flush()
-                os.fsync(file.fileno())
-            print(f"{prefix}: {len(data)} bytes")
+            for folder, compiler in destinations.items():
+                data = compiler(args.source_dir, prefix)
+                # Stage outside the registered assets root, so even a killed build cannot ship a
+                # temporary partial file. Its sibling location keeps os.replace on one filesystem.
+                with tempfile.NamedTemporaryFile(dir=args.output_dir.parent, prefix=".opencc-", delete=False) as file:
+                    staged.append((Path(file.name), args.output_dir / "opencc" / folder / f"{prefix}.json"))
+                    file.write(data)
+                    file.flush()
+                    os.fsync(file.fileno())
+                print(f"{folder}/{prefix}: {len(data)} bytes")
         for temporary, target in staged:
             os.replace(temporary, target)
     finally:

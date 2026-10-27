@@ -34,20 +34,22 @@ const appliedStyles = new WeakMap()
 const rendererHooks = new WeakSet()
 const fixedInputs = new Map()
 let selectedFont = null
+let requestedFont = null
 const documentFonts = new WeakMap()
 
 function selectFont(style) {
   const url = style.font ? style.fontUrl : null
-  if ((selectedFont?.url ?? null) === (url ?? null)) return
-  // Only the selected face is retained by the host. Retired documents keep their own face until
-  // their bounded renderer slot is released; late loads never install themselves into new docs.
-  selectedFont = url ? { url, face: new FontFace('ERead', `url(${JSON.stringify(url)})`) } : null
-  if (selectedFont) {
-    const font = selectedFont
+  if ((requestedFont?.url ?? null) === (url ?? null)) return requestedFont
+  // Preload the requested face without changing the committed document font. Chromium may
+  // leave glyphs blank when a host-realm face is added to iframe font sets while still loading.
+  requestedFont = url ? { url, face: new FontFace('ERead', `url(${JSON.stringify(url)})`) } : null
+  if (requestedFont) {
+    const font = requestedFont
     font.face.load().then(() => {
-      if (!closed && selectedFont === font) openTiming('font-loaded')
-    }).catch(() => {}) // The visible document's fonts.load remains the authoritative failure gate.
+      if (!closed && requestedFont === font) openTiming('font-loaded')
+    }).catch(() => {}) // The serialized operation awaits this same load and reports its failure.
   }
+  return requestedFont
 }
 function bindFont(doc) {
   if (!doc?.fonts) return
@@ -158,7 +160,12 @@ async function applyOperationStyle(style, operation) {
   const mode = style.conversion ?? 'ORIGINAL'
   const nextDictionary = await loadDictionary(mode)
   ensureCurrent(operation)
-  selectFont(style)
+  const font = view.isFixedLayout ? null : selectFont(style)
+  if (font) await font.face.load()
+  // Only a current operation may publish a fully loaded face. Background/retired documents
+  // keep the previous ready face until this commit; a late load never installs itself.
+  ensureCurrent(operation)
+  selectedFont = font
   const changed = mode !== conversion
   conversion = mode
   dictionary = nextDictionary
@@ -617,6 +624,7 @@ window.eread = {
     if (closed) return
     closed = true
     selectedFont = null
+    requestedFont = null
     clearFixedInputs()
     if (pendingOperation) send('complete', { id: pendingOperation.id, status: 'cancelled' })
     pendingOperation = null
