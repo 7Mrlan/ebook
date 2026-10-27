@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -180,6 +182,21 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val entry = session?.entryIndex(anchor) ?: 0
     val progress = session?.progress(anchor) ?: book.progress
     val chapter = session?.metadata?.readingOrder?.getOrNull(entry)?.title.orEmpty()
+    val progressOutline by key(session) {
+        produceState<EngineReaderOutlineIndex?>(null, session, chrome) {
+            // A closed toolbar has no progress preview. Do not materialize the TOC on the
+            // opening/first-scroll path; build once on demand and retain only this session's labels.
+            if (value != null || !chrome || session == null) return@produceState
+            value = withContext(Dispatchers.Default) {
+                val work = currentCoroutineContext()
+                EngineReaderOutlineIndex.build(session.metadata.entries, session.metadata.readingOrder,
+                    readingOrderIndex = { target -> (target as? ReaderAnchor.Publication)?.let(session::publicationEntryIndex) },
+                    checkActive = { work.ensureActive() })
+            }
+        }
+    }
+    val progressChapter = progressOutline?.labelAtReadingOrder(entry) ?: chapter
+
     val pageLabel = if (book.format == BookFormat.PDF) "${entry + 1} / ${session?.metadata?.readingOrder?.size ?: 1} 页" else "第 ${entry + 1} 章"
     val currentBookmarks = annotations.filter { it.bookId == book.id && it.kind == AnnotationKind.BOOKMARK &&
         it.readerAnchor?.let(ReaderAnchor::decode)?.let { saved -> when {
@@ -197,21 +214,23 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 kind = AnnotationKind.BOOKMARK, readerAnchor = position.encode()))
         }
     }
-    fun navigate(target: ReaderAnchor?) {
-        if (target == null) return
-        chrome = false; panel = null
+    fun navigateWith(action: suspend (ReaderSession) -> Unit) {
+        chrome = false; panel = null; previewEntry = null
         if (speechActive) narrator.pause()
-        // Contents/search/annotation jumps replace the document just like a seek does — the veil
-        // covers the iframe load instead of dead paper, and lifts when the position reports. The
-        // lift below is the second exit: tapping the entry you are already inside fires no anchor
-        // update at all, and without it the veil would ride the timeout instead of dismissing.
         navVeil = true
         operation {
             val current = sessionRef ?: return@operation
+            try {
+                action(current)
+                if (current.rendering == null) delay(400)
+            } finally { navVeil = false }
+        }
+    }
+    fun navigate(target: ReaderAnchor?) {
+        if (target == null) return
+        navigateWith { current ->
             val zoom = (current.location.value as? ReaderAnchor.Pdf)?.zoom
             current.navigate(if (target is ReaderAnchor.Pdf && zoom != null) target.copy(zoom = zoom) else target)
-            if (current.rendering == null) delay(400)
-            navVeil = false
         }
     }
     fun selectedPassage() { operation {
@@ -343,29 +362,18 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 Text("${(progress * 100).toInt()}%", Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 6.dp),
                     color = palette.secondary, style = MaterialTheme.typography.labelSmall)
             }
-            EngineReaderChrome(book.title, chapter, progress, pageLabel, chrome, settings, currentBookmarks.isNotEmpty(), speechActive, playing,
+            EngineReaderChrome(book.title, progressChapter, progress, pageLabel, chrome, settings, currentBookmarks.isNotEmpty(), speechActive, playing,
                 ::closeReader, ::toggleBookmark, { onSettings(settings.copy(nightMode = !settings.nightMode)) }, { openPanel("search") },
                 ::openPanel, { if (speechActive) pauseSpeech() else startSpeech() }, ::pauseSpeech, ::stopSpeech, onSpeechSettings,
                 { navigate(session?.metadata?.readingOrder?.getOrNull(entry - 1)?.anchor) },
                 { navigate(session?.metadata?.readingOrder?.getOrNull(entry + 1)?.anchor) },
-                { fraction ->
-                    chrome = false; if (speechActive) narrator.pause()
-                    previewEntry = null
-                    navVeil = true
-                    // Second veil exit: dragging back onto the exact current position reports no
-                    // new anchor, so the lift cannot rely on the position flow alone.
-                    operation {
-                        val current = sessionRef ?: return@operation
-                        current.seek(fraction.toDouble())
-                        if (current.rendering == null) delay(400)
-                        navVeil = false
-                    }
+                { fraction -> navigateWith { it.seek(fraction.toDouble()) }
                 }, onSettings,
-                previewChapter = previewEntry?.let { session?.metadata?.readingOrder?.getOrNull(it)?.title },
+                previewChapter = previewEntry?.let { progressOutline?.labelAtReadingOrder(it) ?: session?.metadata?.readingOrder?.getOrNull(it)?.title },
                 previewLabel = previewEntry?.let { "第 ${it + 1} 章" },
                 onPreview = { fraction -> previewEntry = sessionRef?.progressEntry(fraction.toDouble()) })
             ReaderNavVeil(if (rendering != null) rendering.phase == ReaderRenderState.Phase.UPDATING &&
-                rendering.operation != "next" && rendering.operation != "previous" else navVeil, background, foreground)
+                rendering.operation != "next" && rendering.operation != "previous" && !rendering.contentPreserved else navVeil, background, foreground)
             if (rendering?.phase == ReaderRenderState.Phase.FAILED) {
                 Surface(Modifier.fillMaxSize(), color = background) {
                     Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center,
@@ -382,13 +390,20 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = if (chrome) 210.dp else 24.dp))
         }
     }
+    // Constrain the content, not the modal's anchor modifier: the latter can measure
+    // full-window anchors for a half-height surface and place it at the top of the screen.
+    val interfaceContentHeight = with(LocalDensity.current) {
+        (LocalWindowInfo.current.containerSize.height.toDp() * .5f - 48.dp).coerceAtLeast(1.dp)
+    }
     if (panel != null && panel != "fonts") ModalBottomSheet(onDismissRequest = { panel = null }, containerColor = colors.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = panel == "interface"),
+        sheetGesturesEnabled = panel != "interface",
         shape = appShape(24.dp)) {
         when (panel) {
-            "interface" -> ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
+            "interface" -> Box(Modifier.fillMaxWidth().height(interfaceContentHeight)) { ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
                 onSettings, onImportFont, onImportBackground, { panel = "fonts" }, fontSelection,
                 layoutControls = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true,
-                backgroundImageAvailable = book.format != BookFormat.PDF)
+                backgroundImageAvailable = book.format != BookFormat.PDF) }
             "preferences" -> ReaderPreferencesPanel(settings, onSettings, onResetDefaults,
                 sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true)
             "contents" -> EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,

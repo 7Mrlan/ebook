@@ -4,6 +4,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,41 +22,36 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-private data class EngineContentsRow(val entry: ReaderEntry, val depth: Int, val href: String?, val chapter: Int)
-
 @Composable
 internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, book: Book,
     onGenerate: ((Set<Int>) -> Unit)?, busy: Boolean, generation: AiSpeechBatchProgress?,
     onCancel: (() -> Unit)?, cache: ReaderSpeechCacheStatus, onNavigate: (ReaderAnchor) -> Unit) {
     val chapters = book.chapters
-    val rows by key(session, chapters) {
-        produceState<List<EngineContentsRow>>(emptyList(), session, chapters) {
+    val outline by key(session, chapters) {
+        produceState(EngineReaderOutlineIndex.build(emptyList(), emptyList()), session, chapters) {
             // Opening the panel may materialize a large lazy TOC. Keep its anchor construction
             // and href decoding off the UI thread; a new session gets a separate empty state.
-            val flattened = withContext(Dispatchers.IO) {
+            val index = withContext(Dispatchers.IO) {
                 val context = currentCoroutineContext()
-                buildList<EngineContentsRow> {
-                    fun flatten(entries: List<ReaderEntry>, depth: Int) {
-                        for (index in entries.indices) {
-                            context.ensureActive()
-                            val entry = entries[index]
-                            val href = entry.anchor.publicationHref()
-                            val chapter = when (val target = entry.anchor) {
-                                is ReaderAnchor.Publication -> {
-                                    val indexed = session?.takeIf { it.metadata.readingOrder.size == chapters.size }?.publicationEntryIndex(target)
-                                    indexed ?: chapters.indexOfFirst { it.publicationHref?.substringBefore('#')?.removePrefix("/") == href }
-                                }
-                                else -> -1
-                            }
-                            add(EngineContentsRow(entry, depth, href, chapter))
-                            flatten(entry.children, (depth + 1).coerceAtMost(8))
-                        }
+                context.ensureActive()
+                val chapterByHref = buildMap {
+                    chapters.forEachIndexed { chapter, item ->
+                        item.publicationHref?.substringBefore('#')?.removePrefix("/")?.let { putIfAbsent(it, chapter) }
                     }
-                    flatten(session?.metadata?.entries.orEmpty(), 0)
                 }
+                EngineReaderOutlineIndex.build(
+                    entries = session?.metadata?.entries.orEmpty(),
+                    readingOrder = session?.metadata?.readingOrder.orEmpty(),
+                    chapterByHref = chapterByHref,
+                    readingOrderIndex = { anchor ->
+                        val publication = anchor as? ReaderAnchor.Publication
+                        publication?.let { session?.publicationEntryIndex(it) }
+                    },
+                    checkActive = { context.ensureActive() },
+                )
             }
             currentCoroutineContext().ensureActive()
-            value = flattened
+            value = index
         }
     }
     var selected by remember(book.id) { mutableStateOf<Set<Int>>(emptySet()) }
@@ -82,27 +82,51 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
         }
     }
     val currentHref = session?.metadata?.readingOrder?.getOrNull(currentEntry)?.anchor.publicationHref()
-    fun isCurrent(row: EngineContentsRow): Boolean = when (val anchor = row.entry.anchor) {
-        is ReaderAnchor.Pdf -> anchor.page == currentEntry
-        else -> currentHref != null && row.href == currentHref
+    val currentNode = remember(outline, currentHref, currentEntry) {
+        val pdfMatch = outline.nodes.indexOfFirst { (it.entry.anchor as? ReaderAnchor.Pdf)?.page == currentEntry }
+        if (pdfMatch >= 0) pdfMatch else outline.deepestMatch(currentHref)
+    }
+    var expandedGroups by remember(session) { mutableStateOf<Set<String>>(emptySet()) }
+    var pendingCurrentScroll by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session, outline.nodes, currentNode) {
+        if (outline.nodes.isNotEmpty() && currentNode >= 0) {
+            expandedGroups = expandedGroups + outline.ancestors(currentNode)
+            pendingCurrentScroll = true
+        }
+    }
+    val visibleRows = remember(outline, expandedGroups) { visibleEngineOutlineNodes(outline.nodes, expandedGroups) }
+    val visibleCurrentRow = remember(visibleRows, currentNode) {
+        val currentKey = outline.nodes.getOrNull(currentNode)?.key ?: return@remember -1
+        visibleRows.indexOfFirst { it.key == currentKey }.takeIf { it >= 0 } ?: run {
+            val parentKeys = outline.ancestors(currentNode)
+            visibleRows.indexOfLast { it.key in parentKeys }
+        }
     }
     // Open at the chapter the reader is actually in: a 1415-entry TOC starting at the cover is a
     // dead end — the user asked "where am I", and the answer must be visible without scrolling.
     // Exact anchor match only; a fuzzy prefix fallback would match every sibling chapter under
     // the same directory and land the list on a wrong row, so no match means no jump.
-    val currentRow = remember(rows, currentHref, currentEntry) {
-        rows.indexOfFirst(::isCurrent).takeIf { it >= 0 } ?: -1
-    }
     val listState = rememberLazyListState()
-    LaunchedEffect(currentRow, rows.size) {
-        if (currentRow >= 0 && rows.isNotEmpty()) listState.scrollToItem(currentRow.coerceAtMost(rows.size - 1))
+    LaunchedEffect(pendingCurrentScroll, visibleRows, currentNode) {
+        // Expanding another part must not pull the user back to the reading chapter.
+        // Automatic scrolling belongs only to a newly opened/current-changed outline.
+        if (pendingCurrentScroll && visibleRows.getOrNull(visibleCurrentRow)?.key == outline.nodes.getOrNull(currentNode)?.key) {
+            listState.scrollToItem(visibleCurrentRow)
+            pendingCurrentScroll = false
+        }
     }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 500.dp), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
-        items(rows) { row ->
+        items(visibleRows, key = { it.key }) { row ->
             val chapter = row.chapter
-            val isCurrent = isCurrent(row)
-            Row(Modifier.fillMaxWidth().padding(start = (12 + row.depth * 14).dp, end = 12.dp).heightIn(min = 44.dp),
+            val isCurrent = visibleRows.getOrNull(visibleCurrentRow)?.key == row.key
+            Row(Modifier.fillMaxWidth().padding(start = (12 + row.depth.coerceAtMost(8) * 14).dp, end = 12.dp).heightIn(min = 44.dp),
                 verticalAlignment = Alignment.CenterVertically) {
+                if (row.hasChildren) IconButton(onClick = {
+                    expandedGroups = if (row.key in expandedGroups) expandedGroups - row.key else expandedGroups + row.key
+                }, modifier = Modifier.size(48.dp).semantics {
+                    contentDescription = "${if (row.key in expandedGroups) "收起" else "展开"}${row.entry.title}"
+                }) { Icon(if (row.key in expandedGroups) Icons.Filled.ExpandMore else Icons.Filled.ChevronRight, null) }
+                else Spacer(Modifier.width(48.dp))
                 if (pickMode && onGenerate != null && chapter >= 0)
                     Checkbox(chapter in selected, { checked -> selected = if (checked) selected + chapter else selected - chapter })
                 TextButton(onClick = { onNavigate(row.entry.anchor) }, modifier = Modifier.weight(1f),

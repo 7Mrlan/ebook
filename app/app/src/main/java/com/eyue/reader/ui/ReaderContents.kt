@@ -7,10 +7,10 @@ internal data class ReaderContentsEntry(val key: String, val title: String, val 
     val startPage: Int, val endPage: Int, val depth: Int, val parentKey: String? = null,
     val groupChapters: Set<Int> = setOf(chapter))
 
-private val numberedContentsTitle = Regex("^第[ \\t\\u3000]*[零〇一二三四五六七八九十百千万两0-9]{1,12}[ \\t\\u3000]*(小节|卷|章|节)(?=$|[ \\t\\u3000:：、.．—-])[^\\r\\n。；;！？!?]{0,60}$")
+private val numberedContentsTitle = Regex("^第[ \\t\\u3000]*[零〇一二三四五六七八九十百千万两0-9]{1,12}[ \\t\\u3000]*(小节|部|卷|章|节)(?=$|[ \\t\\u3000:：、.．—-])[^\\r\\n。；;！？!?]{0,60}$")
 
 private fun contentsTitleLevel(title: String): Int? = numberedContentsTitle.matchEntire(title.trim())?.let { match ->
-    when (match.groupValues[1]) { "卷" -> 0; "章" -> 1; else -> 2 }
+    when (match.groupValues[1]) { "部", "卷" -> 0; "章" -> 1; else -> 2 }
 }
 
 private fun Chapter.contentsParent(): String? = tocParentTitle?.trim()?.takeIf { it.isNotEmpty() && it != title.trim() }
@@ -156,3 +156,15 @@ internal fun readerSearchLocationIndex(chapters: List<Chapter>): ReaderSearchLoc
 
 internal fun readerSearchLocationLabel(chapters: List<Chapter>, chapter: Int, page: Int): String =
     readerSearchLocationIndex(chapters).label(chapter, page)
+
+/** Labels are built on demand for chrome, without changing physical chapter/seek coordinates. */
+internal fun readerContentsBreadcrumbs(chapters: List<Chapter>): List<String> {
+    val entries = readerContentsEntries(chapters, hierarchical = true)
+    val byKey = entries.associateBy { it.key }
+    val labels = chapters.map { it.title }.toMutableList()
+    for (entry in entries) if (entry.key == chapters[entry.chapter].id) {
+        labels[entry.chapter] = generateSequence(entry) { it.parentKey?.let(byKey::get) }
+            .toList().asReversed().joinToString(" / ") { it.title }
+    }
+    return labels
+}

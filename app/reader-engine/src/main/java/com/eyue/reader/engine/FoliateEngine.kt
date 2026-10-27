@@ -303,6 +303,9 @@ object FoliateEngine {
         private var retainedReady = false
         private var resumeAnchor: ReaderAnchor.Publication? = null
         @Volatile private var style = initialStyle
+        // Only the latest successful ACK owns this presentation fact. Desired settings can
+        // already name a different flow while the old rendition is still on screen.
+        private var presentedScroll: Boolean? = null
         @Volatile private var lastSelection: ReaderSelection? = null
         private var decorations: List<ReaderDecoration> = emptyList()
 
@@ -648,8 +651,13 @@ object FoliateEngine {
                 latestRequest = id
                 val request = Pending(CompletableDeferred(), style, kind, android.os.SystemClock.uptimeMillis(), desiredNavigation)
                 requests[id] = request
+                val previousPresentation = renderState.value
+                val surfaceRetained = previousPresentation.phase == ReaderRenderState.Phase.READY ||
+                    previousPresentation.phase == ReaderRenderState.Phase.UPDATING && previousPresentation.contentPreserved
                 renderState.value = ReaderRenderState(if (kind == "open" || kind == "resume") ReaderRenderState.Phase.OPENING
-                    else ReaderRenderState.Phase.UPDATING, id, operation = kind)
+                    else ReaderRenderState.Phase.UPDATING, id, operation = kind,
+                    contentPreserved = surfaceRetained && (kind == "navigate" || kind == "style") &&
+                        !metadata.fixedLayout && presentedScroll == request.style.scroll)
                 // Once accepted, the session owns the ACK and deadline. A speech/follow caller may
                 // stop awaiting without orphaning UPDATING; closing the session still cancels all work.
                 scope.launch {
@@ -703,6 +711,7 @@ object FoliateEngine {
             if (location == null) { failCurrent("排版未返回有效位置"); return }
             if (!publish(location)) { failCurrent("排版返回的位置与当前 EPUB 不一致，原位置已保留"); return }
             desiredNavigation = null
+            presentedScroll = request.style.scroll
             renderState.value = ReaderRenderState(ReaderRenderState.Phase.READY, id)
             perfSince("${request.kind}#$id->stable", request.startedAt)
             val first = !ready.isCompleted

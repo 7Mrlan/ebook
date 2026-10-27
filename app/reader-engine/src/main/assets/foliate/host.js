@@ -29,6 +29,8 @@ let decorations = []
 let archiveLoader = null
 const transformedBooks = new WeakSet()
 const attached = new WeakSet()
+const sourceTextByDocument = new WeakMap()
+const appliedConversionByDocument = new WeakMap()
 const paintedDocuments = new WeakMap()
 const appliedStyles = new WeakMap()
 const rendererHooks = new WeakSet()
@@ -76,16 +78,18 @@ async function loadDictionary(mode) {
   return dictionaries.get(mode)
 }
 
-function convertText(value) {
-  if (!dictionary) return value
+function convertText(value, sourceDictionary = dictionary) {
+  if (!sourceDictionary) return value
   let result = ''
   for (let i = 0; i < value.length;) {
-    const bucket = dictionary[value.charAt(i)]
+    const bucket = sourceDictionary[value.charAt(i)]
     let replacement = null
     let consumed = 1
     if (bucket) {
       for (const pair of bucket) {
-        if (value.startsWith(pair[0], i)) { replacement = pair[1]; consumed = pair[0].length; break }
+        if (pair[0].length === pair[1].length && value.startsWith(pair[0], i)) {
+          replacement = pair[1]; consumed = pair[0].length; break
+        }
       }
     }
     result += replacement === null ? value.charAt(i) : replacement
@@ -94,46 +98,71 @@ function convertText(value) {
   return result
 }
 
-/**
- * 在 HTML 字符串阶段转换，而不是入库后改 DOM：foliate 的分页发生在资源加载之后，
- * 只有在这之前换掉文本，第一次排版用的就是目标字形，不会出现「先按原文分页再跳一下」。
- * 整段（而非单个文本节点）转换是为了保住「头发 → 頭髮」这类跨内联标签的词组匹配。
- */
-function convertHtml(html) {
-  let doc
-  try {
-    doc = new DOMParser().parseFromString(html, 'application/xhtml+xml')
-    if (doc.querySelector('parsererror')) doc = null
-  } catch (_) { doc = null }
-  if (!doc) {
-    try { doc = new DOMParser().parseFromString(html, 'text/html') } catch (_) { return html }
-  }
-  const root = doc.body ?? doc.documentElement
-  if (!root) return html
-
+function sourceTextGroups(doc) {
+  const root = doc?.body ?? doc?.documentElement
+  if (!root) return []
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const groups = []
   let node
   while ((node = walker.nextNode())) {
     const parent = node.parentElement
-    if (!parent || parent.closest('script,style,head,title')) continue
+    if (!parent || parent.closest('script,style,head,title,#eread-decoration,#eread-overlays,[data-eread-generated]')) continue
     const block = parent.closest('p,h1,h2,h3,h4,h5,h6,li,blockquote,figcaption,dt,dd,div,section,article,body')
     const last = groups[groups.length - 1]
-    if (!last || last.block !== block) groups.push({ block, nodes: [node] })
+    if (!last || last.block !== block) groups.push({ block, nodes: [node], source: node.nodeValue })
     else last.nodes.push(node)
   }
-  for (const group of groups) {
-    const source = group.nodes.map(textNode => textNode.nodeValue).join('')
-    const converted = convertText(source)
-    if (converted === source) continue
+  for (const group of groups) if (group.nodes.length > 1)
+    group.source = group.nodes.map(textNode => textNode.nodeValue).join('')
+  return groups
+}
+
+function prepareDocumentText(doc, nextDictionary) {
+  let groups = sourceTextByDocument.get(doc)
+  if (!groups) {
+    groups = sourceTextGroups(doc)
+    sourceTextByDocument.set(doc, groups)
+  }
+  return groups.map(group => {
+    const converted = convertText(group.source, nextDictionary)
+    if (converted.length !== group.source.length) throw new Error('简繁转换改变字符偏移')
     let offset = 0
+    const values = []
     for (const textNode of group.nodes) {
       const length = textNode.nodeValue.length
-      textNode.nodeValue = converted.slice(offset, offset + length)
+      values.push(converted.slice(offset, offset + length))
       offset += length
     }
+    return { nodes: group.nodes, values }
+  })
+}
+
+function commitDocumentText(plans) {
+  for (const { nodes, values } of plans) nodes.forEach((node, index) => { node.nodeValue = values[index] })
+}
+
+function loadedDocuments() {
+  return view.renderer?.getLoadedDocuments?.() ?? (view.renderer?.getContents?.() ?? []).map(content => content.doc)
+}
+
+function applyDocumentConversion(doc, mode, nextDictionary) {
+  if (!doc || appliedConversionByDocument.get(doc) === mode) return false
+  if (nextDictionary || sourceTextByDocument.has(doc))
+    commitDocumentText(prepareDocumentText(doc, nextDictionary))
+  appliedConversionByDocument.set(doc, mode)
+  return true
+}
+
+function prepareLoadedText(nextDictionary, nextMode) {
+  return loadedDocuments().filter(doc => doc && appliedConversionByDocument.get(doc) !== nextMode)
+    .map(doc => ({ doc, plans: prepareDocumentText(doc, nextDictionary) }))
+}
+
+function commitLoadedText(documents, mode) {
+  for (const { doc, plans } of documents) {
+    commitDocumentText(plans)
+    appliedConversionByDocument.set(doc, mode)
   }
-  return new XMLSerializer().serializeToString(doc)
 }
 
 function installTransform() {
@@ -149,8 +178,6 @@ function installTransform() {
         .replace(/(\d*\.?\d+)vh/gi, (_, value) => parseFloat(value) * window.innerHeight / 100 + 'px'))
       return
     }
-    if (conversion === 'ORIGINAL' || !dictionary || !/xhtml|html/i.test(String(detail.type ?? ''))) return
-    detail.data = Promise.resolve(detail.data).then(data => typeof data === 'string' ? convertHtml(data) : data)
   })
 }
 
@@ -165,51 +192,87 @@ async function applyOperationStyle(style, operation) {
   // Only a current operation may publish a fully loaded face. Background/retired documents
   // keep the previous ready face until this commit; a late load never installs itself.
   ensureCurrent(operation)
-  selectedFont = font
   const changed = mode !== conversion
-  conversion = mode
-  dictionary = nextDictionary
-  styleCss = style.css ?? ''
-  currentScroll = !!style.scroll
-  const flowChanged = !view.isFixedLayout && view.renderer && view.renderer.getAttribute('flow') !== (currentScroll ? 'scrolled' : 'paginated')
-  if ((changed || flowChanged) && view.book) {
-    const book = view.book
-    clearFixedInputs()
-    view.close()
-    if (changed) { book.clearCache?.(); archiveLoader?.clear() }
-    await view.open(book, { flow: currentScroll ? 'scrolled' : 'paginated' })
-    ensureCurrent(operation)
-    installTransform()
-  }
-  const renderer = view.renderer
-  if (renderer) {
-    renderer.inputEnabled = false
-    if (!rendererHooks.has(renderer)) {
-      rendererHooks.add(renderer)
-      renderer.addEventListener('turn-timing', event => send('turnTiming', event.detail))
-      renderer.addEventListener('surface-tap', event => {
-        if (!working && !closed && renderer === view.renderer) send('tap', event.detail)
-      })
-      renderer.addEventListener('user-navigation', () => {
-        if (!working && !closed && renderer === view.renderer) send('gesture', {})
-      })
-      renderer.addEventListener('error', event => {
-        if (working || closed || renderer !== view.renderer) return
-        renderer.inputEnabled = false
-        view.style.pointerEvents = 'none'
-        send('error', { message: String(event.detail?.message ?? event.detail ?? '翻页失败') })
-      })
+  const previous = { conversion, dictionary, styleCss, currentScroll, selectedFont }
+  const textPlans = changed ? prepareLoadedText(nextDictionary, mode) : []
+  ensureCurrent(operation)
+  let flowChanged = false
+  try {
+    if (changed) commitLoadedText(textPlans, mode)
+    selectedFont = font
+    conversion = mode
+    dictionary = nextDictionary
+    styleCss = `${style.css ?? ''}\n/* eread-conversion:${mode} */`
+    currentScroll = !!style.scroll
+    flowChanged = !view.isFixedLayout && view.renderer && view.renderer.getAttribute('flow') !== (currentScroll ? 'scrolled' : 'paginated')
+    if (flowChanged && view.book && !closed) {
+      const book = view.book
+      clearFixedInputs()
+      view.close()
+      await view.open(book, { flow: currentScroll ? 'scrolled' : 'paginated' })
+      ensureCurrent(operation)
+      installTransform()
     }
-    const flow = currentScroll ? 'scrolled' : 'paginated'
-    if (renderer.getAttribute('flow') !== flow) renderer.setAttribute('flow', flow)
-    const axis = style.pageAxis === 'vertical' ? 'vertical' : 'horizontal'
-    if (renderer.getAttribute('swipe-axis') !== axis) renderer.setAttribute('swipe-axis', axis)
-    renderer.setAttribute('page-effect', style.pageEffect ?? 'DIRECT')
-    renderer.setAttribute('paper', style.paper ?? '#f6f1e5')
-    if (style.animated && !currentScroll) renderer.setAttribute('animated', '')
-    else renderer.removeAttribute('animated')
+    const renderer = view.renderer
+    if (renderer) {
+      renderer.inputEnabled = false
+      if (!rendererHooks.has(renderer)) {
+        rendererHooks.add(renderer)
+        renderer.addEventListener('turn-timing', event => send('turnTiming', event.detail))
+        renderer.addEventListener('surface-tap', event => {
+          if (!working && !closed && renderer === view.renderer) send('tap', event.detail)
+        })
+        renderer.addEventListener('user-navigation', () => {
+          if (!working && !closed && renderer === view.renderer) send('gesture', {})
+        })
+        renderer.addEventListener('error', event => {
+          if (working || closed || renderer !== view.renderer) return
+          renderer.inputEnabled = false
+          view.style.pointerEvents = 'none'
+          send('error', { message: String(event.detail?.message ?? event.detail ?? '翻页失败') })
+        })
+      }
+      const flow = currentScroll ? 'scrolled' : 'paginated'
+      if (renderer.getAttribute('flow') !== flow) renderer.setAttribute('flow', flow)
+      const axis = style.pageAxis === 'vertical' ? 'vertical' : 'horizontal'
+      if (renderer.getAttribute('swipe-axis') !== axis) renderer.setAttribute('swipe-axis', axis)
+      renderer.setAttribute('page-effect', style.pageEffect ?? 'DIRECT')
+      renderer.setAttribute('paper', style.paper ?? '#f6f1e5')
+      if (style.animated && !currentScroll) renderer.setAttribute('animated', '')
+      else renderer.removeAttribute('animated')
+    }
+    applyStyles()
+    if (changed && !view.isFixedLayout) await view.renderer?.prepareVisible?.()
+    ensureCurrent(operation)
+    if (changed && mode === 'ORIGINAL')
+      for (const { doc } of textPlans) sourceTextByDocument.delete(doc)
+  } catch (error) {
+    if (!closed) {
+      if (changed) {
+        conversion = previous.conversion
+        dictionary = previous.dictionary
+        const rollbackPlans = prepareLoadedText(previous.dictionary, previous.conversion)
+        commitLoadedText(rollbackPlans, previous.conversion)
+        if (previous.conversion === 'ORIGINAL')
+          for (const { doc } of rollbackPlans) sourceTextByDocument.delete(doc)
+      }
+      selectedFont = previous.selectedFont
+      styleCss = previous.styleCss
+      currentScroll = previous.currentScroll
+      if (flowChanged && view.book) {
+        try {
+          const book = view.book
+          clearFixedInputs()
+          view.close()
+          await view.open(book, { flow: previous.currentScroll ? 'scrolled' : 'paginated' })
+          installTransform()
+        } catch (_) { /* 保留触发回滚的原始错误 */ }
+      }
+      applyStyles()
+      try { await view.renderer?.prepareVisible?.() } catch (_) { /* 恢复内容优先于报告原操作失败 */ }
+    }
+    throw error
   }
-  applyStyles()
 }
 
 // ---- 样式 ----------------------------------------------------------------
@@ -404,7 +467,13 @@ function paintDecorations() {
 
 view.addEventListener('load', event => {
   openTiming('document-loaded')
-  bindFont(event.detail?.doc)
+  const doc = event.detail?.doc
+  if (doc) {
+    // The renderer emits load from its synchronous afterLoad hook, before first layout. Save source
+    // groups only while conversion needs them; untouched ORIGINAL documents need no extra residency.
+    applyDocumentConversion(doc, conversion, dictionary)
+    bindFont(doc)
+  }
   applyStyles()
   attach(event.detail?.doc, event.detail?.index)
   for (const content of view.renderer?.getContents?.() ?? []) attach(content.doc, content.index)

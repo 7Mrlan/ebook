@@ -178,6 +178,9 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             }
         }
         val book = vm.activeReaderBook
+        // TXT prepares its real Compose page underneath the still-live library. The route
+        // hands over only after restoration/layout, so a short preparation cannot flash a loader.
+        var nativePageReady by remember(book?.id) { mutableStateOf(book?.format != BookFormat.TXT) }
         val view = LocalView.current
         val activity = remember(view) {
             var context = view.context
@@ -229,6 +232,8 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 CompositionLocalProvider(LocalReaderSpeechFactory provides speechFactory) {
                 ReaderScreen(book, settings, vm.readerAnnotations(book.id),
                     onClose = ::closeReader,
+                    onContentReady = { if (vm.activeBookId == book.id) nativePageReady = true },
+                    preparingBehindLibrary = !nativePageReady,
                     onReaderAnchor = { vm.engineProgress(book.id, it) },
                     onProgress = { chapter, page, offset, progress, imagePath -> vm.progress(chapter, page, offset, progress, book.id, imagePath) },
                     onSettings = changeReaderSettings,
@@ -266,7 +271,8 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 SnackbarHost(snack, Modifier.navigationBarsPadding().padding(12.dp))
             }
-        } else {
+        }
+        if (book == null || !nativePageReady) {
             Scaffold(containerColor = Paper, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
                 AppNavigationBar(tab) { tab = it }
             }) { padding ->

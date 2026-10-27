@@ -138,7 +138,9 @@ internal fun ReaderScreen(
     hasUnsavedText: Boolean = false,
     saveProgress: com.eyue.reader.data.BookSaveProgress? = null,
     onSaveText: () -> Unit = {},
-    onReaderAnchor: (String) -> Unit = {}
+    onReaderAnchor: (String) -> Unit = {},
+    onContentReady: () -> Unit = {},
+    preparingBehindLibrary: Boolean = false
 ) {
     if (book.format !in setOf(BookFormat.EPUB, BookFormat.MOBI) || book.hasTextEdits) {
         LaunchedEffect(book.id, book.contentVersion) { com.eyue.reader.engine.FoliateEngine.discardRecent() }
@@ -168,13 +170,24 @@ internal fun ReaderScreen(
     // Compact settings remains composed underneath the font dialog. Both surfaces
     // share this reader-owned request generation, which also survives dialog dismissal.
     val fontSelection = rememberReaderFontSelection(requestedSettings, onSettings, book.id)
-    var activeReadingMode by remember(book.id) { mutableStateOf(settings.readingMode) }
-    val settings = requestedSettings.copy(readingMode = activeReadingMode)
+    // Typography is a committed presentation. New fonts/conversion/mode are prepared against
+    // the current anchor before replacing it, so ready text never detours through a loader.
+    var activeTypography by remember(book.id) { mutableStateOf(requestedSettings) }
+    val activeReadingMode = activeTypography.readingMode
+    val settings = requestedSettings.copy(readingMode = activeReadingMode,
+        fontName = activeTypography.fontName, fontPath = activeTypography.fontPath,
+        chineseConversion = activeTypography.chineseConversion)
     val showTextSave = hasUnsavedText || saveProgress != null
-    val chineseDisplay by produceState<Pair<ChineseConversion, ChineseTextConverter?>?>(null, settings.chineseConversion) {
-        value = settings.chineseConversion to ChineseTextConverter.load(context, settings.chineseConversion)
+    val chineseDisplay by produceState<Pair<ChineseConversion, ChineseTextConverter?>?>(null, requestedSettings.chineseConversion) {
+        value = requestedSettings.chineseConversion to ChineseTextConverter.load(context, requestedSettings.chineseConversion)
     }
-    val chineseConverter = chineseDisplay?.takeIf { it.first == settings.chineseConversion }?.second
+    var committedConverter by remember(book.id) { mutableStateOf<ChineseTextConverter?>(null) }
+    LaunchedEffect(chineseDisplay) {
+        chineseDisplay?.takeIf { it.first == activeTypography.chineseConversion }?.let { committedConverter = it.second }
+    }
+    val chineseConverter = committedConverter.takeUnless { settings.chineseConversion == ChineseConversion.ORIGINAL }
+    val requestedConverter = chineseDisplay?.takeIf { it.first == requestedSettings.chineseConversion }?.second
+    val requestedConversionReady = requestedSettings.chineseConversion == ChineseConversion.ORIGINAL || requestedConverter != null
     val conversionReady = settings.chineseConversion == ChineseConversion.ORIGINAL || chineseConverter != null
     val importedBook = book
     val nativeTextSession = remember(importedBook.id, importedBook.contentVersion) {
@@ -303,25 +316,36 @@ internal fun ReaderScreen(
     }
     val foreground = palette.foreground
     val loadingMotion = LocalAppMotionEnabled.current && !einkMode
+    var hasPresentedContent by remember(book.id) { mutableStateOf(false) }
     val muted = palette.secondary
     val textStyle = layoutSpec.textStyle.copy(color = foreground)
     val textWidth = layoutSpec.textWidth
     val textHeight = layoutSpec.textHeight
-    fun layoutKey(mode: ReadingMode, spec: ReaderLayoutSpec): List<Any?> = listOf(importedBook.id,
-        importedBook.contentVersion, importedBook.chapters, spec.textWidth, spec.textHeight, settings.fontSize,
-        settings.lineHeight, settings.letterSpacing, settings.paragraphSpacing, settings.fontPath, settings.fontName,
-        settings.bold, density, layoutDirection, mode, settings.chineseConversion, chineseConverter, settings.useSourceCss,
-        settings.marginLeft, settings.marginRight, settings.marginTop, settings.marginBottom)
-    val currentLayoutKey = layoutKey(settings.readingMode, layoutSpec)
+    fun layoutKey(candidate: ReaderSettings, spec: ReaderLayoutSpec, converter: ChineseTextConverter?): List<Any?> = listOf(importedBook.id,
+        importedBook.contentVersion, importedBook.chapters, spec.textWidth, spec.textHeight, candidate.fontSize,
+        candidate.lineHeight, candidate.letterSpacing, candidate.paragraphSpacing, candidate.fontPath, candidate.fontName,
+        candidate.bold, density, layoutDirection, candidate.readingMode, candidate.chineseConversion, converter, candidate.useSourceCss,
+        candidate.marginLeft, candidate.marginRight, candidate.marginTop, candidate.marginBottom)
+    val currentLayoutKey = layoutKey(settings, layoutSpec, chineseConverter)
     val requestedDualPage = readerUseDualPage(tabletDualPage, requestedSettings.readingMode,
         LocalWindowInfo.current.containerSize, density)
-    val requestedSpec = remember(layoutSpec, requestedDualPage, viewport) {
-        if (requestedDualPage == dualPage) layoutSpec else readerLayoutSpec(requestedSettings, density, layoutDirection,
+    val requestedSpec = remember(requestedSettings, density, layoutDirection, requestedDualPage, viewport) {
+        readerLayoutSpec(requestedSettings, density, layoutDirection,
             readerPageViewport(viewport, requestedDualPage, density))
     }
-    val requestedLayoutKey = layoutKey(requestedSettings.readingMode, requestedSpec)
+    val requestedLayoutKey = layoutKey(requestedSettings, requestedSpec, requestedConverter)
     val chapter = book.chapters.getOrNull(chapterIndex)
     val chapterTitle = chapter?.let { readerChapterTitle(it, pageIndex) }.orEmpty()
+    val progressLabels by key(importedBook.chapters) {
+        produceState<List<String>>(emptyList(), chromeVisible) {
+            if (value.isEmpty() && chromeVisible) value = withContext(Dispatchers.Default) {
+                readerContentsBreadcrumbs(importedBook.chapters)
+            }
+        }
+    }
+    val previewChapterIndex = if (!raster) progressDraft?.let { document?.scrollIndex?.location(it)?.chapter } ?: chapterIndex else chapterIndex
+    val progressTitle = progressLabels.getOrNull(previewChapterIndex) ?: chapterTitle
+
     val currentText = document?.text?.getOrNull(chapterIndex).orEmpty()
     val currentPages = textPages.getOrNull(chapterIndex).orEmpty()
     val pageCounts = remember(raster, book.chapters, textPages, directScroll) {
@@ -941,9 +965,9 @@ internal fun ReaderScreen(
         }
         document?.errors?.firstOrNull()?.let { snackbar.showSnackbar(it) }
     }
-    // Keep the currently readable mode on screen until the requested mode's current chapter is ready.
+    // Keep the committed typography until the requested current chapter has usable pages.
     LaunchedEffect(requestedLayoutKey, chapterStore, document != null, chapterIndex, restoreRequest, reflowing, restoring) {
-        if (requestedSettings.readingMode == activeReadingMode || document == null || reflowing || restoring || !conversionReady ||
+        if (requestedLayoutKey == currentLayoutKey || document == null || reflowing || restoring || !conversionReady || !requestedConversionReady ||
             requestedSpec.textWidth <= 1 || requestedSpec.textHeight <= 1) return@LaunchedEffect
         if (settings.readingMode == ReadingMode.SCROLL) latestSyncScrollPosition()
         val target = chapterIndex
@@ -959,7 +983,7 @@ internal fun ReaderScreen(
                     readerPaginate(context, listOf(loaded.text), requestedSpec.textStyle, requestedSpec.density, layoutDirection,
                         requestedSpec.textWidth, requestedSpec.textHeight, inlineImages = listOf(loaded.chapter.inlineImages),
                         sourceStyles = listOf(loaded.styles), paragraphSpacing = requestedSettings.paragraphSpacing,
-                        chineseConverter = chineseConverter).single()
+                        chineseConverter = requestedConverter).single()
                 }
             }
             currentCoroutineContext().ensureActive()
@@ -986,7 +1010,8 @@ internal fun ReaderScreen(
             activeLayoutKey = requestedLayoutKey
             restoring = true
             restoreRequest++
-            activeReadingMode = requestedSettings.readingMode
+            committedConverter = requestedConverter
+            activeTypography = requestedSettings
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -1184,6 +1209,22 @@ internal fun ReaderScreen(
           catch (error: Exception) { paginationError = "章节读取失败：${error.message.orEmpty()}" }
     }
 
+    val latestContentReady by rememberUpdatedState(onContentReady)
+    LaunchedEffect(book.id, paginationError, reflowing, restoring, layoutGeneration, restoredLayoutGeneration,
+        preparedLayoutGeneration, currentLayoutKey) {
+        if (hasPresentedContent) return@LaunchedEffect
+        if (paginationError != null || book.chapters.isEmpty()) {
+            hasPresentedContent = true
+            latestContentReady()
+        } else if (document != null && !reflowing && !restoring && conversionReady &&
+            preparedLayoutGeneration == layoutGeneration && restoredLayoutGeneration == layoutGeneration &&
+            activeLayoutKey == currentLayoutKey) {
+            withFrameNanos { }
+            hasPresentedContent = true
+            latestContentReady()
+        }
+    }
+
     // Lazy/animated content can be measured after document has been reset for new settings.
     val renderDocument = document
     val renderPages = textPages
@@ -1239,8 +1280,11 @@ internal fun ReaderScreen(
                 renderDocument == null || (!raster && (!conversionReady || chapterIndex !in renderDocument.readyChapters ||
                     !directScroll && chapterIndex !in paginatedChapters || textPages.isEmpty() || reflowing)) -> {
                     Box(Modifier.fillMaxSize().testTag("reader_loading")) {
-                        ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
-                            settings.marginTop, settings.marginBottom, loadingMotion)
+                        // Initial TXT preparation remains under the live library. Do not even run
+                        // an invisible animation that would compete with the first real layout.
+                        if (!preparingBehindLibrary)
+                            ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                                settings.marginTop, settings.marginBottom, loadingMotion)
                     }
                 }
                 chapterPageCount == 0 -> Text("这一章没有可阅读的内容", Modifier.align(Alignment.Center), color = muted)
@@ -1398,7 +1442,7 @@ internal fun ReaderScreen(
                 .onSizeChanged { toolbarHeight = it.height }) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(chapterTitle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), color = colors.onSurfaceVariant)
+                        Text(progressTitle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), color = colors.onSurfaceVariant)
                         val previewPercent = ((progressDraft ?: progress) * 100).toInt()
                         Text("$previewPercent% · " + if (directScroll) "第 ${chapterIndex + 1} / ${book.chapters.size} 章" else
                             "本章 $visiblePageEnd / $chapterPageCount 页", fontSize = 11.sp, color = colors.onSurfaceVariant)
@@ -1568,8 +1612,8 @@ internal fun ReaderScreen(
         }, onDismiss = { txtSelection = null; selectionReset++ })
     }
     when (panel) {
-        ReaderPanel.FONTS -> ReaderFontSettings(settings, onSettings, { panel = ReaderPanel.INTERFACE; onImportFont() }, { panel = ReaderPanel.INTERFACE }, fontSelection = fontSelection)
-        ReaderPanel.SPACING -> ReaderSpacingSettings(settings, onSettings, { panel = null })
+        ReaderPanel.FONTS -> ReaderFontSettings(requestedSettings, onSettings, { panel = ReaderPanel.INTERFACE; onImportFont() }, { panel = ReaderPanel.INTERFACE }, fontSelection = fontSelection)
+        ReaderPanel.SPACING -> ReaderSpacingSettings(requestedSettings, onSettings, { panel = null })
         ReaderPanel.CONTENTS -> {
             val speechStatus = rememberSpeechCacheStatus(importedBook, speechCacheConfig, speechCacheRevision, commonVoiceRoles)
             ReaderContentsPanel(book, chapterIndex, pageIndex, settings, { panel = null },
