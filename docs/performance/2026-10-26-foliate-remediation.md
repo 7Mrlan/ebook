@@ -567,7 +567,7 @@ OpenCC补丁已另行独立增量复审：两个实际APK的完整native映射�
 - [x] TXT定位初次document空、conversionReady、排版/恢复之间加载条件切换；让准备结果与界面交接一致，首屏及后续重排保留可读内容，不用最低动画时长或删等待信号伪装就绪，保留前轮generation/owner/position保护。
 - [x] 目录按真实metadata.entries树建立稳定path与祖先索引，支持折叠/展开，当前章可见且不会被同href父项抢中；进度预览只查轻量索引显示分部，不改seek目标与缓存。
 - [x] 根据调研收缩字体/简繁操作的重复工作，保留旧页至实际换装完成，防止重新出现空字、错CFI或图片/章首标签破坏。
-- [ ] 逐批更新本记录，仅增量对抗性审查；执行规定编译/lint/Release、核对APK/签名与资源，发布沿用用户已授权推送和远端正式包，不监听Actions。设备验证不以删动画后肉眼无等待代替实际ready。
+- [x] 逐批更新本记录，仅增量对抗性审查；执行规定编译/lint/Release、核对APK/签名与资源，发布沿用用户已授权推送和远端正式包，不监听Actions。设备验证不以删动画后肉眼无等待代替实际ready。
 
 分工：Root负责TXT/开书与引擎样式；两个独立子任务均按用户指定gpt-6-luna/high，分别只读上游与目录/索引实现，不共享写文件；Root核验结果及合入，不改design/。
 
@@ -600,3 +600,5 @@ E10设备专项发现并纠正：首次固定sheet把fillMaxHeight(.5f)放ModalB
 示例TXT再次打开的UI观察为[{body:true,loading:false}]，正文可读且无新增crash buffer记录；不把一次UI层级采样声称为120Hz下绝无单帧闪烁，也不以并行构建时的宿主压力测冷开。Root最后把“初始动画是否隐藏”改为由父层明确传preparingBehindLibrary，仅真实书库覆盖期间跳过动画，避免后续同书编辑重组/独立调用ReaderScreen时因按TXT格式盲跳动画而露空白；原初开目标路径不变。最终仍以最后规定构建和实物APK核对为交付依据。
 
 最后保护参数合入后的规定三项再次全部通过（2m20s，160 tasks / 21 executed）。最终交付本地APK 31,406,162bytes，SHA256 `5752903f7b694174922f5ed60e6fc5378991d89cf0a39150780b7229b079e463`，签名仍为上文debug证书；assets/foliate/host.js逐字节等于最终冻结源码。以上条目替代前面中间包hash，远端正式包独立由CI签名。
+
+E10交付源码提交 `dea8b79`。本轮仅合回origin/main的build58发布清单（update.json、release/update.json），不引入其他分支源码。规定检查/最后APK见上述最终条目，首次其他书≤1s和手机帧级无闪仍未宣称达标。设备已关闭阅读、保留书库数据，恢复SCROLL/DIRECT及动画倍率原值0，移除自用ADB 58441转发与设备XML，关闭本任务模拟器；临时UI/DOM/截图与构建日志在汇总证据后清理，不提交探针/夹具/design文件。推送develop/main后由既有main工作流正式打包，不重复手动dispatch、不持续监听Actions。
