@@ -209,7 +209,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
                 val head = section.head
                 // Every part header is sticky: a pinned bar has to be pushed out by the next
                 // sticky header, otherwise it would stay on top of the following parts.
-                stickyHeader(key = "head:${head.key}") {
+                if (head.hasChildren) stickyHeader(key = "head:${head.key}") {
                     val onStep: (Int) -> Unit = { direction ->
                         val target = (sectionIndex + direction).coerceIn(0, sections.lastIndex)
                         scope.launch { listState.animateScrollToItem(sectionStarts[target]) }
@@ -221,6 +221,14 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
                         onSelect = { checked, chapter -> selected = selected.select(chapter, checked) },
                         selectable = onGenerate != null,
                         onStep = onStep)
+                } else item(key = head.key) {
+                    // A root chapter is not a part: its row must leave vertical drags to the
+                    // LazyColumn, including fling velocity, instead of consuming a step gesture.
+                    TocChapterRow(head, false, head.key == highlightKey,
+                        pickMode, selected, cache, animateSword = settled,
+                        onToggle = {}, onOpen = { onNavigate(head.entry.anchor) },
+                        onSelect = { checked, chapter -> selected = selected.select(chapter, checked) },
+                        selectable = onGenerate != null)
                 }
                 if (section.children.isNotEmpty()) items(section.children, key = { it.key }) { row ->
                     TocChapterRow(row, row.key in expandedGroups, row.key == highlightKey,

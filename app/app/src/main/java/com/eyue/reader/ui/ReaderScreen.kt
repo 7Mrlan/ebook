@@ -459,6 +459,65 @@ internal fun ReaderScreen(
         val imagePath = page?.imageIndex?.takeIf { it >= 0 }?.let { book.chapters[chapterNumber].inlineImages[it].path }
         jump(chapterNumber, pageNumber, page?.start ?: 0, imagePath, page?.imageIndex)
     }
+    var contentsJump by remember(book.id) { mutableStateOf<Job?>(null) }
+    val latestContentsLayout by rememberUpdatedState(currentLayoutKey)
+    val latestContentsRequestedLayout by rememberUpdatedState(requestedLayoutKey)
+    LaunchedEffect(panel) {
+        if (panel != ReaderPanel.CONTENTS) { contentsJump?.cancel(); contentsJump = null }
+    }
+    fun jumpFromContents(target: Int, targetPage: Int) {
+        if (target !in book.chapters.indices) return
+        contentsJump?.cancel()
+        contentsJump = scope.launch {
+            val owner = chapterStore
+            val layout = currentLayoutKey
+            val generation = layoutGeneration
+            val navigation = restoreRequest
+            fun ownsPreparation() = panel == ReaderPanel.CONTENTS && latestChapterStore === owner &&
+                latestContentsLayout == layout && latestContentsRequestedLayout == layout &&
+                layoutGeneration == generation && restoreRequest == navigation && readerForeground
+            try {
+                if (!ownsPreparation()) return@launch
+                if (!raster) {
+                    val loaded = owner.load(target)
+                    currentCoroutineContext().ensureActive()
+                    if (!ownsPreparation()) return@launch
+                    val workerDensity = Density(density.density, density.fontScale)
+                    val pages = if (directScroll) loaded.blocks else
+                        textPages[target].takeIf { target in paginatedChapters }
+                            ?: readerCachedChapterPages(context, importedBook, target, settings, workerDensity,
+                                layoutDirection, textWidth, textHeight, loaded.text, loaded.chapter) {
+                                readerPaginate(context, listOf(loaded.text), textStyle, workerDensity, layoutDirection,
+                                    textWidth, textHeight, inlineImages = listOf(loaded.chapter.inlineImages),
+                                    sourceStyles = listOf(loaded.styles), paragraphSpacing = settings.paragraphSpacing,
+                                    chineseConverter = chineseConverter).single()
+                            }
+                    currentCoroutineContext().ensureActive()
+                    if (!ownsPreparation()) return@launch
+                    check(pages.all { readerPageFitsText(loaded.text, it) }) { "分页与正文不一致" }
+                    // The contents screen owns preparation. Publish the target's coherent text
+                    // and pages before changing chapterIndex, so navigation never exposes a loader.
+                    publishChapter(target, loaded, owner)
+                    textPages = textPages.toMutableList().apply { this[target] = pages }
+                    if (!directScroll) paginatedChapters = paginatedChapters + target
+                }
+                if (!ownsPreparation()) return@launch
+                jumpPage(target, targetPage)
+                val token = restoreRequest
+                // Retain the real directory until the existing exact-position restore finishes.
+                // Closing/reopening, a new click, layout changes or another navigation revoke it.
+                snapshotFlow { !restoring || restoreRequest != token || panel != ReaderPanel.CONTENTS ||
+                    latestChapterStore !== owner || latestContentsLayout != layout ||
+                    latestContentsRequestedLayout != layout || layoutGeneration != generation || !readerForeground }
+                    .first { it }
+                currentCoroutineContext().ensureActive()
+                if (!restoring && restoreRequest == token && panel == ReaderPanel.CONTENTS &&
+                    latestChapterStore === owner && latestContentsLayout == layout &&
+                    latestContentsRequestedLayout == layout && layoutGeneration == generation && readerForeground) panel = null
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { snackbar.showSnackbar(failure.message ?: "章节打开失败，请重试") }
+        }
+    }
     fun jumpChapter(direction: Int) {
         val target = chapterIndex + direction
         if (target in book.chapters.indices && !reflowing && !restoring) jumpPage(target, 0)
@@ -1639,7 +1698,7 @@ internal fun ReaderScreen(
             otherCachedSpeechChapters = speechStatus.otherChapters,
             speechGeneration = speechGeneration, onCancelSpeech = onCancelSpeech,
             onHierarchyChange = { onSettings(requestedSettings.copy(hierarchicalContents = it)) }) { targetChapter, targetPage ->
-            jumpPage(targetChapter, targetPage); panel = null
+            jumpFromContents(targetChapter, targetPage)
             }
         }
         ReaderPanel.SEARCH -> {
