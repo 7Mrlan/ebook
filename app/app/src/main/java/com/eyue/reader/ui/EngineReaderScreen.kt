@@ -25,6 +25,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
@@ -416,7 +417,11 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     }
     if (panel == "search" && session != null) {
         ReaderSearchScreen(searchState, session, entry, settings.nightMode, motion,
-            search = { request -> session.searchBatches(request).map { batch -> batch.copy(matches = batch.matches.map(book::searchDisplayMatch)) } },
+            // Resolving each hit's chapter title walks the whole reading order; keeping that map
+            // on the collector's main thread stalls every batch that lands while it runs.
+            search = { request -> session.searchBatches(request)
+                .map { batch -> batch.copy(matches = batch.matches.map(book::searchDisplayMatch)) }
+                .flowOn(Dispatchers.IO) },
             onDismiss = { panel = null; onSearchClosed() }, onNavigate = { match ->
                 val origin = session.location.value
                 if (origin != null) {

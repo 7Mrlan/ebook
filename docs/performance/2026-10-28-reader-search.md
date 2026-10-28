@@ -73,3 +73,13 @@ TXT／已有原生文本格式的卡片修改先校验来源与完整 expected e
 本轮从仓库外现有 `release.properties` 使用原正式签名构建，不将密钥或口令加入仓库。交付采用推送 develop 与 main 后由既有 Android Release 工作流打包／发布；不重复手动 dispatch，不轮询 Actions，也不将“已触发”记录成“云端发布成功”。最终规定检查通过：正式签名首轮构建 2m 18s；同步全部名称资源后的末轮检查 **BUILD SUCCESSFUL，23s，160 tasks（16 executed、144 up-to-date）**。实物 APK 核验 label「洛书」、`2.0.6+build.61 / 61`、包名 `com.eyue.reader`、非 debuggable。apksigner 验证原正式证书 SHA-256 `d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2`；包内 host.js 与隐私政策资源均与最终源码相同。
 
 本地成品 `app/app/build/outputs/apk/release/Luoshu-2.0.6+build.61-release.apk`，31,624,998 bytes，SHA-256 `7cc7d2f70a1a6998ec41ec33930c93ceee28b34e888dd2f5c332a4b530fc644a`，旁附校验文件。APK 与外部签名配置不提交。发布源代码与全部此前待提交改动一并交付；云端最终结果由用户查看 Releases，本轮不监听 Actions。
+
+## 搜索首屏占位与输入法收起修复（2026-10-28）
+
+用户实测反馈两点：提交查询后输入框与键盘没有收起，结果区被压到键盘之上；同时列表里一直挂着一张大幅加载卡，看不到已经命中的内容，观感等同无限加载。用户同时明确加载提示应只出现在列表末端，首屏不应出现。
+
+源码证据：占位项是 LazyColumn 的最后一个 item，条件为 `state.loading || (!sourceCurrent && 查询非空)`，因此整本扫描期间始终存在；其高度 233dp，在尚无命中时占据整个结果区，视觉上就是「只有动画」。`book::searchDisplayMatch` 在 `Flow.map` 中逐条命中解析章节标题，而该 `map` 位于 `collect` 所在的主线程；EPUB/MOBI 的 `Book.searchChapter` 对每条命中都全量扫描 reading order，批次之间持续占用主线程，进一步推迟结果上屏。这两点共同解释了「有数据但看不到」。
+
+改动：占位改为 `ReaderSearchTailLoading`（52dp 单行虚线 + 珊瑚珠子，一个周期完成一次扫描，末端前淡出），只作为列表最后一项追加，且在 `loading` 持续 360ms 后才出现；首屏不再有占位块。提交动作统一走 `focus.clearFocus(force = true)` 与 `keyboard?.hide()`，不再额外用 `LaunchedEffect(submittedQuery)` 收起输入法——该写法会把「重开面板时空白自动聚焦」当作提交事件清掉焦点。两处 `searchDisplayMatch` 映射改为 `flowOn(Dispatchers.IO)`（EngineReaderScreen 与 ReaderScreen 的 native session 分支），主线程只负责提交状态。
+
+验证边界：`./gradlew :app:compileDebugKotlin :app:lintVitalRelease :app:assembleRelease` 通过（BUILD SUCCESSFUL，2m 15s，160 tasks/21 executed）。本地正式签名 APK 为 `2.0.6+build.62 / 62`，31,624,998 bytes，SHA-256 `e5de14ffacc345c31c31aa3d2e9a4164e967afc833c294897a527e379867b9f8`，apksigner 证书 SHA-256 仍为 `d725d104…aedee2`，aapt 核实 label 洛书、包名 `com.eyue.reader`、非 debuggable。**本轮未启动设备**：输入法收起、尾行出现时机、滚动与取消竞态仍需用户实机验收；搜索本身的扫描耗时没有测量，不承诺首结果时延。`flowOn` 默认缓冲 64 批，取消后可能多读少量章节，属既有 `buffer` 语义，不在本轮改动范围。

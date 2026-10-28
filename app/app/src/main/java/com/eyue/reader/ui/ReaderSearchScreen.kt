@@ -47,6 +47,7 @@ import com.eyue.reader.engine.ReaderSearchOptions
 import com.eyue.reader.engine.ReaderSearchRequest
 import com.eyue.reader.engine.ReaderSearchScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 
@@ -117,10 +118,22 @@ internal fun ReaderSearchScreen(
     val sourceCurrent = state.cacheKey == key
     var edit by remember { mutableStateOf<SearchScreenEdit?>(null) }
     var menu by remember { mutableStateOf(false) }
+    // A hit usually lands within a frame or two, so a placeholder drawn immediately would only
+    // ever announce loading over an empty screen. The tail row waits 360ms of real scanning and is
+    // appended after the last loaded card, so it cannot push results out of the first screen.
+    var tailReady by remember { mutableStateOf(false) }
+    LaunchedEffect(state.loading, state.revision) {
+        if (!state.loading) { tailReady = false; return@LaunchedEffect }
+        tailReady = false
+        delay(360)
+        tailReady = true
+    }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
-    val submit = { state.submit(); focus.clearFocus(); keyboard?.hide(); Unit }
+    // Committing a query must release the field, not just the keyboard: a still-focused field
+    // reopens the IME on the next window change and keeps the results list squeezed behind it.
+    val submit = { state.submit(); focus.clearFocus(force = true); keyboard?.hide(); Unit }
     LaunchedEffect(Unit) { if (state.query.isBlank()) focusRequester.requestFocus() }
 
     // Each mounted collector owns a generation. Cancellation on close/source/query changes also
@@ -293,8 +306,8 @@ internal fun ReaderSearchScreen(
                                 }
                             }
                         }
-                        if (state.loading || !sourceCurrent && state.submittedQuery.isNotBlank()) item(key = "loading") {
-                            ReaderSearchLoading(dark, motion, state.submittedQuery)
+                        if (sourceCurrent && state.loading && tailReady) item(key = "tail-loading") {
+                            ReaderSearchTailLoading(dark, motion, state.submittedQuery)
                         }
                         if (sourceCurrent && state.error != null) item(key = "error") {
                             Column(Modifier.fillMaxWidth().padding(12.dp)) {

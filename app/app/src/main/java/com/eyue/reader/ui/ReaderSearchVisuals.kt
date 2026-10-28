@@ -13,21 +13,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -45,10 +40,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.eyue.reader.R
@@ -104,12 +96,15 @@ private fun searchGlyphResource(name: String, dark: Boolean): Int = if (dark) {
 }
 
 /**
- * This layer owns its clock. Only the draw callback reads it, so the reader and its search results
- * do not recompose on each scan frame. Removing the layer cancels it immediately; reduced motion
- * and a backgrounded reader create no infinite transition and retain the approved middle frame.
+ * Tail-only loading row. Matches arrive resource by resource, so a full-height placeholder would
+ * sit above hits that are already readable and read as a stuck screen; this row is appended after
+ * the last loaded card by [ReaderSearchScreen], which also decides when the scan is actually
+ * behind the reader. This layer owns its clock and only the draw callback reads it, so appended
+ * batches never recompose on each frame. Removing the layer cancels it immediately; reduced motion
+ * and a backgrounded reader create no infinite transition and draw a still in-progress frame.
  */
 @Composable
-internal fun ReaderSearchLoading(
+internal fun ReaderSearchTailLoading(
     dark: Boolean,
     motion: Boolean,
     query: String,
@@ -120,110 +115,85 @@ internal fun ReaderSearchLoading(
         rememberInfiniteTransition(label = "searchScan").animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(3_600, easing = LinearEasing), RepeatMode.Restart),
+            animationSpec = infiniteRepeatable(tween(2_400, easing = LinearEasing), RepeatMode.Restart),
             label = "searchScanPhase",
         )
     } else {
-        remember { mutableFloatStateOf(1_900f / 3_600f) }
+        // The still frame keeps the pearl on the track and its trail lit, so a reader without
+        // animation still sees an unfinished scan instead of a static decoration.
+        remember { mutableFloatStateOf(.42f) }
     }
     val palette = remember(dark) { searchLoadingPalette(dark) }
     val gradient = remember(dark) { Brush.linearGradient(listOf(palette.start, palette.end)) }
-    val caption = remember(query) { searchQueryCaption(query) }
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(233.dp)
-            .shadow(if (dark) 6.dp else 3.dp, shape, ambientColor = palette.shadow, spotColor = palette.shadow)
+            .height(52.dp)
             .clip(shape)
             .background(gradient)
             .semantics(mergeDescendants = true) {
-                contentDescription = "正在查找 $query"
+                contentDescription = "正在继续查找 ${tailQueryLabel(query)}"
                 progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
             },
     ) {
         Canvas(Modifier.matchParentSize()) {
-            val inset = 22.dp.toPx()
-            val availableWidth = (size.width - inset * 2f).coerceAtLeast(0f)
-            val horizontalScale = (availableWidth / 316.dp.toPx()).coerceIn(0f, 1f)
-            val unit = 1.dp.toPx() * horizontalScale
-            val dashHeight = 5.dp.toPx()
-            val rowGap = 46.dp.toPx()
+            val inset = 18.dp.toPx()
+            val gap = 7.dp.toPx()
+            val dashHeight = 4.dp.toPx()
+            val centerY = size.height / 2f
+            val track = (size.width - inset * 2f).coerceAtLeast(0f)
+            val width = ((track - gap * 6f) / 7f).coerceAtLeast(0f)
             val frame = phase.value
-            repeat(3) { row ->
-                val rowPhase = (frame + row * (2f / 3f)) % 1f
-                val centerY = 47.dp.toPx() + row * rowGap
-                var x = inset
-                repeat(9) { dash ->
-                    val width = (if (dash % 3 == 2) 23f else 16f) * unit
-                    // Delayed ink follows the moving pearl and fades back before this row repeats.
-                    val inkPhase = (rowPhase - dash * (.095f / 3.6f) + 1f) % 1f
-                    drawRoundRect(
-                        color = searchScanInk(inkPhase, palette),
-                        topLeft = Offset(x, centerY - dashHeight / 2f),
-                        size = Size(width, dashHeight),
-                        cornerRadius = CornerRadius(dashHeight / 2f),
-                    )
-                    x += width + 7f * unit
-                }
-                if (rowPhase < .32f && horizontalScale > 0f) {
-                    val alpha = when {
-                        rowPhase < .02f -> rowPhase / .02f
-                        rowPhase > .28f -> 1f - (rowPhase - .28f) / .04f
-                        else -> 1f
-                    }.coerceIn(0f, 1f)
-                    val travel = if (rowPhase <= .28f) {
-                        -9f + 231f * rowPhase / .28f
-                    } else {
-                        222f + 16f * (rowPhase - .28f) / .03f
-                    }
-                    val center = Offset(inset + (travel + 13f) * unit, centerY)
-                    drawLine(
-                        color = palette.teal,
-                        start = center - Offset(30f * unit, 0f),
-                        end = center - Offset(3f * unit, 0f),
-                        strokeWidth = 4.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        alpha = .65f * alpha,
-                    )
-                    drawCircle(palette.coral, 13.dp.toPx(), center, alpha = .10f * alpha)
-                    drawCircle(
-                        palette.coral,
-                        13.dp.toPx(),
-                        center,
-                        alpha = .7f * alpha,
-                        style = Stroke(1.dp.toPx()),
-                    )
-                    drawCircle(palette.coral, 6.dp.toPx(), center, alpha = alpha)
-                    drawCircle(
-                        Color.White,
-                        1.5.dp.toPx(),
-                        center - Offset(2.5.dp.toPx(), 2.5.dp.toPx()),
-                        alpha = .85f * alpha,
-                    )
-                }
+            if (width <= 0f) return@Canvas
+            repeat(7) { dash ->
+                // Ink starts when the pearl reaches a dash and fades inside the same cycle, so the
+                // row never wraps with stale highlights and the trail cannot outrun the pearl.
+                val lag = (frame - dash / 6f * PEARL_TRAVEL) / INK_TRAIL
+                drawRoundRect(
+                    color = if (lag in 0f..1f) searchScanInk(lag, palette) else palette.path,
+                    topLeft = Offset(inset + dash * (width + gap), centerY - dashHeight / 2f),
+                    size = Size(width, dashHeight),
+                    cornerRadius = CornerRadius(dashHeight / 2f),
+                )
             }
-            drawLine(
-                color = palette.rule,
-                start = Offset(inset, 180.dp.toPx()),
-                end = Offset(size.width - inset, 180.dp.toPx()),
-                strokeWidth = 1.dp.toPx(),
-            )
+            // One sweep per cycle: a shorter sweep would leave the row motionless for most of the
+            // period, which is exactly what reads as a frozen screen.
+            val sweep = (frame / PEARL_TRAVEL).coerceIn(0f, 1f)
+            val alpha = when {
+                frame < .05f -> frame / .05f
+                frame > PEARL_TRAVEL -> 1f - (frame - PEARL_TRAVEL) / .1f
+                else -> 1f
+            }.coerceIn(0f, 1f)
+            if (alpha > 0f) {
+                val center = Offset(inset + (track - 16.dp.toPx()) * sweep + 8.dp.toPx(), centerY)
+                drawLine(
+                    color = palette.teal,
+                    start = center - Offset(26.dp.toPx(), 0f),
+                    end = center - Offset(4.dp.toPx(), 0f),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    alpha = .6f * alpha,
+                )
+                drawCircle(palette.coral, 8.dp.toPx(), center, alpha = .10f * alpha)
+                drawCircle(palette.coral, 8.dp.toPx(), center, alpha = .7f * alpha, style = Stroke(1.dp.toPx()))
+                drawCircle(palette.coral, 4.dp.toPx(), center, alpha = alpha)
+            }
         }
-        Text(
-            text = caption,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 22.dp, bottom = 15.dp)
-                .widthIn(max = 100.dp),
-            color = palette.query,
-            fontSize = 11.5.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
+}
+
+/** Share of the cycle the pearl needs to cross the track; the rest lets the trail fade out. */
+private const val PEARL_TRAVEL = .72f
+
+/** Share of the cycle a dash stays lit behind the pearl, measured from the moment it passes. */
+private const val INK_TRAIL = .30f
+
+/** The query can be 4096 characters; talk-back only needs enough to name the running search. */
+private fun tailQueryLabel(query: String): String {
+    val compact = query.trim()
+    if (compact.codePointCount(0, compact.length) <= 6) return compact
+    return compact.substring(0, compact.offsetByCodePoints(0, 6)) + "…"
 }
 
 private data class SearchLoadingPalette(
@@ -233,9 +203,6 @@ private data class SearchLoadingPalette(
     val teal: Color,
     val coral: Color,
     val afterglow: Color,
-    val query: Color,
-    val rule: Color,
-    val shadow: Color,
 )
 
 private fun searchLoadingPalette(dark: Boolean): SearchLoadingPalette = if (dark) {
@@ -246,9 +213,6 @@ private fun searchLoadingPalette(dark: Boolean): SearchLoadingPalette = if (dark
         teal = Color(0xFF48C9B3),
         coral = Color(0xFFFF9D87),
         afterglow = Color(0xFFF0AF97),
-        query = Color(0xFFFF99AD),
-        rule = Color(0xFF355365),
-        shadow = Color(0x38030911),
     )
 } else {
     SearchLoadingPalette(
@@ -258,27 +222,19 @@ private fun searchLoadingPalette(dark: Boolean): SearchLoadingPalette = if (dark
         teal = Color(0xFF28B7A3),
         coral = Color(0xFFF5796B),
         afterglow = Color(0xFFF9A18A),
-        query = Color(0xFFBC3754),
-        rule = Color(0xFFCBE1D9),
-        shadow = Color(0x12255A41),
     )
 }
 
-private fun searchScanInk(phase: Float, palette: SearchLoadingPalette): Color = when {
-    phase < .02f || phase >= .45f -> palette.path
-    phase < .10f -> lerp(palette.path, palette.teal, scanEase((phase - .02f) / .08f))
-    phase < .27f -> palette.teal
-    phase < .33f -> lerp(palette.teal, palette.afterglow, scanEase((phase - .27f) / .06f))
-    else -> lerp(palette.afterglow, palette.path, scanEase((phase - .33f) / .12f))
+/** [lag] is 0 when the pearl reaches a dash and 1 once that dash's trail has fully faded. */
+private fun searchScanInk(lag: Float, palette: SearchLoadingPalette): Color = when {
+    lag < .04f || lag >= .92f -> palette.path
+    lag < .22f -> lerp(palette.path, palette.teal, scanEase((lag - .04f) / .18f))
+    lag < .58f -> palette.teal
+    lag < .74f -> lerp(palette.teal, palette.afterglow, scanEase((lag - .58f) / .16f))
+    else -> lerp(palette.afterglow, palette.path, scanEase((lag - .74f) / .18f))
 }
 
 private fun scanEase(value: Float): Float = value * value * (3f - 2f * value)
-
-private fun searchQueryCaption(query: String): String {
-    val compact = query.trim().replace('\n', ' ').replace('\r', ' ')
-    return if (compact.codePointCount(0, compact.length) <= 6) compact
-    else compact.substring(0, compact.offsetByCodePoints(0, 6)) + "…"
-}
 
 /** A quiet star track for a card's upper-right corner; its parent owns placement and clipping. */
 @Composable

@@ -1665,7 +1665,7 @@ internal fun ReaderScreen(
                 search = { request ->
                     if (nativeTextSession != null) nativeTextSession.searchBatches(request).map { batch ->
                         batch.copy(matches = batch.matches.map(book::searchDisplayMatch))
-                    } else searchReaderEntryBatches(metadata, request, { index ->
+                    }.flowOn(Dispatchers.IO) else searchReaderEntryBatches(metadata, request, { index ->
                         check(!raster) { "此格式没有可搜索的正文文字层" }
                         loadChapterContent(context, book, index).text
                     }) { index, start, _, _ -> ReaderAnchor.Text(0, index, start) }
