@@ -31,6 +31,8 @@ data class ReaderStyle(
     val pageAxis: ReaderPageAxis = ReaderPageAxis.HORIZONTAL,
     val animated: Boolean = false,
     val pageEffect: ReaderPageEffect = ReaderPageEffect.DIRECT,
+    /** Fixed-layout pages default to fill-width; false keeps the whole page visible instead. */
+    val fixedLayoutFitWidth: Boolean = true,
 )
 enum class ReaderPageAxis { HORIZONTAL, VERTICAL }
 enum class ReaderPageEffect { DIRECT, PARALLAX, FOLD }

@@ -26,6 +26,6 @@ SHA-256 of current core files at the remediation checkpoint:
 - `epub.js`: `eac71d2b87f5f5134d11f935833d9d8b9892b918e87926ca5b137370b9890a0c`
 - `progress.js`: `571145891570b4e4a8a3876ef5ed22d8283a3cc3822a4c06833eea51fbc9655e`
 - `epubcfi.js`: `e1a688ad5c84bf31f33cef467f92c7a6d060a0f17ec37c1d3c048e9c7b1cf645`
-- `fixed-layout.js`: `16d63bd508ea42c72de0cb7ca03ca8edf53cf41de5902768834606de5757c50a`
+- `fixed-layout.js`: `adc70dcef6c5275c625ee4160749960ff83bcc7d6264eebbc6bc5d8224807530`
 - `overlayer.js`: `d3d3396e3083277ccbd4f17c407621159b22a407107e43ce75ca3014578094fb`
 - `text-walker.js`: `4ad740ab6142b5be428700ef4d270253cef6649cf6e047ae7d2698a7aec65e92`

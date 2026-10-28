@@ -66,6 +66,9 @@ export class FixedLayout extends HTMLElement {
             case 'zoom':
                 this.#zoom = value !== 'fit-width' && value !== 'fit-page'
                     ? parseFloat(value) : value
+                // Re-fitting changes the page height under the reader; start the new frame at its top.
+                this.scrollTop = 0
+                this.scrollLeft = 0
                 this.#render()
                 break
         }

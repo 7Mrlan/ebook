@@ -67,7 +67,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         backgroundImagePath = settings.backgroundImagePath.takeIf {
             settings.background == ReaderBackground.IMAGE && !settings.nightMode && !einkMode
         },
-        overridePublisherStyle = !settings.useSourceCss)
+        overridePublisherStyle = !settings.useSourceCss,
+        fixedLayoutFitWidth = settings.fixedLayoutFitWidth)
     var panel by remember(book.id) { mutableStateOf<String?>(if (resumeSearch != null) "search" else null) }
     var chrome by remember(book.id) { mutableStateOf(false) }
     val latestOnAnchor by rememberUpdatedState(onAnchor)
@@ -441,7 +442,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             "interface" -> ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
                 onSettings, onImportFont, onImportBackground, { panel = "fonts" }, fontSelection,
                 layoutControls = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true,
-                backgroundImageAvailable = book.format != BookFormat.PDF)
+                backgroundImageAvailable = book.format != BookFormat.PDF,
+                // 页边距/翻页方式对整页排版的书没有意义，但「铺满宽度 / 完整显示」只对它们有意义。
+                fixedLayoutControls = book.format != BookFormat.PDF && session?.metadata?.fixedLayout == true)
             "preferences" -> ReaderPreferencesPanel(settings, onSettings, onResetDefaults,
                 sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true)
             "annotations" -> {

@@ -379,7 +379,8 @@ class LibraryRepository(private val context: Context) {
             hierarchicalContents = json.optBoolean("hierarchicalContents", defaults.hierarchicalContents),
             useSourceCss = json.optBoolean("useSourceCss", defaults.useSourceCss),
             marginLeft = margin("marginLeft", defaults.marginLeft), marginRight = margin("marginRight", defaults.marginRight),
-            marginTop = margin("marginTop", defaults.marginTop), marginBottom = margin("marginBottom", defaults.marginBottom)
+            marginTop = margin("marginTop", defaults.marginTop), marginBottom = margin("marginBottom", defaults.marginBottom),
+            fixedLayoutFitWidth = json.optBoolean("fixedLayoutFitWidth", defaults.fixedLayoutFitWidth)
         ).withAvailableReaderFonts().withCurrentAppearancePresets()
     }
 
@@ -411,6 +412,7 @@ class LibraryRepository(private val context: Context) {
         .put("useSourceCss", settings.useSourceCss)
         .put("marginLeft", settings.marginLeft.toDouble()).put("marginRight", settings.marginRight.toDouble())
         .put("marginTop", settings.marginTop.toDouble()).put("marginBottom", settings.marginBottom.toDouble())
+        .put("fixedLayoutFitWidth", settings.fixedLayoutFitWidth)
         .put("chapterRules", JSONArray(presets.map {
             JSONObject().put("id", it.id).put("name", it.name).put("pattern", it.pattern)
         })).put("activeChapterRuleId", selected.id)

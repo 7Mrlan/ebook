@@ -39,7 +39,8 @@ internal fun ReaderCompactSettings(
     settings: ReaderSettings, raster: Boolean, onSettings: (ReaderSettings) -> Unit,
     onImportFont: () -> Unit, onImportBackground: () -> Unit,
     onFonts: () -> Unit = onImportFont, fontSelection: ReaderFontSelectionHandle? = null,
-    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true, pageTurnEffects: Boolean = true
+    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true, pageTurnEffects: Boolean = true,
+    fixedLayoutControls: Boolean = false
 ) {
     val sharedFontSelection = fontSelection ?: rememberReaderFontSelection(settings, onSettings)
     var editingProfileId by remember { mutableStateOf<String?>(null) }
@@ -62,7 +63,8 @@ internal fun ReaderCompactSettings(
                 editingProfileId = null
                 updateSettings(themedSettings.saveAppearanceProfile())
             })
-            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts, sharedFontSelection, layoutControls, backgroundImageAvailable, pageTurnEffects)
+            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts, sharedFontSelection,
+                layoutControls, backgroundImageAvailable, pageTurnEffects, fixedLayoutControls)
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -83,7 +85,8 @@ internal fun ReaderPreferencesPanel(settings: ReaderSettings, onSettings: (Reade
 @Composable
 private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, onSettings: (ReaderSettings) -> Unit,
     onImportBackground: () -> Unit, onFonts: () -> Unit, selectFont: ReaderFontSelectionHandle,
-    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true, pageTurnEffects: Boolean = true) {
+    layoutControls: Boolean = true, backgroundImageAvailable: Boolean = true, pageTurnEffects: Boolean = true,
+    fixedLayoutControls: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val einkMode = LocalAppEinkMode.current
     val previewColors = appColors(dark = false, eink = einkMode)
@@ -197,6 +200,16 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                 { onSettings(settings.copy(marginTop = it)) }, { "${it.roundToInt()} dp" })
             ReaderAdjustableSlider("下边距", "阅读下边距", settings.marginBottom, 0f..64f, 1f,
                 { onSettings(settings.copy(marginBottom = it)) }, { "${it.roundToInt()} dp" })
+        }
+    }
+    if (fixedLayoutControls) ReaderSettingSection("固定版式", "整页排版的图书：竖屏按宽度铺满，横屏与双页始终完整显示") {
+        ReaderSettingOptions(null) {
+            ReaderSettingChoice("铺满宽度", settings.fixedLayoutFitWidth,
+                { onSettings(settings.copy(fixedLayoutFitWidth = true)) },
+                Modifier.weight(1f).testTag("reader_fixed_fit_width"))
+            ReaderSettingChoice("完整显示", !settings.fixedLayoutFitWidth,
+                { onSettings(settings.copy(fixedLayoutFitWidth = false)) },
+                Modifier.weight(1f).testTag("reader_fixed_fit_page"))
         }
     }
 }

@@ -264,6 +264,10 @@ async function applyOperationStyle(style, operation) {
       if (renderer.getAttribute('swipe-axis') !== axis) renderer.setAttribute('swipe-axis', axis)
       renderer.setAttribute('page-effect', style.pageEffect ?? 'DIRECT')
       renderer.setAttribute('paper', style.paper ?? '#f6f1e5')
+      // Fixed-layout ignores `paper`; its own zoom attribute decides whether the page fills the
+      // width or the whole page stays visible.
+      if (view.isFixedLayout) renderer.setAttribute('zoom',
+        style.fixedLayoutFitWidth === false ? 'fit-page' : 'fit-width')
       if (style.animated && !currentScroll) renderer.setAttribute('animated', '')
       else renderer.removeAttribute('animated')
     }

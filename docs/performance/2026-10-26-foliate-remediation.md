@@ -667,3 +667,15 @@ E11推送结果（2026-10-28）：远端Git已分别接受develop和main至 `d8e
 验证：`node --input-type=module --check fixed-layout.js` 通过；`compileDebugKotlin + lintVitalRelease + assembleRelease` 通过（21s，160 tasks/19 executed）。正式签名 APK `2.0.6+build.64 / 64`，SHA-256 `ffe50f6222409ba1f202afae9c9fd25e6b13331829ca96d9057a027bb3e86e5b`，证书 `d725d104…aedee2`，label「洛书」。`UPSTREAM.md` 已同步该文件补丁说明与哈希。
 
 **未做设备验收**：书页是否真的铺满、被裁掉的底部比例是否可接受、纵向拖动能否滚动页面、横屏与双页是否仍整页可见，都需要用户实机确认。若更想「整页都看到、不留裁切」，把缺省缩放改回 fit-page 即可（会重新出现留白，但留白为纸色属正常 letterbox）。
+
+## 固定版式缩放开关（2026-10-29，build.65）
+
+上一轮把竖屏缺省改成铺满宽度后，用户问“能不能自己切”。本轮补上开关：`ReaderSettings.fixedLayoutFitWidth`（默认 `true` 铺满宽度），经 `ReaderStyle` → 样式 JSON → `host.js` 写入 `foliate-fxl` 的 `zoom`（`fit-width` / `fit-page`）。
+
+可见性判据单独用 `session.metadata.fixedLayout == true && 非 PDF`：它**与 `layoutControls` 正交**——翻页方式、页边距对整页排版的书没有意义（`layoutControls=false`），但这个开关只对它们有意义。对抗性审查发现的第一版把新设置段放进了 `layoutControls` 分支，结果正好对固定版式隐藏、对流式正文显示，已修正为独立分支。
+
+已知限制（来自审查，未在本轮解决）：横屏与双页下 `fixed-layout.js` 仍强制整页适配，所以「铺满宽度」在横屏下不产生差异——设置段副标题已明写「竖屏按宽度铺满，横屏与双页始终完整显示」。切换缩放时会重置页内滚动到页首，避免停在半页。
+
+该字段属于版式而非外观，`ReaderThemeProfile` 不携带它；`ReaderPageCache` 的键不需要它（只影响 WebView 固定版式，不参与 TXT 分页几何）。
+
+验证：`node --check fixed-layout.js` 通过；`compileDebugKotlin + lintVitalRelease + assembleRelease` 通过（2m，160 tasks/29 executed）。正式签名 APK `2.0.6+build.65 / 65`，SHA-256 `1d8e10a70abbba65f63a52468361dd121344c9a29218d778036d8ae8323cf93b`，证书 `d725d104…aedee2`，label「洛书」。**未做设备验收**：开关是否出现在固定版式书里、切换后是否即时重排、横屏提示是否符合预期，仍需用户实机确认。
