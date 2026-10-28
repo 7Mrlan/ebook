@@ -1,7 +1,7 @@
 {
-  "versionCode": 59,
-  "versionName": "2.0.5+build.59",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.5+build.59",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.5+build.59/ERead-2.0.5+build.59-release.apk",
-  "changelog": "本次代码更新：\n\n- docs: finalize E10 review and device validation record\n- Merge remote-tracking branch 'origin/main' into develop\n- perf(reader): preserve live pages and add collapsible volume navigation\n- chore: point update manifest at published release\n- docs: record successful reader fix release dispatch\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
+  "versionCode": 60,
+  "versionName": "2.0.5+build.60",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.5+build.60",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.5+build.60/ERead-2.0.5+build.60-release.apk",
+  "changelog": "本次代码更新：\n\n- docs: finalize E11 incremental validation evidence\n- Merge remote-tracking branch 'origin/main' into develop\n- fix(reader): preserve flow transitions and stabilize chapter presentation\n- chore: point update manifest at published release\n- docs: record E10 release dispatch\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
