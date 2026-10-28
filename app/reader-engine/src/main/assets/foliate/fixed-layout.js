@@ -52,6 +52,8 @@ export class FixedLayout extends HTMLElement {
             width: 100%;
             height: 100%;
             display: flex;
+            /* The safe keyword keeps a page that is wider/taller than the viewport anchored at the start
+               instead of centring it, which would clip both edges and put the top out of reach. */
             justify-content: center;
             align-items: center;
             overflow: auto;
@@ -108,29 +110,29 @@ export class FixedLayout extends HTMLElement {
         const left = this.#left ?? {}
         const right = this.#center ?? this.#right ?? {}
         const target = side === 'left' ? left : right
-        const { width, height } = this.getBoundingClientRect()
+        const width = this.clientWidth, height = this.clientHeight
         const portrait = this.spread !== 'both' && this.spread !== 'portrait'
             && height > width
         this.#portrait = portrait
         const blankWidth = left.width ?? right.width ?? 0
         const blankHeight = left.height ?? right.height ?? 0
 
-        const scale = typeof this.#zoom === 'number' && !isNaN(this.#zoom)
-            ? this.#zoom
-            : (this.#zoom === 'fit-width'
-                ? (portrait || this.#center
-                    ? width / (target.width ?? blankWidth)
-                    : width / ((left.width ?? blankWidth) + (right.width ?? blankWidth)))
-                : (portrait || this.#center
-                    ? Math.min(
-                        width / (target.width ?? blankWidth),
-                        height / (target.height ?? blankHeight))
-                    : Math.min(
-                        width / ((left.width ?? blankWidth) + (right.width ?? blankWidth)),
-                        height / Math.max(
-                            left.height ?? blankHeight,
-                            right.height ?? blankHeight)))
-            ) || 1
+        const single = portrait || this.#center
+        const fitWidth = single
+            ? width / (target.width ?? blankWidth)
+            : width / ((left.width ?? blankWidth) + (right.width ?? blankWidth))
+        const fitPage = single
+            ? Math.min(width / (target.width ?? blankWidth), height / (target.height ?? blankHeight))
+            : Math.min(
+                width / ((left.width ?? blankWidth) + (right.width ?? blankWidth)),
+                height / Math.max(left.height ?? blankHeight, right.height ?? blankHeight))
+        // A portrait phone fills the width the way the book was drawn; the extra height scrolls.
+        // Landscape and spreads keep the whole page visible: a crop there would cut through both
+        // pages, and fit-width in a spread would push one page off screen.
+        const scale = (typeof this.#zoom === 'number' && !isNaN(this.#zoom) ? this.#zoom
+            : this.#zoom === 'fit-page' ? fitPage
+            : portrait ? fitWidth
+            : fitPage) || 1
 
         const transform = frame => {
             let { element, iframe, width, height, blank, onZoom } = frame
@@ -151,6 +153,7 @@ export class FixedLayout extends HTMLElement {
                 display: 'block',
                 flexShrink: '0',
                 marginBlock: 'auto',
+                marginInline: 'auto',
             })
             if (portrait && frame !== target) {
                 element.style.display = 'none'
@@ -165,6 +168,9 @@ export class FixedLayout extends HTMLElement {
     }
     async #showSpread({ left, right, center, side }) {
         this.#root.replaceChildren()
+        // Pages can be taller than the viewport now; a new page always starts at its top.
+        this.scrollTop = 0
+        this.scrollLeft = 0
         this.#left = null
         this.#right = null
         this.#center = null

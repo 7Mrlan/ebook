@@ -647,3 +647,23 @@ E11已有设备按钮核对：1035→1036→1037→1038→1037→1036→1035，6
 E11源码修复提交 `13ccad7`。仅合回origin/main的build59发布清单（update.json与release/update.json），未引入其他分支源码。推送develop/main后由main既有Android Release自动正式签名打包，不重复dispatch、不轮询Actions；正式包结果由用户查看GitHub。此次未更改导入/冷开缓存，首次其他书≤1s仍不列为完成。
 
 E11推送结果（2026-10-28）：远端Git已分别接受develop和main至 `d8ea27d`，源码修复 `13ccad7` 的app路径变更满足Android Release自动触发条件。未查询或轮询Actions运行结果，未声称远端正式APK已生成；此补记为纯文档提交，不触发重复打包。
+
+## 固定版式左右“色条”根因与修复（2026-10-28，build.64）
+
+现象：固定版式 EPUB（`诡秘之主` 这类整页排版的书）竖屏阅读时，屏幕左右各有一条与书页无关的暖色竖条；参考渲染（Readest，同为 foliate-js 系）页面铺满宽度、没有该条。
+
+根因（源码证据，不是猜测）：
+1. `fixed-layout.js` 的缩放缺省值是 **fit-page**（`#zoom` 未设置时走 `Math.min(width/w, height/h)`）。页面比例比屏幕更瘦长时，等比缩放后左右各留一条空白。
+2. 这条空白没有背景：`foliate-fxl` 的 `:host` 没有背景，`host.html` 的 html/body 透明，于是露出 WebView 自身底色 `setBackgroundColor(style.backgroundColor)`（`FoliateEngine.kt`），也就是阅读器的纸色。`page-deck.js` 的 `--reader-paper`、`paginator.js` 的 `#background` 都只作用于文本分页渲染器，**固定版式根本不创建它们**，所以调它们没有意义；`host.js` 给渲染器设的 `paper` 属性对 `foliate-fxl` 也无效（它只观察 `zoom`）。
+3. 也就是说：**书页没有被染成纸色，是书页之外的留白被染成了纸色**——两者必然对不上。
+
+修复（只改 `fixed-layout.js`，竖屏按宽度铺满，横屏与双页仍整页适配）：
+- 缺省缩放：`portrait` 时用 `fit-width`，横向单页（`#center`）与双页 spread 仍用 `fit-page`——横屏把单页放大到满宽会把左右都裁掉，双页铺满则会把另一页推出屏幕。
+- 溢出对齐改用 **auto 外边距**（`marginBlock/marginInline: auto`）而不是 `safe center`：后者要 Chrome 115+，旧 WebView 会丢弃声明并退回 `center`，反而把上下都裁掉且顶部不可达。
+- 视口改用 `clientWidth/clientHeight`，避免个别机型出现占位滚动条后内容被挤宽。
+- `#showSpread` 重置 `scrollTop/scrollLeft`：页面现在可能高于视口，新页必须从页首开始。
+- 没有采用「把书页背景刷到留白」的方案：`getComputedStyle().background` 是简写，含 `url()` 时会把整页贴图平铺到留白（比色条更糟），且双页时可能取到不可见那一页的颜色。
+
+验证：`node --input-type=module --check fixed-layout.js` 通过；`compileDebugKotlin + lintVitalRelease + assembleRelease` 通过（21s，160 tasks/19 executed）。正式签名 APK `2.0.6+build.64 / 64`，SHA-256 `ffe50f6222409ba1f202afae9c9fd25e6b13331829ca96d9057a027bb3e86e5b`，证书 `d725d104…aedee2`，label「洛书」。`UPSTREAM.md` 已同步该文件补丁说明与哈希。
+
+**未做设备验收**：书页是否真的铺满、被裁掉的底部比例是否可接受、纵向拖动能否滚动页面、横屏与双页是否仍整页可见，都需要用户实机确认。若更想「整页都看到、不留裁切」，把缺省缩放改回 fit-page 即可（会重新出现留白，但留白为纸色属正常 letterbox）。
