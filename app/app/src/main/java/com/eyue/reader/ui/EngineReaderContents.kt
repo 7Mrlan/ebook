@@ -1,13 +1,6 @@
 package com.eyue.reader.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -20,20 +13,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.eyue.reader.R
 import com.eyue.reader.data.AiSpeechBatchProgress
 import com.eyue.reader.data.Book
 import com.eyue.reader.engine.*
@@ -230,7 +215,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
                         scope.launch { listState.animateScrollToItem(sectionStarts[target]) }
                     }
                     TocPartRow(head, head.key in expandedGroups, head.key == highlightKey,
-                        pickMode, selected, cache,
+                        pickMode, selected, cache, animateSword = settled,
                         onToggle = { expandedGroups = expandedGroups.toggle(head.key) },
                         onOpen = { onNavigate(head.entry.anchor) },
                         onSelect = { checked, chapter -> selected = selected.select(chapter, checked) },
@@ -239,7 +224,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
                 }
                 if (section.children.isNotEmpty()) items(section.children, key = { it.key }) { row ->
                     TocChapterRow(row, row.key in expandedGroups, row.key == highlightKey,
-                        pickMode, selected, cache,
+                        pickMode, selected, cache, animateSword = settled,
                         onToggle = { expandedGroups = expandedGroups.toggle(row.key) },
                         onOpen = { onNavigate(row.entry.anchor) },
                         onSelect = { checked, chapter -> selected = selected.select(chapter, checked) },
@@ -286,6 +271,7 @@ private fun TocPartRow(
     onOpen: () -> Unit,
     onSelect: (Boolean, Int) -> Unit,
     selectable: Boolean,
+    animateSword: Boolean,
     onStep: (Int) -> Unit,
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminanceIsDark()
@@ -310,7 +296,10 @@ private fun TocPartRow(
             if (node.hasChildren) IconButton(onClick = onToggle,
                 modifier = Modifier.size(48.dp).semantics {
                     contentDescription = "${if (expanded) "收起" else "展开"}${node.entry.title}"
-                }) { ReaderContentsSword(open = expanded, dark = dark) }
+                }) {
+                    SwordArrow(if (expanded) SwordDirection.Down else SwordDirection.Right,
+                        dark = dark, animate = animateSword)
+                }
             else Spacer(Modifier.size(48.dp))
         },
         afterLeading = {
@@ -345,6 +334,7 @@ private fun TocChapterRow(
     onOpen: () -> Unit,
     onSelect: (Boolean, Int) -> Unit,
     selectable: Boolean,
+    animateSword: Boolean,
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminanceIsDark()
     val chapter = node.chapter
@@ -354,7 +344,10 @@ private fun TocChapterRow(
             if (node.hasChildren) IconButton(onClick = onToggle,
                 modifier = Modifier.size(48.dp).semantics {
                     contentDescription = "${if (expanded) "收起" else "展开"}${node.entry.title}"
-                }) { ReaderContentsSword(open = expanded, dark = dark) }
+                }) {
+                    SwordArrow(if (expanded) SwordDirection.Down else SwordDirection.Right,
+                        dark = dark, animate = animateSword)
+                }
             else Spacer(Modifier.size(48.dp))
         },
         afterLeading = {
@@ -377,55 +370,3 @@ private fun TocChapterRow(
     }
 }
 
-/**
- * The TOC reuses the reader's blade artwork: edge-on it points at the part it will open, and a tap
- * turns the same sword a quarter turn so it points at the chapters below. Only the turn is
- * animated, plus the arc the blade swept, which fades so it never competes with the list.
- */
-@Composable
-private fun ReaderContentsSword(open: Boolean, dark: Boolean, modifier: Modifier = Modifier) {
-    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
-    val rotation by animateFloatAsState(
-        targetValue = if (open) -90f else 0f,
-        animationSpec = if (motion) tween(durationMillis = 240, easing = CubicBezierEasing(.34f, 1.28f, .64f, 1f))
-        else tween(durationMillis = 0),
-        label = "contentsSword",
-    )
-    val trail = remember { Animatable(0f) }
-    // Opening the panel expands the current part, so the first composition must not look like a
-    // tap: the sweep only plays once the user actually changes a part's state.
-    var armed by remember { mutableStateOf(false) }
-    LaunchedEffect(open) {
-        if (!armed) { armed = true; return@LaunchedEffect }
-        if (!motion) { trail.snapTo(0f); return@LaunchedEffect }
-        trail.snapTo(1f)
-        trail.animateTo(0f, tween(durationMillis = 320, easing = LinearEasing))
-    }
-    val jade = if (dark) Color(0xFF79DFCA) else Color(0xFF087965)
-    Box(modifier.size(20.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.matchParentSize()) {
-            val alpha = trail.value * .4f
-            if (alpha > .01f && abs(rotation) > 1f) {
-                val radius = 8.5.dp.toPx()
-                drawArc(
-                    color = jade.copy(alpha = alpha),
-                    startAngle = rotation,
-                    sweepAngle = -rotation,
-                    useCenter = false,
-                    topLeft = Offset(size.width / 2f - radius, size.height / 2f - radius),
-                    size = Size(radius * 2f, radius * 2f),
-                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
-                )
-            }
-        }
-        Image(
-            painter = painterResource(if (dark) R.drawable.reader_search_sword_dark else R.drawable.reader_search_sword_light),
-            contentDescription = null,
-            modifier = Modifier.matchParentSize().graphicsLayer { rotationZ = rotation },
-        )
-    }
-}
-
-/** Light surfaces need the dark-stroke artwork and vice versa. */
-private fun Color.luminanceIsDark(): Boolean =
-    (0.299f * red + 0.587f * green + 0.114f * blue) < 0.5f

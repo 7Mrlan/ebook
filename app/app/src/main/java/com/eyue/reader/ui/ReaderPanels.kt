@@ -465,8 +465,9 @@ internal fun ReaderContentsPanel(book: Book, chapter: Int, page: Int, settings: 
                             if (group) IconButton(onClick = {
                                 expandedGroups = if (item.key in expandedGroups) expandedGroups - item.key else expandedGroups + item.key
                             }, modifier = Modifier.size(32.dp).testTag("reader_contents_toggle_${item.key}")) {
-                                Icon(if (item.key in expandedGroups) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                    if (item.key in expandedGroups) "收起${item.title}" else "展开${item.title}", Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                                SwordArrow(if (item.key in expandedGroups) SwordDirection.Down else SwordDirection.Right,
+                                    contentDescription = if (item.key in expandedGroups) "收起${item.title}" else "展开${item.title}",
+                                    dark = !colors.onSurface.luminanceIsDark())
                             }
                             if (selected) Text("在读", fontSize = 11.sp, color = colors.primary)
                         }

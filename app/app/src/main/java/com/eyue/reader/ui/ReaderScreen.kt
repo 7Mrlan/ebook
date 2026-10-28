@@ -16,8 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -1432,7 +1430,7 @@ internal fun ReaderScreen(
                 modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
                 Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val actionSize = Modifier.size(if (showTextSave) 40.dp else 48.dp)
-                    IconButton(onClick = { closeReader() }, modifier = actionSize) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回书架") }
+                    IconButton(onClick = { closeReader() }, modifier = actionSize) { SwordArrow(SwordDirection.Left, contentDescription = "返回书架") }
                     Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     QuickBookmarkAction(currentBookmarks.isNotEmpty(), ::toggleBookmark, actionSize)
                     if (editable) IconButton(onClick = {
@@ -1541,8 +1539,8 @@ internal fun ReaderScreen(
                     .padding(start = 16.dp, end = 16.dp, bottom = with(density) { toolbarHeight.toDp() } + 12.dp)
                     .widthIn(max = 360.dp).testTag("reader_jump_return"),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                Icon(if (previous.forward) Icons.AutoMirrored.Outlined.ArrowForward else Icons.AutoMirrored.Outlined.ArrowBack,
-                    if (previous.forward) "返回较后位置" else "返回较前位置", Modifier.size(18.dp))
+                SwordArrow(if (previous.forward) SwordDirection.Right else SwordDirection.Left,
+                    contentDescription = if (previous.forward) "返回较后位置" else "返回较前位置", size = 18.dp)
                 Text("返回 ${previous.title} · ${(previous.progress * 100).toInt()}%", modifier = Modifier.padding(start = 6.dp),
                     fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

@@ -43,3 +43,13 @@ gpt-6-luna/high只读增量审查未发现阻断：核对半屏与全屏约束�
 图标与动效：复用 `reader_search_sword_light/dark`，展开时 `rotationZ=-90°`（剑尖朝下），240ms 带轻微过冲；同时画一道 1px 玉色弧线（剑气）320ms 淡出。首次组合不播放弧线（打开目录会自动展开当前部）。`LocalAppMotionEnabled` 关闭或墨水屏时不做动画。深色判定用目录 Surface 的亮度，与面板底色天然一致。
 
 边界：没有改动任何 `Text`/`TextButton` 的默认字号、`缓存朗读章节` 的勾选流程、`已缓存`/`当前` 标记与导航行为。`./gradlew :app:compileDebugKotlin :app:lintVitalRelease :app:assembleRelease` 通过（BUILD SUCCESSFUL，1m 22s，160 tasks/21 executed）。正式签名 APK `2.0.6+build.62 / 62`，31,641,382 bytes，SHA-256 `e5505fcc409eba69685f56b73683c7b74faee3bacec072b4e53096da0f8511d9`，证书 SHA-256 `d725d104…aedee2`，label「洛书」。**未启动设备**：钉住条手感、父级条竖滑阈值（38dp）、剑气弧在实机上的观感仍需用户验收；《第一部→卷→章》三层目录里卷行也有宝剑入口，但未实测长目录滚动稳定性。
+
+## 方向箭头统一为宝剑（2026-10-28，build.63）
+
+用户要求把全 App 的方向箭头换成「对应方向的那把剑」，切换方向时加动画。实施后用户对「列表行右侧的剑」提出异议，据此明确一条边界，并已按此收敛：
+
+**剑只用于方向控制（点它会改变位置/展开状态）**：返回箭头（同意页、设置子页、TXT 顶栏、引擎阅读器顶栏）、目录展开收起（引擎目录与 TXT 目录统一为「收起朝右、展开朝下」）、「返回较前/较后位置」。**行内被动提示（`设置 → 清理缓存` 这类右侧 chevron）保持 Material chevron**——一行里同时出现剑与 chevron，或每条设置行都挂一把剑，会让装饰压过内容。
+
+`SwordIcons.kt` 提供 `SwordArrow(direction, dark, size, enabledAlpha, animate)`：复用 `reader_search_sword_light/dark`（剑尖朝左、珊瑚点在柄），方向变化时按最短弧转向（`shortestTurn`，180° 平局固定同一方向）并画一道「实际扫过的那段」玉色弧；首次组合只 snap 不动画，`animate=false` 供目录首帧自动展开使用。深色判定改为 `!LocalContentColor.current.luminanceIsDark()`，让彩色顶栏与 tonal 按钮也能选对图，不再依赖 `surface` 恰好同侧。
+
+字体、字号、其它图标、点击区域（48dp IconButton）与 `contentDescription` 均未改。`lintVitalRelease`＋`assembleRelease` 通过（2m36s，160 tasks/22 executed）；正式签名 APK `2.0.6+build.63 / 63`，SHA-256 `6d932726bb127c5b02f67b396f1578d35de98a556823168538c4f90222d29eb2`，证书 `d725d104…aedee2`，label「洛书」。**未启动设备**：剑在深色/彩色底上的可读性、转向动画的手感仍需实机验收。

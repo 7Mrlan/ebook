@@ -11,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -92,7 +91,7 @@ private enum class SettingsPage(val title: String) {
         if (page != null) Row(Modifier.fillMaxWidth().height(52.dp).semantics(mergeDescendants = true) {}.testTag("settings_subpage_header"),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = ::back, modifier = Modifier.testTag("settings_back")) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
+                SwordArrow(SwordDirection.Left, contentDescription = "返回")
             }
             Text(page.title, style = MaterialTheme.typography.titleMedium)
         }
