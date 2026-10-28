@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.eyue.reader.data.AiSpeechBatchProgress
 import com.eyue.reader.data.Book
@@ -25,7 +26,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, book: Book,
     onGenerate: ((Set<Int>) -> Unit)?, busy: Boolean, generation: AiSpeechBatchProgress?,
-    onCancel: (() -> Unit)?, cache: ReaderSpeechCacheStatus, onNavigate: (ReaderAnchor) -> Unit) {
+    onCancel: (() -> Unit)?, cache: ReaderSpeechCacheStatus, onNavigate: (ReaderAnchor) -> Unit) = Column(Modifier.fillMaxSize()) {
     val chapters = book.chapters
     val outline by key(session, chapters) {
         produceState(EngineReaderOutlineIndex.build(emptyList(), emptyList()), session, chapters) {
@@ -58,7 +59,9 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
     // The pick checkboxes are a tool, not furniture: they only appear while the user is actively
     // assembling a cache selection, and disappear again once the pick ends or completes.
     var pickMode by remember(book.id) { mutableStateOf(false) }
-    ReaderPanelTitle("目录", "${session?.metadata?.readingOrder?.size ?: 0} 个阅读章节或页面")
+    Text("${session?.metadata?.readingOrder?.size ?: 0} 个阅读章节或页面",
+        Modifier.padding(horizontal = 24.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (onGenerate != null) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!pickMode) {
@@ -115,7 +118,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
             pendingCurrentScroll = false
         }
     }
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 500.dp), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("reader_contents_list"), state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
         items(visibleRows, key = { it.key }) { row ->
             val chapter = row.chapter
             val isCurrent = visibleRows.getOrNull(visibleCurrentRow)?.key == row.key

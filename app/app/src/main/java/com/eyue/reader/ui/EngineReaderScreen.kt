@@ -12,8 +12,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -429,24 +427,18 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             }, busy = textEditBusy,
             editingUnavailableReason = if (book.format == BookFormat.PDF) "PDF 仅支持定位" else "出版物正文暂不支持编辑")
     }
-    // Constrain the content, not the modal's anchor modifier: the latter can measure
-    // full-window anchors for a half-height surface and place it at the top of the screen.
-    val interfaceContentHeight = with(LocalDensity.current) {
-        (LocalWindowInfo.current.containerSize.height.toDp() * .5f - 48.dp).coerceAtLeast(1.dp)
+    if (panel == "contents") ReaderFullscreenContents(settings, onClose = { panel = null }) {
+        EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,
+            speechGeneration, onCancelSpeech, cache, { navigate(it) })
     }
-    if (panel != null && panel != "fonts" && panel != "search") ModalBottomSheet(onDismissRequest = { panel = null }, containerColor = colors.surface,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = panel == "interface"),
-        sheetGesturesEnabled = panel != "interface",
-        shape = appShape(24.dp)) {
+    if (panel == "interface" || panel == "preferences" || panel == "annotations") ReaderFixedHalfSheet(settings, onDismiss = { panel = null }) {
         when (panel) {
-            "interface" -> Box(Modifier.fillMaxWidth().height(interfaceContentHeight)) { ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
+            "interface" -> ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
                 onSettings, onImportFont, onImportBackground, { panel = "fonts" }, fontSelection,
                 layoutControls = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true,
-                backgroundImageAvailable = book.format != BookFormat.PDF) }
+                backgroundImageAvailable = book.format != BookFormat.PDF)
             "preferences" -> ReaderPreferencesPanel(settings, onSettings, onResetDefaults,
                 sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true)
-            "contents" -> EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,
-                speechGeneration, onCancelSpeech, cache, { navigate(it) })
             "annotations" -> {
                 TextButton(onClick = { panel = null; selectedPassage() }) { Text("标记当前选区") }
                 ReaderAnnotationsPanel(book, book.format == BookFormat.PDF, annotations, annotationFilter, { annotationFilter = it },
@@ -468,10 +460,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             if (match == null) snack.showSnackbar("已打开原章节；旧批注和摘录仍完整保留")
                         }
                     }
-                }, onDeleteAnnotation)
+                }, onDeleteAnnotation, modifier = Modifier.weight(1f))
             }
         }
-        Spacer(Modifier.height(24.dp))
     }
     if (panel == "fonts") ReaderFontSettings(settings, onSettings, onImportFont, { panel = "interface" }, fontSelection)
     selected?.let { selection ->

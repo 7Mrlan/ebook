@@ -1558,7 +1558,7 @@ internal fun ReaderScreen(
         }
         if (panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS || panel == ReaderPanel.FONTS) {
             Surface(color = colors.surface, shadowElevation = 4.dp,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = halfScreen).testTag("reader_settings_sheet")) {
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(halfScreen).testTag("reader_settings_sheet")) {
                 if (panel != ReaderPanel.SETTINGS) ReaderCompactSettings(requestedSettings, raster, onSettings,
                     onImportFont, onImportBackground, onFonts = { panel = ReaderPanel.FONTS }, fontSelection = fontSelection)
                 else ReaderPreferencesPanel(requestedSettings, onSettings, {
@@ -1685,9 +1685,7 @@ internal fun ReaderScreen(
                 onReplace = if (editable) ::applySearchEdit else null, busy = textEditBusy)
         }
         ReaderPanel.ANNOTATIONS -> {
-            ModalBottomSheet(onDismissRequest = { panel = null },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.surface) {
-                ReaderDialogAppearance(settings)
+            ReaderFixedHalfSheet(settings, onDismiss = { panel = null }) {
                 ReaderAnnotationsPanel(book, raster, annotations, annotationKind, { annotationKind = it },
                     annotationQuery, { annotationQuery = it }, onJump = { item -> jump(item.chapterIndex, item.pageIndex, item.characterOffset, item.imagePath); panel = null }, onDelete = onDeleteAnnotation)
             }

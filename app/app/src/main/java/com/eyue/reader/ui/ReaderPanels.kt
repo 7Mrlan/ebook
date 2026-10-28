@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -268,8 +267,9 @@ internal fun ReaderColorPicker(selected: Long, onColor: (Long) -> Unit) {
 @Composable
 internal fun ReaderAnnotationsPanel(
     book: Book, raster: Boolean, annotations: List<Annotation>, kind: AnnotationKind?, onKind: (AnnotationKind?) -> Unit,
-    query: String, onQuery: (String) -> Unit, onJump: (Annotation) -> Unit, onDelete: (String) -> Unit
-) {
+    query: String, onQuery: (String) -> Unit, onJump: (Annotation) -> Unit, onDelete: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) = Column(modifier.fillMaxWidth()) {
     ReaderPanelTitle("书签与笔记", "彩色摘录随阅读位置保存")
     OutlinedTextField(query, onQuery, Modifier.fillMaxWidth().padding(horizontal = 24.dp), singleLine = true,
         placeholder = { Text("搜索摘录、笔记或章节") }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
@@ -277,7 +277,7 @@ internal fun ReaderAnnotationsPanel(
     val matches = annotations.filter { item -> item.bookId == book.id && (kind == null || kind == item.kind) &&
         (query.isBlank() || "${item.quote} ${item.note} ${book.chapters.getOrNull(item.chapterIndex)?.title}".contains(query.trim(), ignoreCase = true))
     }.sortedByDescending { it.createdAt }
-    LazyColumn(Modifier.fillMaxWidth().height(360.dp), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (matches.isEmpty()) item { Text("暂无匹配记录。长按正文可添加笔记或彩色标记。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(matches, key = { it.id }) { item ->
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant,
@@ -358,9 +358,7 @@ internal fun ReaderContentsPanel(book: Book, chapter: Int, page: Int, settings: 
         Surface(Modifier.fillMaxSize().testTag("reader_contents_fullscreen"), color = colors.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose, modifier = Modifier.testTag("reader_contents_close")) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "关闭目录")
-                    }
+                    ReaderContentsReturnButton(settings.nightMode, onClose)
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("目录", style = MaterialTheme.typography.titleLarge)
                         Text(book.title, style = MaterialTheme.typography.bodySmall,
