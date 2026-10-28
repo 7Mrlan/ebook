@@ -29,3 +29,17 @@ gpt-6-luna/high只读增量审查未发现阻断：核对半屏与全屏约束�
 本轮没有启动模拟器/实机；面板高度、输入法/Insets、拖动手感、日夜图标的设备视觉验收由用户完成。源码/构建检查不冒称设备验收通过。
 
 用户最新明确要求“做好不要发布，提交就行”：仅在develop做本地Git提交，不推送、不触发Actions，不改发布清单。此前只读取远端Git引用，没有执行本轮push。
+
+## 目录固定父级与宝剑开合（2026-10-28）
+
+用户要求：展开某部后父级标题常驻顶部，当前章紧贴父级条下方；子级可双向滚动；手指落在父级条上竖滑等于在「第几部」之间快跳；开合图标改用阅读器已有的宝剑图形（收起朝右、展开朝下）并带点击动效；**明确不改任何字号**，也不加面板进场动画。
+
+实现：`EngineReaderContents` 按 depth 0 切片成 `TocSection`，**每个部头一律 stickyHeader**——钉住项必须由下一个钉住项顶出，否则上一个部的标题会压住后面的部。子级用 `items` 追加。`sectionStarts` 与 `flatIndex` 按「1 个部头 + N 个子级」计算，供快跳与当前定位使用。
+
+当前定位：只有当前节点**在可见行里精确命中**时才滚动（`currentExact`），避免用祖先回退值把列表停在部头；滚动后 `scrollBy(-48dp)` 把当前章压到钉住条下沿（部行实际高 48dp，来自 48dp 开合按钮）。首次定位完成前列表 `alpha=0`，避免打开目录时先看到折叠列表再跳；700ms 兜底防止定位不收敛时列表一直不可见。
+
+手势：部头上的 `pointerInput` 吃掉竖向拖动并按方向 `animateScrollToItem` 到相邻部；`rememberUpdatedState` 保证展开状态变化后仍用最新的 section 索引。子级区域不接管手势，保持双向滚动。
+
+图标与动效：复用 `reader_search_sword_light/dark`，展开时 `rotationZ=-90°`（剑尖朝下），240ms 带轻微过冲；同时画一道 1px 玉色弧线（剑气）320ms 淡出。首次组合不播放弧线（打开目录会自动展开当前部）。`LocalAppMotionEnabled` 关闭或墨水屏时不做动画。深色判定用目录 Surface 的亮度，与面板底色天然一致。
+
+边界：没有改动任何 `Text`/`TextButton` 的默认字号、`缓存朗读章节` 的勾选流程、`已缓存`/`当前` 标记与导航行为。`./gradlew :app:compileDebugKotlin :app:lintVitalRelease :app:assembleRelease` 通过（BUILD SUCCESSFUL，1m 22s，160 tasks/21 executed）。正式签名 APK `2.0.6+build.62 / 62`，31,641,382 bytes，SHA-256 `e5505fcc409eba69685f56b73683c7b74faee3bacec072b4e53096da0f8511d9`，证书 SHA-256 `d725d104…aedee2`，label「洛书」。**未启动设备**：钉住条手感、父级条竖滑阈值（38dp）、剑气弧在实机上的观感仍需用户验收；《第一部→卷→章》三层目录里卷行也有宝剑入口，但未实测长目录滚动稳定性。
