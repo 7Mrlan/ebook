@@ -1,7 +1,7 @@
 {
-  "versionCode": 63,
-  "versionName": "2.0.6+build.63",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.6+build.63",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.6+build.63/Luoshu-2.0.6+build.63-release.apk",
-  "changelog": "本次代码更新：\n\n- Merge remote-tracking branch 'origin/main' into develop\n- feat(ui): one sword for every turn, not for every row\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
+  "versionCode": 64,
+  "versionName": "2.0.6+build.64",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.6+build.64",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.6+build.64/Luoshu-2.0.6+build.64-release.apk",
+  "changelog": "本次代码更新：\n\n- feat(reader): let the reader choose fill-width or whole page\n- Merge remote-tracking branch 'origin/main' into develop\n- fix(reader): fill the width for portrait fixed-layout pages\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
