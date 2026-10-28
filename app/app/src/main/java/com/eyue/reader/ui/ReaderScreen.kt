@@ -69,6 +69,9 @@ import com.eyue.reader.engine.ReaderAnchor
 import com.eyue.reader.engine.ReaderDecoration
 import com.eyue.reader.engine.ReaderSelection
 import com.eyue.reader.engine.ReaderEngineException
+import com.eyue.reader.engine.*
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -90,8 +93,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 internal data class ReaderTextPage(val start: Int, val end: Int, val imageIndex: Int = -1)
-internal data class ReaderSearchResult(val chapter: Int, val page: Int, val offset: Int, val snippet: String)
-internal data class ReaderSearchDraft(val query: String, val replacement: String)
+internal data class ReaderSearchResult(val chapter: Int, val page: Int, val offset: Int, val snippet: String,
+    val query: String? = null, val options: ReaderSearchOptions = ReaderSearchOptions(),
+    val changes: List<com.eyue.reader.data.TextReplacement> = emptyList())
+internal data class ReaderSearchDraft(val query: String, val replacement: String, val options: ReaderSearchOptions = ReaderSearchOptions())
 private enum class ReaderPanel { INTERFACE, SETTINGS, FONTS, SPACING, CONTENTS, SEARCH, ANNOTATIONS }
 private data class ReaderReturnPosition(val chapter: Int, val page: Int, val offset: Int, val imagePath: String?,
     val imageIndex: Int?, val title: String, val progress: Float, val forward: Boolean)
@@ -150,7 +155,7 @@ internal fun ReaderScreen(
         EngineReaderScreen(book, settings, annotations, onClose, onReaderAnchor, onSettings,
             onAddAnnotation, onDeleteAnnotation, onImportFont, onImportBackground, onSpeechSettings, volumeEvents,
             onResetDefaults, onGenerateSpeech, speechGenerationBusy, speechCacheConfig, speechCacheRevision,
-            speechGeneration, onCancelSpeech, commonVoiceRoles, onRoleSelection, einkMode)
+            speechGeneration, onCancelSpeech, commonVoiceRoles, onRoleSelection, einkMode, onReplaceMatch, textEditBusy, resumeSearch, onSearchClosed)
         return
     }
     ReaderWindowPolicy(settings)
@@ -270,8 +275,10 @@ internal fun ReaderScreen(
     var noteDraft by remember { mutableStateOf("") }
     var markColor by remember { mutableStateOf(ReaderMarkColors.first().second) }
     var underlineStyle by remember { mutableStateOf(UnderlineStyle.STRAIGHT) }
-    var searchQuery by remember(book.id) { mutableStateOf(resumeSearch?.query.orEmpty()) }
+    val searchState = remember(book.id, book.contentVersion) { ReaderSearchUiState(resumeSearch?.query.orEmpty(), resumeSearch?.options ?: ReaderSearchOptions()) }
+    var searchReturn by remember(book.id, book.contentVersion) { mutableStateOf<ReaderReturnPosition?>(null) }
     var highlightQuery by remember(book.id) { mutableStateOf("") }
+    var highlightMatch by remember(book.id, book.contentVersion) { mutableStateOf<ReaderSearchMatch?>(null) }
     var annotationQuery by remember(book.id) { mutableStateOf("") }
     var annotationKind by remember(book.id) { mutableStateOf<AnnotationKind?>(null) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
@@ -436,7 +443,7 @@ internal fun ReaderScreen(
 
     fun jump(chapterNumber: Int, pageNumber: Int = 0, offset: Int = 0, imagePath: String? = null, imageIndexHint: Int? = null,
              fromSpeech: Boolean = false) {
-        if (!fromSpeech) { highlightQuery = ""; pauseSpeechForNavigation() }
+        if (!fromSpeech) { highlightQuery = ""; highlightMatch = null; pauseSpeechForNavigation() }
         lastPagePending = false
         initialPositionPending = false
         restoring = true
@@ -562,7 +569,7 @@ internal fun ReaderScreen(
     }
     fun move(direction: Int) {
         if (book.chapters.isEmpty() || document == null || reflowing || restoring) return
-        highlightQuery = ""
+        highlightQuery = ""; highlightMatch = null
         pauseSpeechForNavigation()
         chromeVisible = false
         if (settings.readingMode == ReadingMode.SCROLL &&
@@ -908,7 +915,7 @@ internal fun ReaderScreen(
     LaunchedEffect(book.id, listState, speech) {
         listState.interactionSource.interactions.collect { interaction ->
             when (interaction) {
-                is DragInteraction.Start -> { highlightQuery = ""; manualDrag = true; pauseSpeechForNavigation() }
+                is DragInteraction.Start -> { highlightQuery = ""; highlightMatch = null; manualDrag = true; pauseSpeechForNavigation() }
                 is DragInteraction.Stop, is DragInteraction.Cancel -> manualDrag = false
             }
         }
@@ -932,7 +939,10 @@ internal fun ReaderScreen(
     BackHandler(enabled = (panel == null || panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS) && selectedPassage == null && txtSelection == null &&
         tappedNoteIds.isEmpty() && tappedSourceFootnote == null && speechError == null) {
         if (panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS) panel = null
-        else if (chromeVisible) chromeVisible = false else closeReader()
+        else if (searchReturn != null) {
+            searchReturn?.let { jump(it.chapter, it.page, it.offset, it.imagePath, it.imageIndex) }
+            searchReturn = null
+        } else if (chromeVisible) chromeVisible = false else closeReader()
     }
     DisposableEffect(activity, settings.nightMode) {
         val controller = activity?.let { WindowCompat.getInsetsController(it.window, it.window.decorView) }
@@ -1329,7 +1339,7 @@ internal fun ReaderScreen(
                                         .testTag("reader_inline_image_${sourceChapter}_${page.imageIndex}"), description = "正文插图", einkMode = einkMode)
                             } else ReaderSelectableText(rememberReaderAnnotatedPage(renderDocument.text.getOrNull(sourceChapter).orEmpty(), page, book.id, sourceChapter, annotations, highlightQuery,
                                 colors.primaryContainer, settings.nightMode, renderDocument.sourceStyles.getOrNull(sourceChapter), textStyle, spokenRange(sourceChapter),
-                                renderChapters.getOrNull(sourceChapter)?.sourceFootnotes.orEmpty()), textStyle, sourceChapter, index, page.start, selectionReset,
+                                renderChapters.getOrNull(sourceChapter)?.sourceFootnotes.orEmpty(), highlightMatch), textStyle, sourceChapter, index, page.start, selectionReset,
                                 onAction = { selection, kind -> openSelection(selection, kind) }, modifier = Modifier.fillMaxWidth()
                                     .onSizeChanged { scrollBlockHeights[sourceChapter to index] = it.height }.padding(bottom =
                                     if (readerParagraphGapAfter(renderDocument.text.getOrNull(sourceChapter).orEmpty(), page.end))
@@ -1348,7 +1358,7 @@ internal fun ReaderScreen(
                     }
                 }
                 else -> {
-                    val latestDragStart by rememberUpdatedState { highlightQuery = ""; manualDrag = true; pauseSpeechForNavigation() }
+                    val latestDragStart by rememberUpdatedState { highlightQuery = ""; highlightMatch = null; manualDrag = true; pauseSpeechForNavigation() }
                     val latestPageTurn by rememberUpdatedState { direction: Int -> move(direction) }
                     // A swipe on the reading axis turns the page; only the axis can change the recognizer.
                     Box(Modifier.fillMaxSize().pointerInput(book.id, settings.readingMode, speech) {
@@ -1396,7 +1406,7 @@ internal fun ReaderScreen(
                                         .testTag("reader_inline_image_${sourceChapter}_${page.imageIndex}"), description = "正文插图", einkMode = einkMode)
                             } else ReaderSelectableText(rememberReaderAnnotatedPage(sourceText, page, book.id, sourceChapter, annotations, highlightQuery,
                                 colors.primaryContainer, settings.nightMode, content.styles, textStyle, spokenRange(sourceChapter),
-                                content.chapter.sourceFootnotes), textStyle, sourceChapter, sourcePage, page.start, selectionReset,
+                                content.chapter.sourceFootnotes, highlightMatch), textStyle, sourceChapter, sourcePage, page.start, selectionReset,
                                 onAction = { selection, kind -> if (interactive) openSelection(selection, kind) }, modifier = Modifier.fillMaxSize().padding(readerContentPadding(settings)),
                                 onTextLayout = { if (interactive && current != null)
                                     rememberLayout(sourceChapter, sourcePage, it, renderDocument, renderPages, renderGeneration, renderStore) },
@@ -1452,7 +1462,7 @@ internal fun ReaderScreen(
                         Icon(Icons.Outlined.SkipPrevious, "上一章", Modifier.size(22.dp))
                     }
                     ReaderProgressSlider(progressDraft ?: if (!raster) progress else if (totalPages <= 1) 0f else (globalPage - 1).toFloat() / (totalPages - 1),
-                        onValueChange = { highlightQuery = ""; pauseSpeechForNavigation(); progressDraft = it }, onValueChangeFinished = {
+                        onValueChange = { highlightQuery = ""; highlightMatch = null; pauseSpeechForNavigation(); progressDraft = it }, onValueChangeFinished = {
                             progressDraft?.let(::seekProgress)
                             progressDraft = null
                         }, enabled = (!raster || totalPages > 1) && !reflowing && !restoring,
@@ -1559,6 +1569,13 @@ internal fun ReaderScreen(
                     sourceCssAvailable = !raster && book.format in setOf(BookFormat.EPUB, BookFormat.MOBI))
             }
         }
+        searchReturn?.takeIf { !chromeVisible && panel == null && selectedPassage == null && txtSelection == null }?.let { previous ->
+            ReaderSearchReturnTag(settings.nightMode, previous.title, onReturn = {
+                jump(previous.chapter, previous.page, previous.offset, previous.imagePath, previous.imageIndex)
+                searchReturn = null
+            }, onResults = { panel = ReaderPanel.SEARCH }, onDismiss = { searchReturn = null; highlightQuery = ""; highlightMatch = null },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 30.dp))
+        }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
     }
@@ -1627,21 +1644,52 @@ internal fun ReaderScreen(
             jumpPage(targetChapter, targetPage); panel = null
             }
         }
-        ReaderPanel.SEARCH, ReaderPanel.ANNOTATIONS -> {
-            ModalBottomSheet(onDismissRequest = { panel = null; onSearchClosed() },
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                containerColor = colors.surface) {
-                ReaderDialogAppearance(settings)
-                when (panel) {
-                    ReaderPanel.SEARCH -> ReaderSearchPanel(book, document, raster, searchQuery, { searchQuery = it },
-                        onReplaceMatch = onReplaceMatch, onReplaceAll = onReplaceAll, replacing = textEditBusy,
-                        initialReplacement = resumeSearch?.replacement.orEmpty()) { result ->
-                        jump(result.chapter, result.page, result.offset); highlightQuery = searchQuery.trim(); panel = null; onSearchClosed()
-                    }
-                    ReaderPanel.ANNOTATIONS -> ReaderAnnotationsPanel(book, raster, annotations, annotationKind, { annotationKind = it },
-                        annotationQuery, { annotationQuery = it }, onJump = { item -> jump(item.chapterIndex, item.pageIndex, item.characterOffset, item.imagePath); panel = null }, onDelete = onDeleteAnnotation)
-                    else -> Unit
+        ReaderPanel.SEARCH -> {
+            val metadata = remember(book.id, book.contentVersion, book.chapters) {
+                ReaderMetadata(book.title, book.author, book.chapters.mapIndexed { index, chapter ->
+                    ReaderEntry(chapter.title, ReaderAnchor.Text(0, index, 0))
+                })
+            }
+            fun applySearchEdit(match: ReaderSearchMatch, replacement: String) {
+                scope.launch {
+                    try {
+                        val result = verifySearchEdit(context, book, match, searchState.submittedQuery, searchState.options, replacement)
+                        onReplaceMatch?.invoke(result, match.text, replacement)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (failure: Exception) { snackbar.showSnackbar(failure.message ?: "修改失败，原文已保留") }
                 }
+            }
+            val editable = book.mode == LibraryMode.NOVEL && !raster && !book.cloudOnly && onReplaceMatch != null
+            ReaderSearchScreen(searchState, "${book.id}:${book.contentVersion}", chapterIndex, settings.nightMode,
+                LocalAppMotionEnabled.current && !einkMode,
+                search = { request ->
+                    if (nativeTextSession != null) nativeTextSession.searchBatches(request).map { batch ->
+                        batch.copy(matches = batch.matches.map(book::searchDisplayMatch))
+                    } else searchReaderEntryBatches(metadata, request, { index ->
+                        check(!raster) { "此格式没有可搜索的正文文字层" }
+                        loadChapterContent(context, book, index).text
+                    }) { index, start, _, _ -> ReaderAnchor.Text(0, index, start) }
+                        .map { batch -> batch.copy(matches = batch.matches.map(book::searchDisplayMatch)) }.flowOn(Dispatchers.IO)
+                }, onDismiss = { panel = null; onSearchClosed() }, onNavigate = { match ->
+                    latestCommitPosition()
+                    searchReturn = ReaderReturnPosition(chapterIndex, pageIndex, characterOffset, positionImagePath,
+                        currentPageRange?.imageIndex?.takeIf { it >= 0 }, chapterTitle, progress, false)
+                    val target = match.anchor as? ReaderAnchor.Text
+                    if (target != null) {
+                        jump(target.chapter, 0, target.offset)
+                        highlightQuery = match.matchedText
+                        highlightMatch = match
+                        panel = null; chromeVisible = false
+                    }
+                }, onEdit = if (editable) ::applySearchEdit else null,
+                onReplace = if (editable) ::applySearchEdit else null, busy = textEditBusy)
+        }
+        ReaderPanel.ANNOTATIONS -> {
+            ModalBottomSheet(onDismissRequest = { panel = null },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = colors.surface) {
+                ReaderDialogAppearance(settings)
+                ReaderAnnotationsPanel(book, raster, annotations, annotationKind, { annotationKind = it },
+                    annotationQuery, { annotationQuery = it }, onJump = { item -> jump(item.chapterIndex, item.pageIndex, item.characterOffset, item.imagePath); panel = null }, onDelete = onDeleteAnnotation)
             }
         }
         ReaderPanel.INTERFACE, ReaderPanel.SETTINGS, null -> Unit
@@ -1689,17 +1737,23 @@ internal fun readerPageText(text: String, page: ReaderTextPage): String = text.s
 @Composable
 private fun rememberReaderAnnotatedPage(text: String, page: ReaderTextPage, bookId: String, chapter: Int,
     annotations: List<Annotation>, query: String, searchColor: Color, night: Boolean, sourceStyles: ReaderSourceStyles?,
-    baseStyle: TextStyle, spoken: IntRange?, sourceFootnotes: List<SourceFootnote>): AnnotatedString =
-    remember(text, page, bookId, chapter, annotations, query, searchColor, night, sourceStyles, baseStyle, spoken, sourceFootnotes) {
-        readerAnnotatedPage(text, page, bookId, chapter, annotations, query, searchColor, night, sourceStyles, baseStyle, spoken, sourceFootnotes)
+    baseStyle: TextStyle, spoken: IntRange?, sourceFootnotes: List<SourceFootnote>, searchMatch: ReaderSearchMatch? = null): AnnotatedString =
+    remember(text, page, bookId, chapter, annotations, query, searchColor, night, sourceStyles, baseStyle, spoken, sourceFootnotes, searchMatch) {
+        readerAnnotatedPage(text, page, bookId, chapter, annotations, query, searchColor, night, sourceStyles, baseStyle, spoken, sourceFootnotes, searchMatch)
     }
 
 private fun readerAnnotatedPage(text: String, page: ReaderTextPage, bookId: String, chapter: Int, annotations: List<Annotation>,
     query: String, searchColor: Color, night: Boolean, sourceStyles: ReaderSourceStyles?, baseStyle: TextStyle,
-    spoken: IntRange? = null, sourceFootnotes: List<SourceFootnote> = emptyList()): AnnotatedString {
+    spoken: IntRange? = null, sourceFootnotes: List<SourceFootnote> = emptyList(), searchMatch: ReaderSearchMatch? = null): AnnotatedString {
     val visible = readerPageText(text, page)
     val result = AnnotatedString.Builder(sourceStyles?.apply(text, page.start, page.end, baseStyle) ?: AnnotatedString(visible))
-    readerSearchHighlight(visible, query, searchColor).spanStyles.forEach { result.addStyle(it.item, it.start, it.end) }
+    if (searchMatch != null) {
+        if (searchMatch.entryIndex == chapter) searchMatch.spans.forEach { span ->
+            val start = (searchMatch.excerptStart + span.start - page.start).coerceIn(0, visible.length)
+            val end = (searchMatch.excerptStart + span.endExclusive - page.start).coerceIn(0, visible.length)
+            if (end > start) result.addStyle(SpanStyle(background = Color(0xFFF16F85).copy(alpha = if (night) .30f else .22f)), start, end)
+        }
+    } else readerSearchHighlight(visible, query, searchColor).spanStyles.forEach { result.addStyle(it.item, it.start, it.end) }
     sourceFootnotes.filter { it.imagePath == null }.forEach { item ->
         val start = (item.start - page.start).coerceIn(0, visible.length)
         val end = (item.end - page.start).coerceIn(0, visible.length)

@@ -27,6 +27,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -41,6 +42,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     speechGeneration: AiSpeechBatchProgress? = null, onCancelSpeech: (() -> Unit)? = null,
     commonVoiceRoles: List<BookVoiceRole>? = null, onRoleSelection: ((String) -> Unit)? = null,
     einkMode: Boolean = false,
+    onReplaceMatch: ((ReaderSearchResult, String, String) -> Unit)? = null,
+    textEditBusy: Boolean = false, resumeSearch: ReaderSearchDraft? = null, onSearchClosed: () -> Unit = {},
 ) {
     ReaderWindowPolicy(settings)
     val context = LocalContext.current
@@ -66,7 +69,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             settings.background == ReaderBackground.IMAGE && !settings.nightMode && !einkMode
         },
         overridePublisherStyle = !settings.useSourceCss)
-    var panel by remember(book.id) { mutableStateOf<String?>(null) }
+    var panel by remember(book.id) { mutableStateOf<String?>(if (resumeSearch != null) "search" else null) }
     var chrome by remember(book.id) { mutableStateOf(false) }
     val latestOnAnchor by rememberUpdatedState(onAnchor)
     val latestAnnotations by rememberUpdatedState(annotations)
@@ -142,8 +145,20 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         stopSpeech(); sessionRef?.location?.value?.let { onAnchor(it.encode()) }
         onClose()
     }
+    val searchState = remember(book.id, book.contentVersion) { ReaderSearchUiState(resumeSearch?.query.orEmpty(), resumeSearch?.options ?: ReaderSearchOptions()) }
+    var searchHit by remember(identity) { mutableStateOf<ReaderSearchMatch?>(null) }
+    var searchOrigin by remember(identity) { mutableStateOf<ReaderAnchor?>(null) }
+    var searchOriginLabel by remember(identity) { mutableStateOf("") }
     fun openPanel(value: String) { panel = value; chrome = false }
-    BackHandler { when { panel != null -> panel = null; chrome -> chrome = false; else -> closeReader() } }
+    BackHandler { when {
+        panel != null -> { panel = null; onSearchClosed() }
+        searchOrigin != null -> {
+            val target = searchOrigin; searchOrigin = null; searchHit = null
+            operation { target?.let { sessionRef?.navigate(it) } }
+        }
+        chrome -> chrome = false
+        else -> closeReader()
+    } }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, identity) {
         val observer = LifecycleEventObserver { _, event ->
@@ -154,9 +169,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    var query by remember(book.id) { mutableStateOf("") }
-    var results by remember(book.id) { mutableStateOf<List<ReaderSearchMatch>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
     var annotationQuery by remember(book.id) { mutableStateOf("") }
     var annotationFilter by remember(book.id) { mutableStateOf<AnnotationKind?>(null) }
     var note by remember { mutableStateOf("") }
@@ -170,14 +182,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     // during book opening, where that IO competes with the live page and font preparation.
     val cache = if (panel == "contents") rememberSpeechCacheStatus(book, speechCacheConfig, speechCacheRevision, commonVoiceRoles)
         else ReaderSpeechCacheStatus()
-    LaunchedEffect(query, sessionRef) {
-        val session = sessionRef ?: return@LaunchedEffect
-        results = emptyList(); searching = false
-        if (query.isBlank()) return@LaunchedEffect
-        delay(250); searching = true
-        try { results = session.search(query) } catch (error: Exception) { report(error) }
-        finally { searching = false }
-    }
     val session = sessionRef
     val entry = session?.entryIndex(anchor) ?: 0
     val progress = session?.progress(anchor) ?: book.progress
@@ -301,11 +305,11 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             snack.showSnackbar("旧位置和批注已保留，本次按章节恢复位置")
                         }
                     }
-                    LaunchedEffect(current, annotations) {
+                    LaunchedEffect(current, annotations, searchHit) {
                         current.decorate(annotations.filter { it.bookId == book.id && it.kind != AnnotationKind.BOOKMARK }.mapNotNull { annotation ->
                             annotation.readerAnchor?.let { ReaderDecoration(annotation.id, ReaderAnchor.decode(it),
                                 (annotation.color ?: ReaderMarkColors.first().second).toInt(), annotation.kind == AnnotationKind.UNDERLINE) }
-                        })
+                        } + listOfNotNull(searchHit?.let { ReaderDecoration("reader-search-hit", it.anchor, 0x66F16F85) }))
                     }
                     LaunchedEffect(current, settings.volumePaging) {
                         if (settings.volumePaging) volumeEvents.collect { latestTurnPage(it > 0) }
@@ -403,15 +407,34 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     }
                 }
             }
+            searchOrigin?.takeIf { panel == null && !chrome }?.let { origin ->
+                ReaderSearchReturnTag(settings.nightMode, searchOriginLabel, onReturn = {
+                    searchOrigin = null; searchHit = null; navigate(origin)
+                }, onResults = { openPanel("search") }, onDismiss = { searchOrigin = null; searchHit = null },
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 30.dp))
+            }
             SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = if (chrome) 210.dp else 24.dp))
         }
+    }
+    if (panel == "search" && session != null) {
+        ReaderSearchScreen(searchState, session, entry, settings.nightMode, motion,
+            search = { request -> session.searchBatches(request).map { batch -> batch.copy(matches = batch.matches.map(book::searchDisplayMatch)) } },
+            onDismiss = { panel = null; onSearchClosed() }, onNavigate = { match ->
+                val origin = session.location.value
+                if (origin != null) {
+                    searchOrigin = origin
+                    searchOriginLabel = chapter.ifBlank { "阅读位置" }
+                }
+                searchHit = match; navigate(match.anchor)
+            }, busy = textEditBusy,
+            editingUnavailableReason = if (book.format == BookFormat.PDF) "PDF 仅支持定位" else "出版物正文暂不支持编辑")
     }
     // Constrain the content, not the modal's anchor modifier: the latter can measure
     // full-window anchors for a half-height surface and place it at the top of the screen.
     val interfaceContentHeight = with(LocalDensity.current) {
         (LocalWindowInfo.current.containerSize.height.toDp() * .5f - 48.dp).coerceAtLeast(1.dp)
     }
-    if (panel != null && panel != "fonts") ModalBottomSheet(onDismissRequest = { panel = null }, containerColor = colors.surface,
+    if (panel != null && panel != "fonts" && panel != "search") ModalBottomSheet(onDismissRequest = { panel = null }, containerColor = colors.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = panel == "interface"),
         sheetGesturesEnabled = panel != "interface",
         shape = appShape(24.dp)) {
@@ -424,14 +447,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true)
             "contents" -> EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,
                 speechGeneration, onCancelSpeech, cache, { navigate(it) })
-            "search" -> {
-                OutlinedTextField(query, { query = it }, label = { Text("搜索正文") }, modifier = Modifier.fillMaxWidth().padding(16.dp))
-                if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
-                    if (query.isNotBlank() && !searching && results.isEmpty()) item { Text("没有找到匹配内容", Modifier.padding(20.dp)) }
-                    items(results) { match -> TextButton(onClick = { navigate(match.anchor) }) { Text(match.text) } }
-                }
-            }
             "annotations" -> {
                 TextButton(onClick = { panel = null; selectedPassage() }) { Text("标记当前选区") }
                 ReaderAnnotationsPanel(book, book.format == BookFormat.PDF, annotations, annotationFilter, { annotationFilter = it },

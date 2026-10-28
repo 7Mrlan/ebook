@@ -11,8 +11,10 @@ import com.eyue.reader.data.ReadingMode
 import com.eyue.reader.data.loadChapterContent
 import com.eyue.reader.engine.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -36,7 +38,7 @@ internal class NativeTextReaderSession(context: Context, private val book: Book)
     @Volatile private var index = makeIndex(book.chapters.map { it.characterCount })
     private val indexLock = Mutex()
     private var bindings: NativeTextReaderBindings? = null
-    private var closed = false
+    @Volatile private var closed = false
     private val position = MutableStateFlow<ReaderAnchor?>(null)
     override val location = position.asStateFlow()
     override val metadata get() = index.metadata
@@ -125,25 +127,16 @@ internal class NativeTextReaderSession(context: Context, private val book: Book)
         return loadChapterContent(context, book, entry).text
     }
 
-    override suspend fun search(query: String, limit: Int): List<ReaderSearchMatch> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) return@withContext emptyList()
+    override suspend fun search(query: String, limit: Int): List<ReaderSearchMatch> =
+        search(ReaderSearchRequest(query, limit = limit.coerceIn(1, 2000))).matches
+
+    override fun searchBatches(request: ReaderSearchRequest): Flow<ReaderSearchBatch> = flow {
         ensureIndex()
-        buildList {
-            val maximum = limit.coerceIn(1, 2000)
-            for (chapter in book.chapters.indices) {
-                currentCoroutineContext().ensureActive()
-                val text = text(chapter)
-                var offset = text.indexOf(query, ignoreCase = true)
-                while (offset >= 0 && size < maximum) {
-                    currentCoroutineContext().ensureActive()
-                    add(ReaderSearchMatch(text.substring((offset - 35).coerceAtLeast(0), (offset + query.length + 70).coerceAtMost(text.length)),
-                        requireNotNull(anchor(chapter, offset))))
-                    offset = text.indexOf(query, offset + query.length, ignoreCase = true)
-                }
-                if (size >= maximum) break
-            }
-        }
-    }
+        check(!closed) { "阅读会话已关闭" }
+        emitAll(searchReaderEntryBatches(metadata, request, ::text) { chapter, start, _, _ ->
+            requireNotNull(anchor(chapter, start)) { "搜索结果所属正文已失效" }
+        })
+    }.flowOn(Dispatchers.IO)
 
     private suspend fun ensureIndex() {
         check(!closed)

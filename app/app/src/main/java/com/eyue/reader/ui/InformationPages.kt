@@ -66,7 +66,7 @@ internal fun openAuthorLink(context: Context, url: String) {
     var result by remember { mutableStateOf<AppUpdateResult?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("E阅", style = MaterialTheme.typography.titleLarge)
+        Text("洛书", style = MaterialTheme.typography.titleLarge)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("版本 ${BuildConfig.VERSION_NAME}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Muted)
             TextButton(onClick = checkUpdate@{
@@ -112,7 +112,7 @@ internal fun openAuthorLink(context: Context, url: String) {
 
 @Composable internal fun CurrentChangelogContent() {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("settings_current_changelog")) {
-        Text("E阅 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge)
+        Text("洛书 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge)
         Text("版本变化与安装包在 GitHub Releases 持续更新。", style = MaterialTheme.typography.bodyMedium)
         BrowserLink("GitHub · 更新日志", APP_RELEASES_URL, "changelog_github")
     }

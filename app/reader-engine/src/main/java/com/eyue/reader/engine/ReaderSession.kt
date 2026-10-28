@@ -57,7 +57,19 @@ data class ReaderFontResource(val name: String, val source: ReaderFontSource)
 data class ReaderEntry(val title: String, val anchor: ReaderAnchor, val children: List<ReaderEntry> = emptyList())
 data class ReaderSelection(val text: String, val anchor: ReaderAnchor)
 data class ReaderDecoration(val id: String, val anchor: ReaderAnchor, val color: Int, val underline: Boolean = false)
-data class ReaderSearchMatch(val text: String, val anchor: ReaderAnchor)
+data class ReaderSearchMatch(
+    val text: String,
+    val anchor: ReaderAnchor,
+    val entryIndex: Int = 0,
+    val entryTitle: String = "",
+    val path: String = "",
+    val sourceStart: Int = 0,
+    val sourceEnd: Int = 0,
+    val excerptStart: Int = 0,
+    val matchedText: String = "",
+    /** UTF-16 offsets relative to [text]; source offsets are retained separately for guarded edits. */
+    val spans: List<ReaderSearchSpan> = emptyList(),
+)
 data class ReaderMetadata(val title: String, val author: String, val entries: List<ReaderEntry>, val fixedLayout: Boolean = false, val readingOrder: List<ReaderEntry> = entries)
 
 interface ReaderSession : AutoCloseable {
@@ -85,6 +97,8 @@ interface ReaderSession : AutoCloseable {
     suspend fun selection(): ReaderSelection?
     fun decorate(decorations: List<ReaderDecoration>)
     suspend fun search(query: String, limit: Int = 200): List<ReaderSearchMatch>
+    suspend fun search(request: ReaderSearchRequest): ReaderSearchPage = collectReaderSearchPage(searchBatches(request))
+    fun searchBatches(request: ReaderSearchRequest): Flow<ReaderSearchBatch>
     /** Only the requested resource is read; this is the TTS/AI boundary. */
     suspend fun text(entry: Int): String
 }

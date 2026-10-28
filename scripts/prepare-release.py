@@ -18,7 +18,7 @@ def make_manifest(source_code, source_name, previous, notes):
     name = f'{source_name.split("+build.")[0]}+build.{code}'
     tag = f'v{name}'
     return dict(versionCode=code, versionName=name, releaseUrl=f'{RELEASES}/tag/{tag}',
-                downloadUrl=f'{RELEASES}/download/{tag}/ERead-{name}-release.apk', changelog=notes)
+                downloadUrl=f'{RELEASES}/download/{tag}/Luoshu-{name}-release.apk', changelog=notes)
 
 
 def main():
@@ -35,7 +35,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / 'update.json').write_text(json.dumps(update, ensure_ascii=False, indent=2) + '\n')
     outputs = dict(code=update['versionCode'], version=update['versionName'],
-                   tag=f"v{update['versionName']}", apk=f"ERead-{update['versionName']}-release.apk")
+                   tag=f"v{update['versionName']}", apk=f"Luoshu-{update['versionName']}-release.apk")
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
             stream.writelines(f'{key}={value}\n' for key, value in outputs.items())

@@ -55,7 +55,7 @@ internal object ReaderCrashDiagnostics {
         val app = context.applicationContext
         val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName
         Thread.setDefaultUncaughtExceptionHandler(ReaderCrashHandler(file(app),
-            "E阅 $version | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}", previous))
+            "洛书 $version | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}", previous))
     }
 
     fun showPending(activity: Activity) {
@@ -66,7 +66,7 @@ internal object ReaderCrashDiagnostics {
             .setMessage("请复制下面的错误信息，发送给开发者以定位闪退。\n\n$report")
             .setPositiveButton("复制错误信息") { _, _ ->
                 activity.getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("E阅错误信息", report))
+                    .setPrimaryClip(ClipData.newPlainText("洛书错误信息", report))
             }
             .setNegativeButton("关闭", null)
             .setOnDismissListener { saved.delete() }

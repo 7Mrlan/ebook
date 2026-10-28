@@ -23,6 +23,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation(libs.org.jsoup.jsoup)
+    implementation(libs.re2j)
     api(libs.org.jetbrains.kotlinx.kotlinx.coroutines.android)
     implementation(libs.androidx.exifinterface.exifinterface)
     implementation(libs.pdf.compose)

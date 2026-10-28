@@ -1,6 +1,6 @@
 # 开源相关
 
-E阅使用 Kotlin 与 Android Jetpack Compose 开发。项目源码遵循仓库随附的 GNU General Public License v3.0（GPL-3.0）；各第三方组件仍遵循各自许可证，作者头像、赞赏码及用户导入内容不由此获得新的授权。
+洛书使用 Kotlin 与 Android Jetpack Compose 开发。项目源码遵循仓库随附的 GNU General Public License v3.0（GPL-3.0）；各第三方组件仍遵循各自许可证，作者头像、赞赏码及用户导入内容不由此获得新的授权。
 
 源码仓库：https://github.com/byonesheart/ERead
 

@@ -7,6 +7,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collect
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A UI owns a lease, while the recent-reader slot may own the underlying live rendition. */
@@ -37,6 +40,12 @@ internal class ReaderSessionLease(
     override suspend fun selection() = access { session.selection() }
     override suspend fun resource(resource: String) = access { session.resource(resource) }
     override suspend fun search(query: String, limit: Int) = access { session.search(query, limit) }
+    override suspend fun search(request: ReaderSearchRequest) = access { session.search(request) }
+    override fun searchBatches(request: ReaderSearchRequest) = channelFlow {
+        // The lease guard must live for collection, not just creation of the cold flow. A channel
+        // preserves this guard across dispatcher changes while caller/release cancellation wins.
+        access { session.searchBatches(request).collect { send(it) } }
+    }.buffer(0)
     override suspend fun text(entry: Int) = access { session.text(entry) }
     private fun update(action: () -> Unit) {
         val guarded = { if (!released.get()) action() }

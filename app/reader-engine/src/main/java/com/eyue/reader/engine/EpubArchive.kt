@@ -154,9 +154,10 @@ internal class EpubArchive(file: File) : Closeable {
     private val prefix: LongArray = LongArray(sizes.size + 1).also { p -> sizes.indices.forEach { p[it + 1] = p[it] + sizes[it] } }
 
     fun text(index: Int): String {
-        val item = spine.getOrNull(index) ?: return ""
+        val item = spine.getOrNull(index) ?: throw IndexOutOfBoundsException("EPUB chapter $index")
         if (item.mediaType != "application/xhtml+xml" && item.mediaType != "text/html") return ""
-        val html = readText(item.path) ?: return ""
+        val html = readText(item.path) ?: throw ReaderEngineException(
+            ReaderEngineException.Kind.CORRUPT, "EPUB 章节资源缺失：${item.href}")
         val document = Jsoup.parse(html, item.path, Parser.htmlParser())
         document.select("script,style,head,title").remove()
         return document.body().wholeText().trim()

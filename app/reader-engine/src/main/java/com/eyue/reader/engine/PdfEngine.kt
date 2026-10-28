@@ -19,9 +19,15 @@ import androidx.pdf.*
 import androidx.pdf.compose.PdfViewer
 import androidx.pdf.compose.PdfViewerState
 import androidx.pdf.selection.model.TextSelection
+import androidx.pdf.content.PdfPageTextContent
+import androidx.pdf.content.SelectionBoundary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -58,7 +64,7 @@ private class PdfSession(private val document: PdfDocument, private val initial:
     private val viewer = PdfViewerState()
     private var viewport by mutableStateOf(IntSize.Zero)
     private var restored by mutableStateOf(false)
-    private var closed = false
+    @Volatile private var closed = false
     private var decorations: List<ReaderDecoration> = emptyList()
     private val position = MutableStateFlow<ReaderAnchor?>(initial)
     override val location = position.asStateFlow()
@@ -173,26 +179,35 @@ private class PdfSession(private val document: PdfDocument, private val initial:
             }
         })
     }
-    override suspend fun search(query: String, limit: Int): List<ReaderSearchMatch> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) return@withContext emptyList()
-        buildList {
-            var firstPage = 0
-            while (firstPage < document.pageCount && size < limit.coerceIn(1, 2000)) {
-                currentCoroutineContext().ensureActive()
-                val matches = document.searchDocument(query, firstPage..minOf(firstPage + 15, document.pageCount - 1))
-                for (i in 0 until matches.size()) {
-                    val page = matches.keyAt(i)
-                    for (match in matches.valueAt(i)) {
-                        if (size >= limit) break
-                        val rect = match.bounds.firstOrNull() ?: continue
-                        add(ReaderSearchMatch("第 ${page + 1} 页 · $query", ReaderAnchor.Pdf(page, rect.centerX(), rect.centerY(), viewer.zoom,
-                            match.bounds.map { PageRectangle(page, it.left, it.top, it.right, it.bottom) })))
-                    }
-                }
-                firstPage += 16
-            }
-        }
-    }
+    override suspend fun search(query: String, limit: Int): List<ReaderSearchMatch> =
+        search(ReaderSearchRequest(query, limit = limit.coerceIn(1, 2000))).matches
+
+    override fun searchBatches(request: ReaderSearchRequest): Flow<ReaderSearchBatch> = flow {
+        check(!closed) { "阅读会话已关闭" }
+        val zoom = viewer.zoom
+        emitAll(searchReaderEntryBatches(metadata, request, { page ->
+            check(!closed) { "阅读会话已关闭" }
+            // Android's SelectionBoundary indexes this exact text stream; inserting separators
+            // between content objects would shift every later range. No page text is retained.
+            document.getPageContent(page)?.textContents?.joinToString("") { it.text }.orEmpty()
+        }) { page, start, end, source ->
+            currentCoroutineContext().ensureActive()
+            check(!closed) { "阅读会话已关闭" }
+            val selection = document.getSelectionBounds(page, SelectionBoundary(index = start), SelectionBoundary(index = end))
+            val contents = selection?.selectedContents?.filterIsInstance<PdfPageTextContent>().orEmpty()
+            // Some PDFs cannot map extracted text indexes back to glyphs. Keep a page anchor
+            // unless the returned text and bounds identify this exact occurrence; never pass a
+            // content object's broad rectangle off as an exact search-result rectangle.
+            val exact = selection != null && selection.start.index == start && selection.stop.index == end &&
+                contents.joinToString("") { it.text } == source.substring(start, end)
+            val rectangles = if (exact) contents.flatMap { it.bounds }.map {
+                PageRectangle(page, it.left, it.top, it.right, it.bottom)
+            } else emptyList()
+            val first = rectangles.firstOrNull()
+            ReaderAnchor.Pdf(page, first?.let { (it.left + it.right) / 2 } ?: 0f,
+                first?.let { (it.top + it.bottom) / 2 } ?: 0f, zoom, rectangles)
+        })
+    }.flowOn(Dispatchers.IO)
     override suspend fun text(entry: Int): String = withContext(Dispatchers.IO) {
         require(entry in 0 until document.pageCount)
         document.getPageContent(entry)?.textContents?.joinToString("\n") { it.text }.orEmpty()

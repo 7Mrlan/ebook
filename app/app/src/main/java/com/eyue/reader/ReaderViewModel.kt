@@ -1792,9 +1792,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun editTxt(chapter: Int, start: Int, end: Int, replacement: String) = editBookText(chapter, start, end, replacement)
 
-    fun replaceBookMatch(chapter: Int, start: Int, expectedText: String, replacement: String) {
+    internal fun replaceBookMatch(chapter: Int, start: Int, expectedText: String, replacement: String,
+        changes: List<TextReplacement> = emptyList()) {
         if (expectedText.isEmpty()) return
-        editBookText(chapter, start, start + expectedText.length, replacement, expectedText = expectedText)
+        editBookText(chapter, start, start + expectedText.length, replacement, expectedText = expectedText,
+            requestedChanges = changes.toList())
     }
 
     fun replaceAllBookMatches(query: String, replacement: String) {
@@ -1803,7 +1805,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun editBookText(chapter: Int, start: Int, end: Int, replacement: String,
-        expectedText: String? = null, findAll: String? = null) {
+        expectedText: String? = null, findAll: String? = null, requestedChanges: List<TextReplacement> = emptyList()) {
         val book = activeReaderBook?.takeIf { it.mode == LibraryMode.NOVEL &&
             it.format in setOf(BookFormat.TXT, BookFormat.EPUB, BookFormat.MOBI) && !it.cloudOnly } ?: return
         if (organizing || cloudBusy || book.id in editingBookIds || book.id in cloudTransfers) {
@@ -1821,12 +1823,30 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         val folder = File(getApplication<Application>().filesDir, "books/${book.id}/edit-${java.util.UUID.randomUUID()}")
                         check(folder.mkdirs()) { "无法准备修改后的正文" }
                         directory = folder
+                        fun changesFor(original: String): List<TextReplacement> {
+                            if (requestedChanges.isEmpty()) return listOf(TextReplacement(start, end, replacement))
+                            // Search owns the whole expected excerpt, but only changed spans own
+                            // position/style relocation. Validate both contracts under the book lock.
+                            require(expectedText != null && start >= 0 && end <= original.length &&
+                                requestedChanges.all { it.start >= start && it.end <= end }) {
+                                "搜索修改范围已失效，请重新搜索"
+                            }
+                            val excerpt = TextReplacementPlan(original.substring(start, end), requestedChanges.map {
+                                it.copy(start = it.start - start, end = it.end - start)
+                            })
+                            require(excerpt.text == replacement.replace("\r\n", "\n").replace('\r', '\n')) {
+                                "搜索修改内容与匹配范围不一致，请重新搜索"
+                            }
+                            return requestedChanges
+                        }
                         if (book.format == BookFormat.TXT) {
                             val texts = book.chapters.map { File(requireNotNull(it.textPath)).readText() }
                             if (expectedText != null) require(texts.getOrNull(chapter)?.let {
                                 start >= 0 && end <= it.length && it.substring(start, end) == expectedText
                             } == true) { "搜索结果已变化，请重新搜索后替换" }
-                            val edit = if (findAll == null) TxtEdit(texts, chapter, start, end, replacement, state.settings.chapterRule)
+                            val edit = if (findAll == null) TxtEdit(texts,
+                                mapOf(chapter to changesFor(texts.getOrNull(chapter) ?: error("编辑位置无效，请重新打开文本"))),
+                                state.settings.chapterRule)
                             else {
                                 val replacements = texts.mapIndexed { index, text ->
                                     index to literalTextReplacements(text, findAll, replacement)
@@ -1845,7 +1865,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                                 edit.chapters.sumOf { it.text.length }.coerceAtLeast(1)
                             book.copy(chapters = chapters, chapterIndex = position.first, characterOffset = position.second, pageIndex = 0,
                                 progress = progress.coerceIn(0f, 1f), sourcePath = source.absolutePath,
-                                contentVersion = book.contentVersion + 1, hasTextEdits = true) to edit::annotation
+                                contentVersion = book.contentVersion + 1, hasTextEdits = true,
+                                readerAnchor = edit.anchor(book.readerAnchor)) to edit::annotation
                         } else if (findAll != null) {
                             prepareEbookReplacement(book, folder, findAll, replacement).also { replacementCount = it.count }
                                 .let { it.book to it.annotation }
@@ -1854,7 +1875,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             val prepared = loadChapterContent(getApplication(), book, chapter)
                             if (expectedText != null) require(start >= 0 && end <= prepared.text.length &&
                                 prepared.text.substring(start, end) == expectedText) { "搜索结果已变化，请重新搜索后替换" }
-                            val edit = EbookTextEdit(chapter, prepared.text, start, end, replacement)
+                            val edit = EbookTextEdit(chapter, prepared.text, changesFor(prepared.text))
                             val textFile = File(folder, "chapter-$chapter.txt").apply { writeText(edit.text) }
                             val updatedChapter = edit.chapter(prepared.chapter, textFile.absolutePath)
                             val lengths = book.chapters.map { content -> content.characterCount.takeIf { it >= 0 }

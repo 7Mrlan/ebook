@@ -13,7 +13,7 @@ import java.net.UnknownHostException
 internal const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
 internal class LocalNetworkPermissionException : SecurityException(
-    "未获得附近设备（局域网）权限，已停止此操作。请在系统设置 → 应用 → E阅 → 权限中允许附近设备后重试")
+    "未获得附近设备（局域网）权限，已停止此操作。请在系统设置 → 应用 → 洛书 → 权限中允许附近设备后重试")
 
 /** Only configured network origins reach this gate; Readium's virtual origin is never a LAN server. */
 internal class LocalNetworkAccess(

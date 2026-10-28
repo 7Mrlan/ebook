@@ -241,8 +241,16 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                     onImportFont = ::importFont, volumeEvents = volumeEvents,
                     onEditTxt = vm::editTxt, onChapterRules = { showChapterRules = true }, onImportBackground = ::importBackground,
                     onReplaceMatch = { result, expected, replacement ->
-                        resumeSearch = ReaderSearchDraft(expected, replacement)
-                        vm.replaceBookMatch(result.chapter, result.offset, expected, replacement)
+                        val current = vm.activeReaderBook
+                        // A callback queued by a disposed reader cannot authorize editing the next
+                        // active book, even if both happen to contain the same quoted sentence.
+                        if (current != null && current.id == book.id && current.contentVersion == book.contentVersion &&
+                            current.sourcePath == book.sourcePath && current.sourceUri == book.sourceUri &&
+                            current.renditionPath == book.renditionPath &&
+                            current.chapters.map { it.id to it.textPath } == book.chapters.map { it.id to it.textPath }) {
+                            resumeSearch = ReaderSearchDraft(result.query ?: expected, replacement, result.options)
+                            vm.replaceBookMatch(result.chapter, result.offset, expected, replacement, result.changes)
+                        }
                     }, onReplaceAll = { query, replacement ->
                         resumeSearch = ReaderSearchDraft(query, replacement)
                         vm.replaceAllBookMatches(query, replacement)

@@ -22,6 +22,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -576,6 +580,7 @@ object FoliateEngine {
             val target = JSONObject().put("href", archive.canonicalHref(locator.optString("href"),
                 locator.optInt("epubPathVersion") >= 2, locator.optInt("index", -1)).orEmpty())
                 .put("index", locator.optInt("index", -1)).put("cfi", locator.optString("cfi"))
+            locator.optJSONObject("text")?.let { target.put("text", it) }
             if (locations?.has("progression") == true) target.put("fraction", locations.optDouble("progression", 0.0))
             // Old Foliate wrote total progression into both fields. Keep its CFI first, but when
             // it fails use the original total instead of interpreting it as a section fraction.
@@ -750,32 +755,67 @@ object FoliateEngine {
                     .put("underline", decoration.underline)
                     .put("highlight", text.optString("highlight"))
                     .put("before", text.optString("before"))
-                    .put("after", text.optString("after")))
+                    .put("after", text.optString("after"))
+                    .put("compactStart", text.optInt("compactStart", -1))
+                    .put("compactLength", text.optInt("compactLength", -1))
+                    .put("compactHash", text.optInt("compactHash"))
+                    .put("compactHash2", text.optInt("compactHash2")))
             }
             launchOperation { evaluate("window.eread.decorate(${JSONObject.quote(array.toString())})") }
         }
 
-        override suspend fun search(query: String, limit: Int): List<ReaderSearchMatch> = withContext(Dispatchers.IO) {
-            if (query.isBlank()) return@withContext emptyList()
-            val maximum = limit.coerceIn(1, 2000)
-            buildList {
-                for (index in archive.spine.indices) {
-                    if (size >= maximum) break
-                    currentCoroutineContext().ensureActive()
-                    val text = archive.text(index).replace(Regex("[\\s\\u00a0]+"), " ")
-                    if (text.isEmpty()) continue
-                    var offset = text.indexOf(query, ignoreCase = true)
-                    while (offset >= 0 && size < maximum) {
-                        val before = maxOf(0, offset - 35)
-                        val after = minOf(text.length, offset + query.length + 70)
-                        archive.anchorAt(index, offset.toDouble() / text.length, originalSha256)?.let {
-                            add(ReaderSearchMatch(text.substring(before, after), it))
-                        }
-                        offset = text.indexOf(query, offset + query.length.coerceAtLeast(1), ignoreCase = true)
+        override suspend fun search(query: String, limit: Int): List<ReaderSearchMatch> =
+            search(ReaderSearchRequest(query, limit = limit.coerceIn(1, 2000))).matches
+
+        override fun searchBatches(request: ReaderSearchRequest): Flow<ReaderSearchBatch> = flow {
+            check(!closed && active) { "阅读会话已关闭" }
+            var prefixSource: String? = null
+            var prefixEnd = 0
+            var compactStart = 0
+            var compactLength = 0
+            var compactHash = 0
+            var compactHash2 = 0x811c9dc5.toInt()
+            emitAll(searchReaderEntryBatches(metadata, request, { index ->
+                check(!closed && active) { "阅读会话已关闭" }
+                prefixSource = null
+                val source = archive.text(index)
+                compactLength = 0; compactHash = 0; compactHash2 = 0x811c9dc5.toInt()
+                source.forEachIndexed { offset, char ->
+                    if (offset and 4095 == 0) currentCoroutineContext().ensureActive()
+                    if (!char.isWhitespace()) {
+                        compactLength++
+                        compactHash = 31 * compactHash + char.code
+                        compactHash2 = (compactHash2 xor char.code) * 0x01000193
                     }
                 }
-            }
-        }
+                source
+            }) { index, start, end, source ->
+                check(!closed && active) { "阅读会话已关闭" }
+                if (source.substring(start, end).all { it.isWhitespace() })
+                    throw ReaderSearchException("此正则仅匹配空白，无法定位可见正文，请调整表达式")
+                val base = archive.anchorAt(index, start.toDouble() / source.length.coerceAtLeast(1), originalSha256)
+                    ?: throw ReaderEngineException(ReaderEngineException.Kind.UNRESOLVED_POSITION, "搜索结果所属章节已失效")
+                val before = readerSearchContextOffset(source, start, -48)
+                val after = readerSearchContextOffset(source, end, 48)
+                // DOM and Jsoup disagree about BR whitespace. A compact original-text offset
+                // disambiguates identical repeated contexts without rescanning the prefix per hit.
+                if (prefixSource !== source || start < prefixEnd) { prefixSource = source; prefixEnd = 0; compactStart = 0 }
+                while (prefixEnd < start) {
+                    if (prefixEnd and 4095 == 0) currentCoroutineContext().ensureActive()
+                    if (!source[prefixEnd].isWhitespace()) compactStart++
+                    prefixEnd++
+                }
+                // The archive owns only this chapter's plain text. Quote/context survives DOM
+                // whitespace differences; source offsets disambiguate repeated quotes when exact.
+                val locator = JSONObject(base.locator).put("text", JSONObject()
+                    .put("highlight", source.substring(start, end))
+                    .put("before", source.substring(before, start))
+                    .put("after", source.substring(end, after))
+                    .put("sourceStart", start).put("sourceEnd", end).put("compactStart", compactStart)
+                    .put("compactLength", compactLength).put("compactHash", compactHash).put("compactHash2", compactHash2))
+                ReaderAnchor.Publication(locator.toString(), originalSha256)
+            })
+        }.flowOn(Dispatchers.IO)
 
         override suspend fun text(entry: Int): String = withContext(Dispatchers.IO) { archive.text(entry) }
 

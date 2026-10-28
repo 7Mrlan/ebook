@@ -171,7 +171,7 @@ class ReaderAudioService : Service() {
         if (session.playing || session.pending != null) media.isActive = true
         media.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, session.title)
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, session.title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, "E阅朗读").build())
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, "洛书朗读").build())
         media.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP)
             .setState(if (session.pending != null) PlaybackState.STATE_BUFFERING else if (session.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
@@ -208,7 +208,7 @@ class ReaderAudioService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .setContentTitle(owner?.title ?: "E阅朗读").setContentText(if (preparing) "正在准备朗读" else if (playing) "正在朗读" else "朗读已暂停")
+            .setContentTitle(owner?.title ?: "洛书朗读").setContentText(if (preparing) "正在准备朗读" else if (playing) "正在朗读" else "朗读已暂停")
             .setContentIntent(media.controller.sessionActivity).setOnlyAlertOnce(true).setOngoing(playing)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setDeleteIntent(command(STOP))
             .addAction(Notification.Action.Builder(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,

@@ -484,7 +484,7 @@ class LibraryRepository(private val context: Context) {
             }.joinToString("\n\n"))
         }
         File(directory, "metadata.json").writeText(JSONObject().put("title", "雨后的旧书店")
-            .put("author", "E阅示例").toString())
+            .put("author", "洛书示例").toString())
         val chapters = titles.mapIndexed { index, title ->
             val file = File(directory, "chapter-$index.txt").apply {
                 writeText(title + "\n\n" + paragraphs[index].joinToString("\n\n"))
@@ -512,7 +512,7 @@ class LibraryRepository(private val context: Context) {
         }
         cover.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
-        return Book(id = id, title = "雨后的旧书店", author = "E阅示例", format = BookFormat.TXT,
+        return Book(id = id, title = "雨后的旧书店", author = "洛书示例", format = BookFormat.TXT,
             mode = LibraryMode.NOVEL, coverPath = cover.absolutePath, chapters = chapters,
             isDemo = true, sourcePath = source.absolutePath)
     }
@@ -521,7 +521,7 @@ class LibraryRepository(private val context: Context) {
         val id = UUID.randomUUID().toString()
         val directory = File(context.filesDir, "books/$id").apply { mkdirs() }
         File(directory, "metadata.json").writeText(JSONObject().put("title", "小云的散步")
-            .put("author", "E阅示例").toString())
+            .put("author", "洛书示例").toString())
         val narration = listOf(
             listOf("第一站 · 城市醒来", "小云：今天的风，要去哪里？", "风：先去看看街角的新书店。"),
             listOf("第二站 · 河边的朋友", "小云：树下的盒子里是什么？", "小树：是大家留给明天的话。"),
@@ -581,7 +581,7 @@ class LibraryRepository(private val context: Context) {
             bitmap.recycle()
             PageSource(file.absolutePath)
         }
-        return Book(id = id, title = "小云的散步", author = "E阅示例", format = BookFormat.IMAGES,
+        return Book(id = id, title = "小云的散步", author = "洛书示例", format = BookFormat.IMAGES,
             mode = LibraryMode.COMIC, coverPath = pages.first().path,
             chapters = listOf(Chapter(title = "第一话 小小的发现", pages = pages)),
             isDemo = true, sourcePath = directory.absolutePath)

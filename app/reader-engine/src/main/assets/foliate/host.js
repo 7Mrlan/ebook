@@ -431,6 +431,80 @@ function findRange(doc, decoration) {
   return rangeAt(doc, best, best + needle.length)
 }
 
+// Search quotes come from archive extraction, whose BR/whitespace representation can differ
+// from the live DOM. Resolve in the original text stream, then map back to the same live nodes;
+// equal-length Chinese display conversion must never change the selected source occurrence.
+function searchRange(doc, quote) {
+  if (!quote?.highlight || !doc.body) return null
+  const originals = new Map()
+  for (const group of sourceTextByDocument.get(doc) ?? []) {
+    let offset = 0
+    for (const node of group.nodes) {
+      originals.set(node, group.source.slice(offset, offset + node.nodeValue.length))
+      offset += node.nodeValue.length
+    }
+  }
+  const nodes = textIndex(doc).nodes.filter(item => !item.node.parentElement?.closest('head,title,#eread-decoration,#eread-overlays,[data-eread-generated]'))
+  let source = ''
+  for (const item of nodes) {
+    item.start = source.length
+    source += originals.get(item.node) ?? item.node.nodeValue
+    item.end = source.length
+  }
+  const whitespace = /[\u0009-\u000d\u001c-\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u
+  const compact = value => Array.from(value).filter(char => !whitespace.test(char)).join('')
+  const starts = [], ends = []
+  let text = ''
+  for (let i = 0; i < source.length;) {
+    const char = String.fromCodePoint(source.codePointAt(i))
+    if (!whitespace.test(char)) {
+      text += char
+      for (let j = 0; j < char.length; j++) { starts.push(i); ends.push(i + char.length) }
+    }
+    i += char.length
+  }
+  const needle = compact(quote.highlight)
+  if (!needle) return null
+  const before = compact(quote.before ?? ''), after = compact(quote.after ?? '')
+  let best = -1, score = -1, ambiguous = false
+  for (let index = text.indexOf(needle); index >= 0; index = text.indexOf(needle, index + 1)) {
+    let matched = 0
+    for (let i = 1; i <= before.length && index >= i; i++) {
+      if (before[before.length - i] !== text[index - i]) break
+      matched++
+    }
+    for (let i = 0; i < after.length && index + needle.length + i < text.length; i++) {
+      if (after[i] !== text[index + needle.length + i]) break
+      matched++
+    }
+    if (matched > score) { best = index; score = matched; ambiguous = false }
+    else if (matched === score) ambiguous = true
+  }
+  // Fresh search locators carry the offset in the compact ORIGINAL text stream. Prefer it
+  // only when its quote still matches; this handles repeated, byte-identical paragraphs too.
+  let hash = 0, hash2 = 0x811c9dc5 | 0
+  for (let i = 0; i < text.length; i++) {
+    hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0
+    hash2 = Math.imul(hash2 ^ text.charCodeAt(i), 0x01000193)
+  }
+  const sameSource = text.length === quote.compactLength && hash === quote.compactHash && hash2 === quote.compactHash2
+  const exact = quote.compactStart
+  if (sameSource && Number.isInteger(exact) && exact >= 0 && text.startsWith(needle, exact)) {
+    best = exact
+    ambiguous = false
+  }
+  // Older quote-only anchors require unique context; never guess the first duplicate.
+  if (best < 0 || ambiguous) return null
+  const start = starts[best], end = ends[best + needle.length - 1]
+  const first = nodes.find(item => start >= item.start && start < item.end)
+  const last = nodes.find(item => end > item.start && end <= item.end)
+  if (!first || !last) return null
+  const range = doc.createRange()
+  range.setStart(first.node, start - first.start)
+  range.setEnd(last.node, end - last.start)
+  return range
+}
+
 function cssColor(argb) {
   const value = argb >>> 0
   return `rgba(${(value >>> 16) & 255},${(value >>> 8) & 255},${value & 255},${((value >>> 24) & 255) / 255})`
@@ -451,7 +525,7 @@ function paintDecorations(contents = view.renderer?.getContents?.() ?? []) {
         const resolved = view.resolveCFI(decoration.cfi)
         if (resolved.index === index) range = resolved.anchor(doc)
       } catch (_) { /* old records retain the quote/context fallback */ }
-      range ??= findRange(doc, decoration)
+      range ??= decoration.id === 'reader-search-hit' ? searchRange(doc, decoration) : findRange(doc, decoration)
       if (!range) continue
       const name = 'eread-' + String(decoration.id).replace(/[^a-zA-Z0-9_-]/g, '')
       const color = cssColor(decoration.color ?? 0x33FFC800)
@@ -538,6 +612,17 @@ async function displayResolved(resolved) {
 async function navigateTo(target) {
   if (target?.cfi) {
     try { await displayResolved(view.resolveCFI(target.cfi)); return } catch (_) { /* explicit fallback below */ }
+  }
+  if (target?.text?.highlight) {
+    const href = (target.href ?? '').split('#')[0]
+    let index = view.book.sections.findIndex(section => section.id === href)
+    if (index < 0 && Number.isInteger(target.index)) index = target.index
+    await displayResolved({ index, anchor: doc => {
+      const range = searchRange(doc, target.text)
+      if (!range) throw new Error('无法唯一定位搜索片段，请重新搜索')
+      return range
+    } })
+    return
   }
   if (typeof target?.totalFraction === 'number') {
     await displayResolved(view.resolveNavigation({ fraction: target.totalFraction })); return
