@@ -1,3 +1,5 @@
+import { captureReaderColors } from './reader-colors.js'
+
 // A document owns its authored canvas for its lifetime. Capture before reader CSS is inserted;
 // sampling the rendered centre later confuses cards and the reader's paper with publication art.
 const backgrounds = new WeakMap()
@@ -15,6 +17,7 @@ export function capturePublicationBackground(doc) {
         for (const element of [doc.documentElement, doc.body])
             element?.style.setProperty('background', 'none', 'important')
     }
+    captureReaderColors(doc)
     return background
 }
 export const publicationBackground = doc => backgrounds.get(doc) ?? null

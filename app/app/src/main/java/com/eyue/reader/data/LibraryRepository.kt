@@ -357,6 +357,7 @@ class LibraryRepository(private val context: Context) {
             bold = json.optBoolean("bold", defaults.bold),
             background = if (legacyNight) ReaderBackground.PAPER else background,
             backgroundImagePath = json.nullableString("backgroundImagePath"),
+            blackText = json.optBoolean("blackText", defaults.blackText),
             nightMode = json.optBoolean("nightMode", legacyNight || defaults.nightMode),
             brightness = json.optDouble("brightness", defaults.brightness.toDouble()).toFloat(),
             letterSpacing = json.optDouble("letterSpacing", defaults.letterSpacing.toDouble()).toFloat(),
@@ -396,6 +397,7 @@ class LibraryRepository(private val context: Context) {
         .put("paragraphSpacing", settings.paragraphSpacing.toDouble())
         .put("fontName", settings.fontName).put("fontPath", settings.fontPath).put("bold", settings.bold)
         .put("background", settings.background.name).put("readingMode", settings.readingMode.name)
+        .put("blackText", settings.blackText)
         .put("pageTurnStyle", settings.pageTurnStyle.name)
         .put("chineseConversion", settings.chineseConversion.name)
         .put("backgroundImagePath", settings.backgroundImagePath)

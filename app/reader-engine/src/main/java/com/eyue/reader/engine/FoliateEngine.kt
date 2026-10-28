@@ -210,7 +210,7 @@ object FoliateEngine {
      * 阅读偏好 → 注入 CSS。
      *
      * 用根字号缩放而不是逐元素写死 px：出版方基于 em 的层级（标题比正文大多少）原样保留。
-     * 颜色只在深色主题下覆盖——浅色主题让出版方自己的配色生效，这是「细节都在」的前提。
+     * 颜色由阅读色对独立决定，与原书排版开关无关；插图画布及局部色块保留自己的色对。
      */
     internal fun styleCss(style: ReaderStyle, fontIndex: Int?, fontKey: String? = null): String = buildString {
         append("html{font-size:${style.fontSize.coerceIn(12.0, 40.0)}px !important;}")
@@ -226,8 +226,9 @@ object FoliateEngine {
         // injection and painted once by their surface, independently of the reading column.
         val paperRoot = "html:not([data-eread-publisher-background])"
         append("$paperRoot,$paperRoot body{background-color:${hex(style.backgroundColor)} !important;}")
-        if (style.dark) {
-            append("$paperRoot body,$paperRoot body :not(img):not(svg):not(image){color:${hex(style.textColor)} !important;}")
+        if (style.dark || style.overridePublisherColors) {
+            append("$paperRoot{--eread-reader-ink:${hex(style.textColor)};}")
+            append("$paperRoot body{color:var(--eread-reader-ink) !important;}")
         }
         if (fontIndex != null) {
             // The host owns one decoded FontFace and registers it in each live document before

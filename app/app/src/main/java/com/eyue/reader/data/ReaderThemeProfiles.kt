@@ -22,7 +22,8 @@ data class ReaderAppearance(
     val marginLeft: Float = ReaderTypographyDefaults.HORIZONTAL_MARGIN,
     val marginRight: Float = ReaderTypographyDefaults.HORIZONTAL_MARGIN,
     val marginTop: Float = 18f,
-    val marginBottom: Float = 18f
+    val marginBottom: Float = 18f,
+    val blackText: Boolean = false
 ) {
     fun mapPaths(path: (String?) -> String?): ReaderAppearance = copy(fontPath = path(fontPath),
         backgroundImagePath = path(backgroundImagePath))
@@ -32,6 +33,7 @@ data class ReaderAppearance(
         .put("paragraphSpacing", paragraphSpacing.toDouble()).put("letterSpacing", letterSpacing.toDouble())
         .put("fontName", fontName).put("fontPath", fontPath).put("bold", bold)
         .put("background", background.name).put("backgroundImagePath", backgroundImagePath)
+        .put("blackText", blackText)
         .put("brightness", brightness.toDouble()).put("showTime", showTime)
         .put("showBattery", showBattery).put("showChapter", showChapter)
         .put("marginLeft", marginLeft.toDouble()).put("marginRight", marginRight.toDouble())
@@ -51,6 +53,7 @@ data class ReaderAppearance(
                 bold = json.optBoolean("bold", defaults.bold),
                 background = runCatching { ReaderBackground.valueOf(json.optString("background")) }.getOrDefault(defaults.background),
                 backgroundImagePath = path("backgroundImagePath"),
+                blackText = json.optBoolean("blackText", false),
                 brightness = number("brightness", defaults.brightness, -1f..1f),
                 showTime = json.optBoolean("showTime", defaults.showTime),
                 showBattery = json.optBoolean("showBattery", defaults.showBattery),
@@ -79,12 +82,13 @@ internal fun readReaderThemeProfiles(array: JSONArray?, defaults: ReaderAppearan
 
 fun ReaderSettings.appearanceSnapshot(): ReaderAppearance = ReaderAppearance(fontSize, lineHeight, paragraphSpacing,
     letterSpacing, fontName, fontPath, bold, background, backgroundImagePath, brightness, showTime, showBattery, showChapter,
-    marginLeft, marginRight, marginTop, marginBottom)
+    marginLeft, marginRight, marginTop, marginBottom, blackText)
 
 fun ReaderSettings.applyAppearanceProfile(profile: ReaderThemeProfile): ReaderSettings = with(profile.appearance) {
     this@applyAppearanceProfile.copy(fontSize = fontSize, lineHeight = lineHeight, paragraphSpacing = paragraphSpacing,
         letterSpacing = letterSpacing, fontName = fontName, fontPath = fontPath, bold = bold, background = background,
         backgroundImagePath = backgroundImagePath, brightness = brightness, showTime = showTime,
+        blackText = blackText,
         showBattery = showBattery, showChapter = showChapter, activeAppearanceProfileId = profile.id,
         marginLeft = marginLeft, marginRight = marginRight, marginTop = marginTop, marginBottom = marginBottom)
 }

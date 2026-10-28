@@ -12,6 +12,8 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.*
@@ -136,7 +138,7 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                 ReaderSettingOptions(null) {
                     choices.forEach { (value, name) ->
                         val night = value == ReaderBackground.DARK
-                        val palette = readerPalette(value, night, previewColors, einkMode)
+                        val palette = readerPalette(value, night, previewColors, einkMode, settings.blackText)
                         ReaderSettingChoice(name, if (night) settings.nightMode else !settings.nightMode && settings.background == value,
                             {
                                 // Night is global; retain this profile's daytime paper for the return trip.
@@ -149,6 +151,7 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                                 }
                             })
                     }
+                    repeat(3 - choices.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             if (backgroundImageAvailable) ReaderSettingRow(null) {
@@ -161,6 +164,19 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                     modifier = Modifier.height(34.dp).testTag("reader_import_background")) {
                     Text("导入图片", fontSize = 12.sp, color = colors.onSurfaceVariant)
                 }
+            }
+        }
+        if (!raster) {
+            val darkPaper = readerPalette(settings.background, settings.nightMode, colors, einkMode).dark
+            Row(Modifier.fillMaxWidth().height(40.dp).toggleable(
+                value = settings.blackText && !darkPaper, enabled = !darkPaper, role = Role.Switch,
+                onValueChange = { onSettings(settings.copy(blackText = it)) })
+                .testTag("reader_black_text"), verticalAlignment = Alignment.CenterVertically) {
+                Text("字体颜色", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Text(if (darkPaper) "深色保留浅字" else "黑色", style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant)
+                Switch(settings.blackText && !darkPaper, onCheckedChange = null, enabled = !darkPaper,
+                    modifier = Modifier.scale(.72f))
             }
         }
         ReaderAdjustableSlider("亮度", "阅读亮度", if (settings.brightness < 0f) .5f else settings.brightness, .01f..1f, .01f,

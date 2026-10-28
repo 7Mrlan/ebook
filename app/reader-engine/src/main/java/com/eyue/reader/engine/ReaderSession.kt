@@ -33,6 +33,8 @@ data class ReaderStyle(
     val pageEffect: ReaderPageEffect = ReaderPageEffect.DIRECT,
     /** Fixed-layout pages default to fill-width; false keeps the whole page visible instead. */
     val fixedLayoutFitWidth: Boolean = true,
+    /** Color ownership is independent of publisher typography/layout normalization. */
+    val overridePublisherColors: Boolean = false,
 )
 enum class ReaderPageAxis { HORIZONTAL, VERTICAL }
 enum class ReaderPageEffect { DIRECT, PARALLAX, FOLD }

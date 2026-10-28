@@ -48,7 +48,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    val palette = readerPalette(settings.background, settings.nightMode, colors, einkMode)
+    val palette = readerPalette(settings.background, settings.nightMode, colors, einkMode, settings.blackText)
     val background = palette.background
     val foreground = palette.foreground
     val motion = LocalAppMotionEnabled.current && !einkMode
@@ -68,6 +68,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             settings.background == ReaderBackground.IMAGE && !settings.nightMode && !einkMode
         },
         overridePublisherStyle = !settings.useSourceCss,
+        overridePublisherColors = palette.overridePublisherColors,
         fixedLayoutFitWidth = settings.fixedLayoutFitWidth)
     var panel by remember(book.id) { mutableStateOf<String?>(if (resumeSearch != null) "search" else null) }
     var chrome by remember(book.id) { mutableStateOf(false) }

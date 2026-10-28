@@ -4,6 +4,7 @@
 import './view.js'
 import { makeNativeBook } from './native-loader.js'
 import { PagedTouchController } from './paged-touch.js'
+import { applyReaderColors } from './reader-colors.js'
 
 const bridge = window.EreadBridge
 const send = (type, payload) => {
@@ -228,6 +229,7 @@ async function applyOperationStyle(style, operation) {
       retiredLoad: ({ doc, index }) => {
         applyDocumentConversion(doc, previous.conversion, previous.dictionary)
         bindFont(doc, previous.selectedFont)
+        applyReaderColors(doc, previous.styleCss.includes('--eread-reader-ink:'))
         attach(doc, index)
         paintDecorations([{ doc, index }])
       },
@@ -287,7 +289,10 @@ async function applyOperationStyle(style, operation) {
 function applyStyles() {
   const renderer = view.renderer
   if (!renderer) return
-  for (const doc of renderer.getLoadedDocuments?.() ?? (renderer.getContents?.() ?? []).map(content => content.doc)) bindFont(doc)
+  for (const doc of renderer.getLoadedDocuments?.() ?? (renderer.getContents?.() ?? []).map(content => content.doc)) {
+    bindFont(doc)
+    applyReaderColors(doc, !view.isFixedLayout && styleCss.includes('--eread-reader-ink:'))
+  }
   if (appliedStyles.get(renderer) === styleCss) return
   renderer.setStyles?.(['', styleCss])
   appliedStyles.set(renderer, styleCss)
@@ -554,6 +559,7 @@ view.addEventListener('load', event => {
     // groups only while conversion needs them; untouched ORIGINAL documents need no extra residency.
     applyDocumentConversion(doc, conversion, dictionary)
     bindFont(doc)
+    applyReaderColors(doc, !view.isFixedLayout && styleCss.includes('--eread-reader-ink:'))
   }
   applyStyles()
   attach(event.detail?.doc, event.detail?.index)

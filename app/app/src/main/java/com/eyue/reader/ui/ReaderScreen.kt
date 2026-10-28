@@ -309,7 +309,7 @@ internal fun ReaderScreen(
         readerLayoutSpec(settings, density, layoutDirection, pageViewport)
     }
     val colors = MaterialTheme.colorScheme
-    val palette = readerPalette(settings.background, settings.nightMode, colors, einkMode)
+    val palette = readerPalette(settings.background, settings.nightMode, colors, einkMode, settings.blackText)
     val background = palette.background
     val backgroundPath = settings.backgroundImagePath.takeIf {
         settings.background == ReaderBackground.IMAGE && !settings.nightMode && !einkMode
