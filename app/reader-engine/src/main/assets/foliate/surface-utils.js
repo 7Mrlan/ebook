@@ -1,3 +1,5 @@
+import { capturePublicationBackground, publicationBackground } from './publication-background.js'
+
 export const nextFrame = () => document.hidden ? Promise.resolve() : new Promise(resolve => requestAnimationFrame(resolve))
 export const abortError = () => new DOMException('排版任务已失效', 'AbortError')
 export const adjacentIndex = (sections, index, direction) => {
@@ -74,6 +76,7 @@ export class ScrollFrame {
                 if (!doc || doc.URL !== src) return
                 this.doc = doc
                 try {
+                    this.element.style.background = capturePublicationBackground(doc) ?? ''
                     this.#applyStyles()
                     this.#onLoad(doc)
                     const style = doc.defaultView.getComputedStyle(doc.body ?? doc.documentElement)
@@ -135,7 +138,10 @@ export class ScrollFrame {
         if (this.vertical) this.iframe.style.width = '1px'
         else this.iframe.style.height = '1px'
         const rect = range.getBoundingClientRect()
-        const extent = Math.max(1, Math.ceil(this.vertical ? Math.max(root.scrollWidth, rect.width) : Math.max(root.scrollHeight, rect.height)))
+        // A background image has no intrinsic DOM extent. Keep illustrated section canvases
+        // at least one viewport long; ordinary short text still uses its measured extent.
+        const minimum = publicationBackground(this.doc) ? (this.vertical ? this.#width : this.#height) : 1
+        const extent = Math.max(minimum, Math.ceil(this.vertical ? Math.max(root.scrollWidth, rect.width) : Math.max(root.scrollHeight, rect.height)))
         const changed = Math.abs(extent - this.extent) >= 1
         const before = changed ? this.#onResize?.('before') : null
         this.extent = extent

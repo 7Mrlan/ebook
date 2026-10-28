@@ -222,11 +222,12 @@ object FoliateEngine {
             append("margin-block-end:${style.paragraphSpacing * 0.5}em !important;}")
         }
         if (style.bold) append("body p,body li,body blockquote{font-weight:700 !important;}")
-        // The EPUB canvas can paint its own opaque white body over the native WebView.
-        // Only the document paper follows the selected palette; publisher cards/badges keep theirs.
-        append("html,body{background-color:${hex(style.backgroundColor)} !important;}")
+        // Ordinary text follows the paper palette. Illustrated canvases are captured before
+        // injection and painted once by their surface, independently of the reading column.
+        val paperRoot = "html:not([data-eread-publisher-background])"
+        append("$paperRoot,$paperRoot body{background-color:${hex(style.backgroundColor)} !important;}")
         if (style.dark) {
-            append("body,body :not(img):not(svg):not(image){color:${hex(style.textColor)} !important;}")
+            append("$paperRoot body,$paperRoot body :not(img):not(svg):not(image){color:${hex(style.textColor)} !important;}")
         }
         if (fontIndex != null) {
             // The host owns one decoded FontFace and registers it in each live document before

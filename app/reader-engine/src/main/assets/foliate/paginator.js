@@ -1,5 +1,6 @@
 import { PagedTouchController, mapPageInput, pageGestureTarget } from './paged-touch.js'
 import { NavigationQueue } from './navigation-queue.js'
+import { capturePublicationBackground, publicationBackground } from './publication-background.js'
 
 const debounce = (f, wait, immediate) => {
     let timeout
@@ -188,6 +189,8 @@ const getDirection = doc => {
 }
 
 const getBackground = doc => {
+    const publication = publicationBackground(doc)
+    if (publication) return publication
     const bodyStyle = doc.defaultView.getComputedStyle(doc.body)
     return bodyStyle.backgroundColor === 'rgba(0, 0, 0, 0)'
         && bodyStyle.backgroundImage === 'none'
@@ -1012,6 +1015,7 @@ export class Paginator extends HTMLElement {
         if (src) {
             const view = this.#createView()
             const afterLoad = doc => {
+                capturePublicationBackground(doc)
                 if (doc.head) {
                     const $styleBefore = doc.createElement('style')
                     doc.head.prepend($styleBefore)
