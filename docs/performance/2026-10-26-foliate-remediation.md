@@ -643,3 +643,5 @@ E11已有设备按钮核对：1035→1036→1037→1038→1037→1036→1035，6
 最终源码规定compileDebugKotlin、lintVitalRelease、assembleRelease及设备用assembleDebug通过（28s，221任务/31执行）。最终Release APK31,407,710bytes，SHA256 `5769f6a2e55c367ae27a88a9efd7edf9f9f222ce51056ca60782b6e7b0a47120`；host.js/view.js/continuous.js/surface-utils.js/page-deck.js均与最终源码逐字节一致，UPSTREAM八项core hash通过。版本2.0.5/code46，本地debug签名SHA256 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`；此包用于本地验证，正式签名由GitHub既有Release门禁核验。不把本地包或工作流触发说成远端正式包已产出。
 
 最终安装APK追加验证：同一1036章快速连点下一章3次实际到1039，组件保留；主动关组件后两次物理滑动，scrollTop从8309.714到10042.667，CFI随之改变且ready，随后快退3章回1036并退出书架。该结果覆盖最终Kotlin连续点击与同步补偿后的实际滚动，不以函数probe代替设备。crash buffer为空。当前阅读方式SCROLL/DIRECT、纸张PAPER，书库数据保留，动画倍率恢复原值0，移除自用转发/XML并关闭本任务模拟器。临时探针/构建日志取证后清理；不提交设备夹具或design。
+
+E11源码修复提交 `13ccad7`。仅合回origin/main的build59发布清单（update.json与release/update.json），未引入其他分支源码。推送develop/main后由main既有Android Release自动正式签名打包，不重复dispatch、不轮询Actions；正式包结果由用户查看GitHub。此次未更改导入/冷开缓存，首次其他书≤1s仍不列为完成。
