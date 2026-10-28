@@ -645,3 +645,5 @@ E11已有设备按钮核对：1035→1036→1037→1038→1037→1036→1035，6
 最终安装APK追加验证：同一1036章快速连点下一章3次实际到1039，组件保留；主动关组件后两次物理滑动，scrollTop从8309.714到10042.667，CFI随之改变且ready，随后快退3章回1036并退出书架。该结果覆盖最终Kotlin连续点击与同步补偿后的实际滚动，不以函数probe代替设备。crash buffer为空。当前阅读方式SCROLL/DIRECT、纸张PAPER，书库数据保留，动画倍率恢复原值0，移除自用转发/XML并关闭本任务模拟器。临时探针/构建日志取证后清理；不提交设备夹具或design。
 
 E11源码修复提交 `13ccad7`。仅合回origin/main的build59发布清单（update.json与release/update.json），未引入其他分支源码。推送develop/main后由main既有Android Release自动正式签名打包，不重复dispatch、不轮询Actions；正式包结果由用户查看GitHub。此次未更改导入/冷开缓存，首次其他书≤1s仍不列为完成。
+
+E11推送结果（2026-10-28）：远端Git已分别接受develop和main至 `d8ea27d`，源码修复 `13ccad7` 的app路径变更满足Android Release自动触发条件。未查询或轮询Actions运行结果，未声称远端正式APK已生成；此补记为纯文档提交，不触发重复打包。
