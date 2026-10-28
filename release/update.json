@@ -1,7 +1,7 @@
 {
-  "versionCode": 61,
-  "versionName": "2.0.6+build.61",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.6+build.61",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.6+build.61/Luoshu-2.0.6+build.61-release.apk",
-  "changelog": "本次代码更新：\n\n- feat: ship fullscreen search and rename app to 洛书 2.0.6\n- chore: point update manifest at published release\n- docs: record E11 release dispatch\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
+  "versionCode": 62,
+  "versionName": "2.0.6+build.62",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.6+build.62",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.6+build.62/Luoshu-2.0.6+build.62-release.apk",
+  "changelog": "本次代码更新：\n\n- Merge remote-tracking branch 'origin/main' into develop\n- feat(contents): pin each part above its chapters with sword toggles\n- fix(reader): let search hits lead and drop the full-height loading card\n- chore: point update manifest at published release\n- fix(reader): pin panels and show fullscreen contents with sword return\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
