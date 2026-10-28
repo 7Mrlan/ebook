@@ -31,3 +31,7 @@
 gpt-6-luna/high增量审查确认捕获先于reader CSS，doc WeakMap不增加强驻留，样式改变不重新采样，固定版式不经过此路径，无阻断。明确边界：纯solid-color页面仍按普通纸色策略处理，本轮只提升具有根背景图的出版画布；不推断中心wrapper背景为整页，也不扩大覆盖本地卡片。
 
 最终规定compileDebugKotlin/lintVitalRelease/assembleRelease通过（16s，160任务/19执行；此前中间包不作最终证据）。实物APK31,642,984bytes，SHA256 `5f7125cd195743ca161794c4fbe231987d243642bd8a5669d75cab10ef7a8c38`，三项JS资产逐字节等于源码，UPSTREAM八项core hash核对一致。apksigner验证通过，当前本地Android Debug证书SHA256 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`，不作为正式签名发布包。
+
+## 发布授权与交付
+
+用户随后明确要求推送并发布新版本，用于手机验证，撤销本轮仅本地提交限制。发布源码为deff379；已核对远端main仅新增build64的update.json和release/update.json并合回develop，未引入其他源码变动。沿用main的Android Release自动递增版本号、正式证书与包信息门禁；推送后不重复dispatch、不持续监听Actions，不将触发打包声称为APK已产出。
