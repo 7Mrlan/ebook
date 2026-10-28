@@ -604,3 +604,42 @@ E10设备专项发现并纠正：首次固定sheet把fillMaxHeight(.5f)放ModalB
 E10交付源码提交 `dea8b79`。本轮仅合回origin/main的build58发布清单（update.json、release/update.json），不引入其他分支源码。规定检查/最后APK见上述最终条目，首次其他书≤1s和手机帧级无闪仍未宣称达标。设备已关闭阅读、保留书库数据，恢复SCROLL/DIRECT及动画倍率原值0，移除自用ADB 58441转发与设备XML，关闭本任务模拟器；临时UI/DOM/截图与构建日志在汇总证据后清理，不提交探针/夹具/design文件。推送develop/main后由既有main工作流正式打包，不重复手动dispatch、不持续监听Actions。
 
 E10推送结果（2026-10-27）：远端已接受develop/main至 `4a6d0ad`，源码修复为 `dea8b79`；main变更满足Android Release触发条件。未查询/轮询该Actions运行结果，未冒称正式APK已生成。本条纯文档补记不另触发打包。
+
+
+### E11：方式切换白闪、浅色纸张失效与连续上下章（2026-10-28）
+
+用户新报：滚动/翻页/上下方式切换白闪；fresh install导入EPUB后浅色背景间无效，仅暖夜来回有效；上下章已顺滑但按钮自动关工具栏，要求保持至用户主动关闭。
+
+已核实源码根因：host的flowChanged仍先view.close再open，旧renderer已销毁，新renderer尚未布局；上一轮内容保留合同对跨flow故意保守遮罩，本轮必须真正保留旧页再准备新方式，不能只删遮罩。view.open还重复初始化目录进度，而同书方式变化可复用出版物进度映射。浅色纸色只更新Native/WebView，FoliateEngine.styleCss只在dark输出html/body背景，故书内白底盖住日间变化；暖夜分支有根背景所以有效。独立gpt-6-luna/high只读核对同结论，强调仅覆盖根纸色，保留出版方元素色块/白字。
+
+实施与验证计划：
+- [x] 日间同样写根html/body纸色，夜间文字覆盖规则不扩大到浅色子元素；以白底文档与独立badge色块做负对照/临时回归。
+- [x] 同书flow变化使用有界旧/新renderer交接：旧页保留至候选完成精确CFI恢复、字体与可见布局；失败/过期销毁候选回到旧页，关闭销毁双方，既有滚动/翻页算法不改。轴向翻页仅改输入轴，不重建相同分页renderer。
+- [x] 上下章按钮保持工具栏，其余目录/进度导航关闭行为保留；不动已顺滑seek/章首定位。
+- [x] 每批记录，仅增量对抗性审查、临时生产代码探针与必要设备核对；规定构建、实际APK、签名后推送main触发正式包，不监听Actions。
+
+E11阶段源码：浅色/深色均写html/body根纸色，子元素前景重写仍仅night/dark；按钮keepChrome只跳过按钮发起导航时的关闭，用户主动关闭不被完成回调重新打开。flow新API在同一个foliate-view内仅临时保留一个旧renderer与一个候选，不更换scroll/page-deck算法、不重建同书TOC进度；候选不可见但有真实布局，完成导航/字体/CFI后同步交接，失败/过期回旧，关闭使generation失效并释放双方。普通分页↔上下仍同一个分页renderer，仅输入轴变化。
+
+host的回滚从applyStyle内部延长到整个perform的导航与settle失败；准备候选模块时尚不发布新字典/字体/样式全局，避免旧可见页在等待模块时被新状态误改。候选切flow与简繁同请求时不先变换旧正文。Native内容保留合同据此扩到已就绪前态的跨flow重排，而非简单删除白屏遮罩。增量复审与真实CSS/生命周期临时probe进行中；compileDebugKotlin初次通过，未宣称设备无闪。
+
+E11回归补充：真实Kotlin抽取生产styleCss函数编译，22项断言通过；真实隔离Chrome用生成CSS做20项DOM检查通过，日间五种根纸色正确、出版badge色块/白字不变、SVG图片filter/opacity不变；HEAD缺根纸色为失败负对照。仅验证选择器/cascade，不声称手机像素验收。
+
+增量审查发现旧PageDeck后台预热可能在候选准备期间完成，若简单丢弃旧load事件，失败回滚会留下未初始化章节。已保留旧文档language/links和overlayer初始化，并以捕获的旧转换器/字体同步执行旧host load处理，位置事件仍隔离；回滚补paintDecorations。这样不靠丢弃所有旧预热缓存掩盖问题，也不改既有预热算法。关闭/过期/失败、组合简繁/flow与same-flow轴切临时验证进行中。
+
+E11复审补充：View真实生产类在隔离Chrome中通过retired load初始化/不外发、候选通知、rollback旧CFI/候选销毁、快速回滚后再提交、close释放的生命周期探针；renderer为fake，尚不替代真实渲染器/URL leases设备验收。对晚到旧预热文档直接按doc/index涂装饰，避免仅扫描ready槽漏掉尚未ready的文档。Root另加候选opacity:0和inert：仅visibility:hidden会被分页surface显式visibility:visible覆盖，候选必须整棵子树不提前绘制/获焦；提交才移除这两个限制。
+
+真实EPUB设备阶段：不经暖夜，直接点羊皮/雾绿/雾灰/纯白/纸白，实际WebView body computed背景依次为rgb(236,225,203)/(216,226,208)/(220,220,220)/(255,255,255)/(248,250,255)，正文可读。三轮上下→滚动→翻页共9次，轴切保持同一分页renderer，跨flow完成后只剩一个renderer，章节始终spine1035，原CFI起点仍在目标视口内；旧交接后图像Blob URL通过允许的img.decode再次可读。直接fetch Blob被宿主CSP connect-src拒绝（含新建自用Blob均同样失败），属探针方式错误，未为测试放宽CSP。rAF采样1427次，零次可见renderer数为0，峰值2个renderer、43次观测候选窗口；这是DOM可见性采样，不是GPU像素无白闪/FPS结论。
+
+保留按钮组件后的快速操作保护：增加book/session identity内的chapterIntent，从尚未ACK的目标累加点击而非反复取旧显示entry；只有最新且仍同session的UI导航完成才清intent/veil，目录/进度导航会清旧intent并按原规则关闭工具栏。用户自行关闭组件后，完成回调不重开。临时实际Kotlin交互验证/最终构建待完成。
+
+按钮增量实际Kotlin函数级probe（生产navigateWith/navigate/stepChapter函数体，ReaderSession/Compose状态holder stub）11项通过：快点目标1/2/3、旧ACK不清最新意图、完成后从fresh位置继续4、目录/进度清意图并关闭、主动关闭不被ACK重开、首尾边界no-op、换session后旧ACK不改新UI状态。此为函数级证据，不替代AndroidX重组与设备实测。最后session identity守卫已进入最终规定构建，后续不再加功能。
+
+用户追加“目标章秒出后文字闪一下”。真实API36/WebView133原生下一章点击的rAF负对照抓到：目标1036在297.8ms显示，字体21px ERead已加载且无loading；404.8ms后台预热前章1035挂载，将目标iframe从fy0推到fy8117；420ms既有下一帧补偿才回fy0.0476。正文内部文字坐标与字体不变，故本例根因是前章挂载与位置补偿跨帧，不是FontFace换装。源码改为结构变化后同步先纠偏，再保留下一帧refine；同步更新补偿自身偏移基准，用户滚动增量、generation与disposed保护保留。仍须最终构建/真渲染器负正对照和增量审查，不将此单次证据推广到全部模式。
+
+E11已有设备按钮核对：1035→1036→1037→1038→1037→1036→1035，6次操作工具栏均保留，正文点击主动关闭通过。最终旧版构建221任务/32执行、1m51s通过，但上述新增补偿修复必须重新构建覆盖。
+
+字体闪动修复后的设备正对照：同一《诡秘之主》1036→1037→1038→1039→1038→1037→1036共6次原生按钮操作，目标章可见后的rAF采样共756次，目标段落的iframe+内部坐标总位移最大0.286 CSS px；ERead字体始终稳定，没有loading face。旧实现同一类操作曾有8117px一帧跳动。说明已消除该可复现的章节预热偏移，不将DOM采样替代手机GPU像素/主观验收。独立gpt-6-luna/high增量审查同步补偿符号、两次结构变更、用户scroll delta、旧pending回调、close/disposed/generation路径未见阻断；未扩展字体缓存、未改手势或逐像素滚动路径。
+
+最终源码规定compileDebugKotlin、lintVitalRelease、assembleRelease及设备用assembleDebug通过（28s，221任务/31执行）。最终Release APK31,407,710bytes，SHA256 `5769f6a2e55c367ae27a88a9efd7edf9f9f222ce51056ca60782b6e7b0a47120`；host.js/view.js/continuous.js/surface-utils.js/page-deck.js均与最终源码逐字节一致，UPSTREAM八项core hash通过。版本2.0.5/code46，本地debug签名SHA256 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`；此包用于本地验证，正式签名由GitHub既有Release门禁核验。不把本地包或工作流触发说成远端正式包已产出。
+
+最终安装APK追加验证：同一1036章快速连点下一章3次实际到1039，组件保留；主动关组件后两次物理滑动，scrollTop从8309.714到10042.667，CFI随之改变且ready，随后快退3章回1036并退出书架。该结果覆盖最终Kotlin连续点击与同步补偿后的实际滚动，不以函数probe代替设备。crash buffer为空。当前阅读方式SCROLL/DIRECT、纸张PAPER，书库数据保留，动画倍率恢复原值0，移除自用转发/XML并关闭本任务模拟器。临时探针/构建日志取证后清理；不提交设备夹具或design。

@@ -53,9 +53,9 @@ function selectFont(style) {
   }
   return requestedFont
 }
-function bindFont(doc) {
+function bindFont(doc, font = selectedFont) {
   if (!doc?.fonts) return
-  const previous = documentFonts.get(doc), face = selectedFont?.face
+  const previous = documentFonts.get(doc), face = font?.face
   if (previous === face) return
   if (previous) doc.fonts.delete(previous)
   if (face) { doc.fonts.add(face); documentFonts.set(doc, face) }
@@ -181,38 +181,64 @@ function installTransform() {
   })
 }
 
-// Operations are serialized below. A dictionary is committed only after its request is still
-// current; cached chapter Blobs are cleared after renderer ownership has been released.
+// Style changes and flow candidates share the serialized operation owner. A failed/stale
+// request restores its previous live rendition; raw book/Blob leases remain renderer-owned.
+async function rollbackOperationStyle(operation) {
+  const rollback = operation.rollbackStyle
+  operation.rollbackStyle = null
+  if (rollback && !closed) await rollback()
+}
 async function applyOperationStyle(style, operation) {
   const mode = style.conversion ?? 'ORIGINAL'
   const nextDictionary = await loadDictionary(mode)
   ensureCurrent(operation)
   const font = view.isFixedLayout ? null : selectFont(style)
   if (font) await font.face.load()
-  // Only a current operation may publish a fully loaded face. Background/retired documents
-  // keep the previous ready face until this commit; a late load never installs itself.
   ensureCurrent(operation)
   const changed = mode !== conversion
+  const nextScroll = !!style.scroll
+  const flowChanged = !view.isFixedLayout && view.renderer &&
+    view.renderer.getAttribute('flow') !== (nextScroll ? 'scrolled' : 'paginated')
   const previous = { conversion, dictionary, styleCss, currentScroll, selectedFont }
-  const textPlans = changed ? prepareLoadedText(nextDictionary, mode) : []
-  ensureCurrent(operation)
-  let flowChanged = false
+  // A candidate loads from original resources under its target mode; do not mutate the
+  // still-visible old document when one request changes flow and conversion together.
+  const textPlans = changed && !flowChanged ? prepareLoadedText(nextDictionary, mode) : []
+  operation.rollbackStyle = async () => {
+    conversion = previous.conversion
+    dictionary = previous.dictionary
+    selectedFont = previous.selectedFont
+    styleCss = previous.styleCss
+    currentScroll = previous.currentScroll
+    view.rollbackFlow(operation.flowTransition)
+    operation.flowTransition = null
+    if (changed) {
+      const plans = prepareLoadedText(previous.dictionary, previous.conversion)
+      commitLoadedText(plans, previous.conversion)
+      if (previous.conversion === 'ORIGINAL')
+        for (const { doc } of plans) sourceTextByDocument.delete(doc)
+    }
+    applyStyles()
+    paintDecorations()
+    try { await view.renderer?.prepareVisible?.() } catch (_) { /* report the original failure */ }
+  }
   try {
+    // During module loading the old owner still sees the old committed globals. beginFlow
+    // creates a hidden, measurable candidate but does not release the previous surface.
+    if (flowChanged) operation.flowTransition = await view.beginFlow(nextScroll ? 'scrolled' : 'paginated', {
+      retiredLoad: ({ doc, index }) => {
+        applyDocumentConversion(doc, previous.conversion, previous.dictionary)
+        bindFont(doc, previous.selectedFont)
+        attach(doc, index)
+        paintDecorations([{ doc, index }])
+      },
+    })
+    ensureCurrent(operation)
     if (changed) commitLoadedText(textPlans, mode)
     selectedFont = font
     conversion = mode
     dictionary = nextDictionary
     styleCss = `${style.css ?? ''}\n/* eread-conversion:${mode} */`
-    currentScroll = !!style.scroll
-    flowChanged = !view.isFixedLayout && view.renderer && view.renderer.getAttribute('flow') !== (currentScroll ? 'scrolled' : 'paginated')
-    if (flowChanged && view.book && !closed) {
-      const book = view.book
-      clearFixedInputs()
-      view.close()
-      await view.open(book, { flow: currentScroll ? 'scrolled' : 'paginated' })
-      ensureCurrent(operation)
-      installTransform()
-    }
+    currentScroll = nextScroll
     const renderer = view.renderer
     if (renderer) {
       renderer.inputEnabled = false
@@ -247,30 +273,7 @@ async function applyOperationStyle(style, operation) {
     if (changed && mode === 'ORIGINAL')
       for (const { doc } of textPlans) sourceTextByDocument.delete(doc)
   } catch (error) {
-    if (!closed) {
-      if (changed) {
-        conversion = previous.conversion
-        dictionary = previous.dictionary
-        const rollbackPlans = prepareLoadedText(previous.dictionary, previous.conversion)
-        commitLoadedText(rollbackPlans, previous.conversion)
-        if (previous.conversion === 'ORIGINAL')
-          for (const { doc } of rollbackPlans) sourceTextByDocument.delete(doc)
-      }
-      selectedFont = previous.selectedFont
-      styleCss = previous.styleCss
-      currentScroll = previous.currentScroll
-      if (flowChanged && view.book) {
-        try {
-          const book = view.book
-          clearFixedInputs()
-          view.close()
-          await view.open(book, { flow: previous.currentScroll ? 'scrolled' : 'paginated' })
-          installTransform()
-        } catch (_) { /* 保留触发回滚的原始错误 */ }
-      }
-      applyStyles()
-      try { await view.renderer?.prepareVisible?.() } catch (_) { /* 恢复内容优先于报告原操作失败 */ }
-    }
+    await rollbackOperationStyle(operation)
     throw error
   }
 }
@@ -433,8 +436,8 @@ function cssColor(argb) {
   return `rgba(${(value >>> 16) & 255},${(value >>> 8) & 255},${value & 255},${((value >>> 24) & 255) / 255})`
 }
 
-function paintDecorations() {
-  for (const { doc, index } of view.renderer?.getContents?.() ?? []) {
+function paintDecorations(contents = view.renderer?.getContents?.() ?? []) {
+  for (const { doc, index } of contents) {
     const highlights = doc.defaultView?.CSS?.highlights
     if (!highlights || !doc.body) continue
     const previous = paintedDocuments.get(doc) ?? new Set()
@@ -616,12 +619,16 @@ async function perform(operation) {
   ensureCurrent(operation)
   if (operation.kind === 'next') await view.next()
   else if (operation.kind === 'previous') await view.prev()
-  else if (operation.kind === 'open' || operation.kind === 'navigate' || operation.target || previousMode !== conversion || !view.lastLocation)
+  else if (operation.kind === 'open' || operation.kind === 'navigate' || operation.flowTransition || operation.target || previousMode !== conversion || !view.lastLocation)
     await navigateTo(anchor)
   if (operation.kind === 'open') openTiming('navigation')
   await settle(operation, operation.kind === 'style' ? anchor?.cfi : view.lastLocation?.cfi)
   if (operation.kind === 'open') { openTiming('ready'); openingClock = null }
   const location = locationPayload()
+  ensureCurrent(operation)
+  view.commitFlow(operation.flowTransition)
+  operation.flowTransition = null
+  operation.rollbackStyle = null
   pruneFixedInputs()
   committedId = operation.id
   send('complete', { id: operation.id, status: 'ready', location })
@@ -639,6 +646,7 @@ async function drain() {
       pendingOperation = null
       try { await perform(operation) }
       catch (error) {
+        try { await rollbackOperationStyle(operation) } catch (_) { /* preserve the original operation error */ }
         if (operation.kind === 'open') openingClock = null
         if (closed) { try { view.close() } finally { archiveLoader?.dispose(); archiveLoader = null } }
         send('complete', { id: operation.id, status: closed || operation.id !== latestId ? 'cancelled' : 'failed', message: String(error?.message ?? error) })

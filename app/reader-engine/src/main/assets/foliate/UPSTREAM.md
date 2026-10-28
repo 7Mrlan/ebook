@@ -4,7 +4,7 @@ Upstream: https://github.com/johnfactotum/foliate-js
 Pinned baseline: `78914aef4466eb960965702401634c2cb348e9b1` (MIT; retain LICENSE).
 The eight core files below were byte-for-byte verified against that fixed upstream commit before remediation.
 
-Application modules: `host.html`, `host.js`, `native-loader.js`, `paged-touch.js`, `navigation-queue.js`, `surface-utils.js`, `continuous.js`, `page-deck.js`, `page-transition.js`. The host loads the selected non-CSS-connected FontFace in parallel with archive initialization and registers that same face in each live document before layout; failed/unready paged documents remain reachable for subsequent font replacement. Android owns ZIP handles and supplies session-specific ordinary-200 archive entries; no Range reader or whole-book JS ZIP fetch is used by the host.
+Application modules: `host.html`, `host.js`, `native-loader.js`, `paged-touch.js`, `navigation-queue.js`, `surface-utils.js`, `continuous.js`, `page-deck.js`, `page-transition.js`. The host loads the selected non-CSS-connected FontFace in parallel with archive initialization and registers that same face in each live document before layout. The continuous window compensates structural insertions synchronously before paint, then refines on the next frame without absorbing user scroll deltas; failed/unready paged documents remain reachable for subsequent font replacement. Android owns ZIP handles and supplies session-specific ordinary-200 archive entries; no Range reader or whole-book JS ZIP fetch is used by the host.
 
 Local patches to preserve during upstream updates:
 
@@ -12,7 +12,7 @@ Local patches to preserve during upstream updates:
 - `paginator.js`: unregister the CSS transform listener and observers on destruction; reject delayed/failed iframe loads; bind paged touch only while enabled, keep scroll compositor input unblocked, serialize renderer navigation and expose idle/visible-position boundaries; invalidate queued gestures across mode/axis/owner changes, suppress synthetic clicks before host tap handlers, guard page endpoints/active-drag anchors and compute exactly one page from the gesture origin; surface-only child renderers own a URL-guarded section lease and release it on error/close.
 - `progress.js`: prefix/binary section lookup; linear=no endpoints; distinguish section fraction, page-start total fraction and upstream page-end total fraction; zero-size guard.
 - `fixed-layout.js`: same-spread direct navigation updates the selected side and reports its actual position.
-- `view.js`: selects bounded continuous scroll or live page-deck renderer by flow, retains fixed layout; links/language handlers install once per actual document while load/promotion notifications remain repeatable.
+- `view.js`: selects bounded continuous scroll or live page-deck renderer by flow, retains fixed layout; same-book flow changes keep a bounded hidden candidate until layout/CFI commit, restore the old live renderer on failure and fence retired position events. Retired load initialization uses its previous host font/conversion; links/language handlers install once per actual document while load/promotion notifications remain repeatable.
 - `epubcfi.js`, `overlayer.js`, `text-walker.js` remain unmodified at this checkpoint.
 
 Upgrade checks must cover listener lifecycle, Blob load/unload ownership, canonical URI/CFI contracts, pre-layout style insertion, font completion, touch cancellation/click order/RTL projection and fixed-layout location reporting. Read `docs/performance/2026-10-26-foliate-remediation.md` in the repository for implementation evidence and outstanding device acceptance. The continuous window and adjacency principles were researched against Readest fork `4735e67932578d4f3510276412a1a196d482d66b`; its large paginator/chunker was not copied wholesale. Do not infer performance from these hashes.
@@ -21,7 +21,7 @@ Recent-reader reuse retains at most one quiescent live rendition behind a fresh 
 
 SHA-256 of current core files at the remediation checkpoint:
 
-- `view.js`: `e96f1e472f751dd99d6472076fedbc487672756dc2cc0e8b78b70670841c05ba`
+- `view.js`: `1864fab6a9b0ef2aa7d817d94a8107219a98a0613fdd6287cbc510762628c227`
 - `paginator.js`: `827cd74b61aac267a9734af9d80f8e5b9f943b3dd55d81e6cff3a7300042239b`
 - `epub.js`: `eac71d2b87f5f5134d11f935833d9d8b9892b918e87926ca5b137370b9890a0c`
 - `progress.js`: `571145891570b4e4a8a3876ef5ed22d8283a3cc3822a4c06833eea51fbc9655e`

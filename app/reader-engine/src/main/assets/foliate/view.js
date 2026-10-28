@@ -215,6 +215,8 @@ export class View extends HTMLElement {
     #sectionProgress
     #tocProgress
     #pageProgress
+    #flowGeneration = 0
+    #flowTransition = null
     #searchResults = new Map()
     #searchDraw
     #searchDrawOptions
@@ -232,6 +234,7 @@ export class View extends HTMLElement {
         })
     }
     async open(book, { flow = 'paginated' } = {}) {
+        const generation = ++this.#flowGeneration
         if (typeof book === 'string'
         || typeof book.arrayBuffer === 'function'
         || book.isDirectory) book = await makeBook(book)
@@ -252,24 +255,12 @@ export class View extends HTMLElement {
         }
 
         this.isFixedLayout = this.book.rendition?.layout === 'pre-paginated'
-        if (this.isFixedLayout) {
-            await import('./fixed-layout.js')
-            this.renderer = document.createElement('foliate-fxl')
-        } else if (flow === 'scrolled') {
-            await import('./continuous.js')
-            this.renderer = document.createElement('foliate-continuous')
-        } else {
-            await import('./page-deck.js')
-            this.renderer = document.createElement('foliate-page-deck')
-        }
-        this.renderer.setAttribute('flow', flow)
-        this.renderer.setAttribute('exportparts', 'head,foot,filter')
-        this.renderer.addEventListener('load', e => this.#onLoad(e.detail))
-        this.renderer.addEventListener('relocate', e => this.#onRelocate(e.detail))
-        this.renderer.addEventListener('create-overlayer', e =>
-            e.detail.attach(this.#createOverlayer(e.detail)))
-        this.renderer.open(book)
-        this.#root.append(this.renderer)
+        const renderer = await this.#makeRenderer(flow)
+        if (generation !== this.#flowGeneration) { renderer.destroy(); throw this.#flowAborted() }
+        this.renderer = renderer
+        this.#connectRenderer(renderer, flow)
+        renderer.open(book)
+        this.#root.append(renderer)
 
         if (book.sections.some(section => section.mediaOverlay)) {
             const activeClass = book.media.activeClass
@@ -299,10 +290,93 @@ export class View extends HTMLElement {
             })
         }
     }
+    #flowAborted() { return new DOMException('阅读方式切换已取消', 'AbortError') }
+    async #makeRenderer(flow) {
+        if (this.isFixedLayout) {
+            await import('./fixed-layout.js')
+            return document.createElement('foliate-fxl')
+        }
+        if (flow === 'scrolled') {
+            await import('./continuous.js')
+            return document.createElement('foliate-continuous')
+        }
+        await import('./page-deck.js')
+        return document.createElement('foliate-page-deck')
+    }
+    #connectRenderer(renderer, flow) {
+        renderer.setAttribute('flow', flow)
+        renderer.setAttribute('exportparts', 'head,foot,filter')
+        // Retired surfaces can finish an observer/load callback during preparation. Only the
+        // current preparation owner may update location or attach overlays to this view.
+        renderer.addEventListener('load', e => {
+            if (this.renderer === renderer) this.#onLoad(e.detail)
+            else if (this.#flowTransition?.previous === renderer) {
+                // Standby work can finish on the old surface. Initialize it with the old
+                // host style before its first layout, but never publish its location.
+                this.#onLoad(e.detail, false)
+                this.#flowTransition.retiredLoad?.(e.detail)
+            }
+        })
+        renderer.addEventListener('relocate', e => { if (this.renderer === renderer) this.#onRelocate(e.detail) })
+        renderer.addEventListener('create-overlayer', e => {
+            if (this.renderer === renderer || this.#flowTransition?.previous === renderer)
+                e.detail.attach(this.#createOverlayer(e.detail))
+        })
+    }
+    async beginFlow(flow, { retiredLoad } = {}) {
+        const previous = this.renderer, book = this.book
+        if (!previous || this.isFixedLayout || previous.getAttribute('flow') === flow) return null
+        if (this.#flowTransition) throw new Error('阅读方式切换尚未完成')
+        const generation = this.#flowGeneration
+        const candidate = await this.#makeRenderer(flow)
+        if (generation !== this.#flowGeneration || this.renderer !== previous || this.book !== book) {
+            candidate.destroy(); throw this.#flowAborted()
+        }
+        const transition = { previous, candidate, location: this.lastLocation, generation, retiredLoad }
+        this.#flowTransition = transition
+        // Visibility:hidden keeps real layout/font geometry available. The previous live
+        // rendition stays mounted; at most one candidate exists until commit/rollback/close.
+        Object.assign(candidate.style, { position: 'absolute', inset: '0', width: '100%', height: '100%',
+            visibility: 'hidden', opacity: '0', pointerEvents: 'none' })
+        candidate.inert = true
+        this.renderer = candidate
+        try {
+            this.#connectRenderer(candidate, flow)
+            candidate.inputEnabled = false
+            candidate.open(book)
+            this.#root.append(candidate)
+            return transition
+        } catch (error) { this.rollbackFlow(transition); throw error }
+    }
+    commitFlow(transition) {
+        if (!transition) return
+        if (this.#flowTransition !== transition || transition.generation !== this.#flowGeneration ||
+            this.renderer !== transition.candidate) throw this.#flowAborted()
+        this.#flowTransition = null
+        for (const property of ['position', 'inset', 'width', 'height', 'visibility', 'opacity', 'pointer-events'])
+            transition.candidate.style.removeProperty(property)
+        transition.candidate.inert = false
+        try { transition.previous.destroy() } finally { transition.previous.remove() }
+    }
+    rollbackFlow(transition) {
+        if (!transition || this.#flowTransition !== transition) return
+        this.#flowTransition = null
+        this.renderer = transition.previous
+        this.lastLocation = transition.location
+        if (transition.location?.cfi) this.history.replaceState(transition.location.cfi)
+        try { transition.candidate.destroy() } finally { transition.candidate.remove() }
+    }
     close() {
-        this.renderer?.destroy()
-        this.renderer?.remove()
+        this.#flowGeneration++
+        const transition = this.#flowTransition, renderer = this.renderer
+        this.#flowTransition = null
         this.renderer = null
+        try { renderer?.destroy() } finally {
+            renderer?.remove()
+            if (transition && transition.previous !== renderer) {
+                try { transition.previous.destroy() } finally { transition.previous.remove() }
+            }
+        }
         this.#sectionProgress = null
         this.#tocProgress = null
         this.#pageProgress = null
@@ -342,8 +416,8 @@ export class View extends HTMLElement {
             this.history.replaceState(cfi)
         this.#emit('relocate', this.lastLocation)
     }
-    #onLoad({ doc, index }) {
-        if (this.#loadedDocuments.has(doc)) { this.#emit('load', { doc, index }); return }
+    #onLoad({ doc, index }, notify = true) {
+        if (this.#loadedDocuments.has(doc)) { if (notify) this.#emit('load', { doc, index }); return }
         this.#loadedDocuments.add(doc)
         // set language and dir if not already set
         doc.documentElement.lang ||= this.language.canonical ?? ''
@@ -353,7 +427,7 @@ export class View extends HTMLElement {
         this.#handleLinks(doc, index)
         this.#cursorAutohider.cloneFor(doc.documentElement)
 
-        this.#emit('load', { doc, index })
+        if (notify) this.#emit('load', { doc, index })
     }
     #handleLinks(doc, index) {
         const { book } = this

@@ -96,13 +96,21 @@ export class Continuous extends HTMLElement {
         return this.#vertical ? (this.#reverse ? viewport.right - frame.left - rect.right : frame.left + rect.left - viewport.left)
             : frame.top + rect.top - viewport.top
     }
+    #alignCompensation(pending) {
+        if (this.#closed || pending.generation !== this.#generation || pending.ref.slot.frame.disposed || !pending.ref.slot.mounted) return
+        const expected = pending.ref.coordinate - (this.#start() - pending.afterScroll)
+        const difference = this.#coordinate(pending.ref) - expected
+        if (Number.isFinite(difference) && Math.abs(difference) > .5) this.#setStart(this.#start() + difference)
+        // Keep the user's scroll delta distinct from our own correction, including a second
+        // warm-frame insertion before the queued refinement runs.
+        pending.ref = { ...pending.ref, coordinate: expected }
+        pending.afterScroll = this.#start()
+    }
     #finishCompensation(pending = this.#compensation) {
         if (!pending || pending !== this.#compensation) return
         this.#compensation = null; this.#compensating = 0
         if (!this.#closed && pending.generation === this.#generation && !pending.ref.slot.frame.disposed && pending.ref.slot.mounted) {
-            const expected = pending.ref.coordinate - (this.#start() - pending.afterScroll)
-            const difference = this.#coordinate(pending.ref) - expected
-            if (Number.isFinite(difference) && Math.abs(difference) > .5) this.#setStart(this.#start() + difference)
+            this.#alignCompensation(pending)
             this.#rememberReference(pending.ref.slot, pending.ref.range)
         }
         pending.resolve()
@@ -111,7 +119,9 @@ export class Continuous extends HTMLElement {
         if (!ref || this.#closed || ref.slot.frame.disposed) return Promise.resolve()
         const previous = this.#compensation
         if (previous && previous.generation === this.#generation && previous.ref.slot === ref.slot && previous.ref.range === ref.range) {
-            previous.ref = ref; previous.afterScroll = this.#start(); return previous.promise
+            previous.ref = ref; previous.afterScroll = this.#start()
+            this.#alignCompensation(previous)
+            return previous.promise
         }
         this.#finishCompensation()
         let resolve
@@ -119,6 +129,9 @@ export class Continuous extends HTMLElement {
             promise: new Promise(done => { resolve = done }), resolve: null }
         pending.resolve = resolve
         this.#compensation = pending; this.#compensating = 1
+        // Prepending a ready chapter changes offsets immediately. Correct before yielding so
+        // Chromium cannot paint the displaced current chapter for one frame; refine after layout.
+        this.#alignCompensation(pending)
         void nextFrame().then(() => this.#finishCompensation(pending))
         return pending.promise
     }

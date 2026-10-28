@@ -214,8 +214,15 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 kind = AnnotationKind.BOOKMARK, readerAnchor = position.encode()))
         }
     }
-    fun navigateWith(action: suspend (ReaderSession) -> Unit) {
-        chrome = false; panel = null; previewEntry = null
+    // Toolbar clicks can arrive before the prior chapter ACK. Accumulate their intent rather
+    // than deriving every click from an older displayed entry; only the latest request clears it.
+    var chapterIntent by remember(identity) { mutableStateOf<Int?>(null) }
+    var navigationGeneration by remember(identity) { mutableIntStateOf(0) }
+    fun navigateWith(keepChrome: Boolean = false, action: suspend (ReaderSession) -> Unit) {
+        val generation = ++navigationGeneration
+        if (!keepChrome) chapterIntent = null
+        if (!keepChrome) chrome = false
+        panel = null; previewEntry = null
         if (speechActive) narrator.pause()
         navVeil = true
         operation {
@@ -223,15 +230,24 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             try {
                 action(current)
                 if (current.rendering == null) delay(400)
-            } finally { navVeil = false }
+            } finally {
+                if (sessionRef === current && generation == navigationGeneration) { chapterIntent = null; navVeil = false }
+            }
         }
     }
-    fun navigate(target: ReaderAnchor?) {
+    fun navigate(target: ReaderAnchor?, keepChrome: Boolean = false) {
         if (target == null) return
-        navigateWith { current ->
+        navigateWith(keepChrome) { current ->
             val zoom = (current.location.value as? ReaderAnchor.Pdf)?.zoom
             current.navigate(if (target is ReaderAnchor.Pdf && zoom != null) target.copy(zoom = zoom) else target)
         }
+    }
+    fun stepChapter(direction: Int) {
+        val current = sessionRef ?: return
+        val target = (chapterIntent ?: current.entryIndex(current.location.value)) + direction
+        val anchor = current.metadata.readingOrder.getOrNull(target)?.anchor ?: return
+        chapterIntent = target
+        navigate(anchor, keepChrome = true)
     }
     fun selectedPassage() { operation {
         selected = sessionRef?.selection()
@@ -365,8 +381,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             EngineReaderChrome(book.title, progressChapter, progress, pageLabel, chrome, settings, currentBookmarks.isNotEmpty(), speechActive, playing,
                 ::closeReader, ::toggleBookmark, { onSettings(settings.copy(nightMode = !settings.nightMode)) }, { openPanel("search") },
                 ::openPanel, { if (speechActive) pauseSpeech() else startSpeech() }, ::pauseSpeech, ::stopSpeech, onSpeechSettings,
-                { navigate(session?.metadata?.readingOrder?.getOrNull(entry - 1)?.anchor) },
-                { navigate(session?.metadata?.readingOrder?.getOrNull(entry + 1)?.anchor) },
+                { stepChapter(-1) },
+                { stepChapter(1) },
                 { fraction -> navigateWith { it.seek(fraction.toDouble()) }
                 }, onSettings,
                 previewChapter = previewEntry?.let { progressOutline?.labelAtReadingOrder(it) ?: session?.metadata?.readingOrder?.getOrNull(it)?.title },
@@ -407,7 +423,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             "preferences" -> ReaderPreferencesPanel(settings, onSettings, onResetDefaults,
                 sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true)
             "contents" -> EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,
-                speechGeneration, onCancelSpeech, cache, ::navigate)
+                speechGeneration, onCancelSpeech, cache, { navigate(it) })
             "search" -> {
                 OutlinedTextField(query, { query = it }, label = { Text("搜索正文") }, modifier = Modifier.fillMaxWidth().padding(16.dp))
                 if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
