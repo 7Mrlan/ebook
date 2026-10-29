@@ -24,3 +24,7 @@
 最终compileDebugKotlin/lintVitalRelease/assembleRelease通过（9s，160任务/19执行），git diff --check通过。实物APK31,661,389bytes，SHA256 `8a83e86fb68f789720ba61fc3e9f49a51482e926b9f9162ca7e26c8c60e54e7a`；三项修改JS与源码逐字节相同；aapt核验com.luoshu.reader、3.0.0/code46、label洛书。apksigner通过，本地Android Debug证书SHA256 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`，不作为正式签名发布包。
 
 本轮只本地提交、不推送发布。没有启动设备，不声称捕获到用户手机的边缘系统事件或已确认帧级无抖；系统接管导致的touchcancel仍按现有取消协议恢复原页，真实贴边轻滑、三种动画与RTL/上下手感待用户验证。
+
+## 发布授权
+
+用户随后明确要求推送并发布，本轮仅本地提交限制已撤销。源码修复0fb29dd；已核对并合回远端main的build66发布清单，仅update.json与release/update.json。应用/发布源与已验证修复一致，沿用com.luoshu.reader、3.0.0基线、CI自动递增与正式证书门禁。推送main触发Android Release，不重复dispatch、不持续监听Actions，不把触发写成APK已生成。
