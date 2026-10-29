@@ -17,3 +17,5 @@
 本地APK apksigner验证通过但使用Android Debug证书（SHA256 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`），仅作验证，不上传此本地包冒充正式包。GitHub正式构建仍强制原正式证书SHA256 `d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2`。实际版本生成函数验证previous65产生66、reserved70产生71，均为3.0.0+build编号；云端取运行时最新预留号，不手工承诺具体编号。
 
 发布说明已明确新旧包名及数据独立，移除“同签名即可覆盖旧版本”的不完整描述。手机安装新包后需要重新导入书籍/配置，旧版及旧数据保留；不加入未验证的自动数据搬迁。
+
+远端Git已接受develop与main至1d34200，发布源码提交095b2a7，满足main的Android Release自动触发条件。没有查询或持续监听Actions，不声称正式APK已产出。此补记为纯文档，不重复触发打包。
