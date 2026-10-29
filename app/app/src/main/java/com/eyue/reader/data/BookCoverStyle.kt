@@ -10,9 +10,3 @@ internal fun coverPaper(title: String): Pair<Long, Long> = listOf(
     0xFFF3E7E7L to 0xFF4A2B3AL,
     0xFFEDEAE0L to 0xFF2C3444L
 )[(title.hashCode() and Int.MAX_VALUE) % 4]
-
-/** 返回（字号, 字距, 起始 y），竖排整列占封面高度的 72%。 */
-internal fun verticalType(width: Float, height: Float, count: Int): Triple<Float, Float, Float> {
-    val size = minOf(width * .145f, height * .128f)
-    return Triple(size, height * .72f / maxOf(1, count), height * .13f)
-}

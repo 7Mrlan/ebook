@@ -734,9 +734,7 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
     val coverShape = appShape(8.dp)
     Box(modifier.appPanel(coverShape, base).clip(coverShape)) {
         if (bitmap != null) Image(bitmap!!.asImageBitmap(), "《${book.title}》封面", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else BoxWithConstraints(Modifier.fillMaxSize()) {
-            val cw = maxWidth.value
-            val ch = maxHeight.value
+        else Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
                 val inset = size.width * .08f
                 drawRoundRect(inkColor.copy(alpha = .15f),
@@ -748,19 +746,7 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
                     androidx.compose.ui.geometry.Offset(size.width * .30f, size.height * .30f),
                     androidx.compose.ui.geometry.Offset(size.width * .30f, size.height * .70f), 1f)
             }
-            val chars = book.title.take(8).toList()
-            val (typeSize, lineGap, startY) = verticalType(cw, ch, chars.size)
-            Column(Modifier.offset(x = (cw * .62f - typeSize * .8f).dp, y = startY.dp)) {
-                chars.forEach { ch0 ->
-                    Box(Modifier.height(lineGap.dp).width((typeSize * 1.7f).dp), contentAlignment = Alignment.CenterStart) {
-                        Text(ch0.toString(), fontSize = typeSize.sp, color = inkColor,
-                            fontWeight = FontWeight.Medium, lineHeight = (typeSize * 1.1f).sp)
-                    }
-                }
-            }
-            if (book.author.isNotBlank()) Text(book.author, fontSize = (cw * .052f).coerceAtLeast(7f).sp,
-                color = Color(0xFF6B6A66), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = (cw * .08f).dp, bottom = 10.dp).width((cw * .55f).dp))
+            BookCoverTypography(book.title, book.author, inkColor)
         }
         if (book.cloudOnly) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = .22f))
             .testTag("cloud_book_cover_${book.id}"))
