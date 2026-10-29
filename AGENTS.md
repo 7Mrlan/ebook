@@ -5,6 +5,7 @@
 - 后续开发仓库为 `7Mrlan/ebook`，`origin` 指向该仓库；`upstream` 保留 `byonesheart/ERead`。
 - 仓库保持私有，仅供所有者自用；软件更新通过浏览器登录 GitHub 后访问 Releases，不在 APK 中嵌入 GitHub Token。
 - Android Gradle 根目录为 `app/`，应用模块为 `app/app/`。Windows 目前只有交接资料。
+- 自洛书3.0.0起安装包applicationId为 `com.luoshu.reader`，与旧 `com.eyue.reader` 可并存；源码namespace保持旧值，新旧本地数据不自动迁移。
 - 性能与质量问题的持久记录入口为 [docs/performance/README.md](docs/performance/README.md)。开始相关任务前先读问题台账，完成后更新状态、验证证据和剩余限制。
 - `design/` 可能由用户或其他任务维护；没有当前授权时不要改动、删除或提交其中内容。
 

@@ -59,11 +59,11 @@ android {
     compileSdk = 37
     ndkVersion = "27.1.12297006"
     defaultConfig {
-        applicationId = "com.eyue.reader"
+        applicationId = "com.luoshu.reader"
         minSdk = 28
         targetSdk = 37
         versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 46
-        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "2.0.6"
+        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "3.0.0"
     }
     signingConfigs {
         if (productionSigning.isNotEmpty()) create("production") {

@@ -97,7 +97,7 @@ jobs:
           from pathlib import Path
           apk = 'dist/' + os.environ['APK']
           badging = subprocess.check_output([os.environ['ANDROID_HOME'] + '/build-tools/35.0.0/aapt', 'dump', 'badging', apk], text=True)
-          assert "package: name='com.eyue.reader'" in badging
+          assert "package: name='com.luoshu.reader'" in badging
           assert f"versionCode='{os.environ['CODE']}'" in badging
           assert f"versionName='{os.environ['VERSION']}'" in badging
           assert 'application-debuggable' not in badging

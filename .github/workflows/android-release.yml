@@ -104,7 +104,7 @@ jobs:
           else
             git log -10 --pretty=format:'- %s' >> dist/notes.md
           fi
-          printf '\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n' >> dist/notes.md
+          printf '\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n' >> dist/notes.md
           python3 scripts/prepare-release.py --previous previous/update.json --notes dist/notes.md
       - name: Build signed APK
         env:
@@ -135,7 +135,7 @@ jobs:
           expected = json.loads(Path('dist/update.json').read_text())
           apk = 'dist/' + os.environ['APK_NAME']
           badging = subprocess.check_output([os.environ['ANDROID_HOME'] + '/build-tools/35.0.0/aapt', 'dump', 'badging', apk], text=True)
-          assert "package: name='com.eyue.reader'" in badging
+          assert "package: name='com.luoshu.reader'" in badging
           assert f"versionCode='{expected['versionCode']}'" in badging
           assert f"versionName='{expected['versionName']}'" in badging
           assert "application-label:'洛书'" in badging
