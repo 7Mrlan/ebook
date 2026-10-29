@@ -1,7 +1,7 @@
 {
-  "versionCode": 64,
-  "versionName": "2.0.6+build.64",
-  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.6+build.64",
-  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.6+build.64/Luoshu-2.0.6+build.64-release.apk",
-  "changelog": "本次代码更新：\n\n- feat(reader): let the reader choose fill-width or whole page\n- Merge remote-tracking branch 'origin/main' into develop\n- fix(reader): fill the width for portrait fixed-layout pages\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
+  "versionCode": 65,
+  "versionName": "2.0.6+build.65",
+  "releaseUrl": "https://github.com/7Mrlan/ebook/releases/tag/v2.0.6+build.65",
+  "downloadUrl": "https://github.com/7Mrlan/ebook/releases/download/v2.0.6+build.65/Luoshu-2.0.6+build.65-release.apk",
+  "changelog": "本次代码更新：\n\n- docs: authorize publication background fix release\n- Merge remote-tracking branch 'origin/main' into develop\n- fix(reader): paint publication artwork outside the text column\n- chore: point update manifest at published release\n\n从 GitHub 下载 APK 后安装，可覆盖相同正式签名的旧版本。\n"
 }
