@@ -43,6 +43,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     einkMode: Boolean = false,
     onReplaceMatch: ((ReaderSearchResult, String, String) -> Unit)? = null,
     textEditBusy: Boolean = false, resumeSearch: ReaderSearchDraft? = null, onSearchClosed: () -> Unit = {},
+    onContentReady: () -> Unit = {}, preparingBehindLibrary: Boolean = false,
 ) {
     ReaderWindowPolicy(settings)
     val context = LocalContext.current
@@ -280,7 +281,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     else openFailed = true
                 },
                    placeholder = {
-                       ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                       if (!preparingBehindLibrary) ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
                            settings.marginTop, settings.marginBottom, motion)
                    }) { current ->
                     DisposableEffect(current) {
@@ -354,6 +355,12 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 // removed snapshot layer this cover is a real loading state: no bitmap, no disk IO,
                 // no stale page. Touch navigation starts only after the live rendition is ready.
                 var firstPainted by remember(identity) { mutableStateOf(false) }
+                val latestContentReady by rememberUpdatedState(onContentReady)
+                LaunchedEffect(firstPainted, identity, onContentReady) {
+                    // Errors release the library too, so retry/password/failure controls remain
+                    // reachable. This signal never skips the rendition's READY/CFI paint gate.
+                    if (firstPainted) latestContentReady()
+                }
                 LaunchedEffect(anchor != null, rendering?.phase, passwordNeeded, openFailed, identity) {
                     if (passwordNeeded || openFailed || rendering?.phase == ReaderRenderState.Phase.FAILED) {
                         // Error text and the password prompt belong under this layer; step aside.
@@ -373,7 +380,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     }
 
                 }
-                if (!firstPainted) {
+                if (!firstPainted && !preparingBehindLibrary) {
                     ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
                         settings.marginTop, settings.marginBottom, motion)
                 }

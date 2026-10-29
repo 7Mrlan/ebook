@@ -177,10 +177,29 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 if (vm.message == message) vm.message = null
             }
         }
+        var recentOpenId by remember { mutableStateOf<String?>(null) }
+        var libraryOpenGeneration by remember { mutableIntStateOf(0) }
         val book = vm.activeReaderBook
-        // TXT prepares its real Compose page underneath the still-live library. The route
-        // hands over only after restoration/layout, so a short preparation cannot flash a loader.
-        var nativePageReady by remember(book?.id) { mutableStateOf(book?.format != BookFormat.TXT) }
+        var readinessGeneration by remember(book?.id) { mutableIntStateOf(libraryOpenGeneration) }
+        // TXT and an explicitly selected recent publication prepare under the live library.
+        // Capture recency at the click boundary: vm.open updates lastReadAt for every book.
+        var nativePageReady by remember(book?.id) {
+            mutableStateOf(book == null || book.format != BookFormat.TXT && book.id != recentOpenId)
+        }
+        fun openFromLibrary(target: Book) {
+            if (target.cloudOnly) { vm.open(target); return }
+            if (vm.activeBookId == target.id && !nativePageReady && readinessGeneration == libraryOpenGeneration) return
+            libraryOpenGeneration++
+            if (vm.activeBookId == target.id && !nativePageReady) {
+                // A newer linked-source check may have failed while this live reader finished.
+                // Re-selecting it reclaims presentation; it must not restart the ready session.
+                readinessGeneration = libraryOpenGeneration
+                return
+            }
+            val recent = state.books.filter { it.mode == target.mode && it.lastReadAt > 0 }.maxByOrNull { it.lastReadAt }
+            recentOpenId = target.id.takeIf { it == recent?.id && target.format in setOf(BookFormat.EPUB, BookFormat.MOBI) }
+            vm.open(target)
+        }
         val view = LocalView.current
         val activity = remember(view) {
             var context = view.context
@@ -230,9 +249,17 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         beforeNetwork = networkPermission::ensureAccess) else ReaderSpeech(context) }
                 }
                 CompositionLocalProvider(LocalReaderSpeechFactory provides speechFactory) {
+                val expectedReadiness = readinessGeneration
+                val contentReady = remember(book.id, book.contentVersion, expectedReadiness) {
+                    {
+                        val active = vm.activeReaderBook
+                        if (libraryOpenGeneration == expectedReadiness && active?.id == book.id &&
+                            active.contentVersion == book.contentVersion) nativePageReady = true
+                    }
+                }
                 ReaderScreen(book, settings, vm.readerAnnotations(book.id),
                     onClose = ::closeReader,
-                    onContentReady = { if (vm.activeBookId == book.id) nativePageReady = true },
+                    onContentReady = contentReady,
                     preparingBehindLibrary = !nativePageReady,
                     onReaderAnchor = { vm.engineProgress(book.id, it) },
                     onProgress = { chapter, page, offset, progress, imagePath -> vm.progress(chapter, page, offset, progress, book.id, imagePath) },
@@ -302,13 +329,13 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                             tabStates.SaveableStateProvider(tabKey) {
                                 CompositionLocalProvider(LocalBookCoverCache provides coverCache) {
                                     when (tab) {
-                                        0 -> ReadingHome(books, state.readingSeconds, vm::open, { tab = 1 }, { showImport = true },
+                                        0 -> ReadingHome(books, state.readingSeconds, ::openFromLibrary, { tab = 1 }, { showImport = true },
                                             onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
                                             cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
                                             onCancelCloud = vm::cancelCloudUpload, cloudCanCancel = vm.cloudUploadCancellable,
                                             cloudTransfers = vm.cloudTransfers, cloudDirtyBookIds = vm.cloudDirtyBookIds)
                                         1 -> key(vm.mode) {
-                                            Bookshelf(books, query, { query = it }, vm::open, vm::deleteBook, { showImport = true },
+                                            Bookshelf(books, query, { query = it }, ::openFromLibrary, vm::deleteBook, { showImport = true },
                                                 state.groups.filter { it.mode == vm.mode }, vm::createGroup, vm::renameGroup,
                                                 vm::deleteGroup, vm::moveBookToGroup, pending = pending,
                                                 onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,

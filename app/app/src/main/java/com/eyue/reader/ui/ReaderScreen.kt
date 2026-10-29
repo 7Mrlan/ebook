@@ -153,7 +153,8 @@ internal fun ReaderScreen(
         EngineReaderScreen(book, settings, annotations, onClose, onReaderAnchor, onSettings,
             onAddAnnotation, onDeleteAnnotation, onImportFont, onImportBackground, onSpeechSettings, volumeEvents,
             onResetDefaults, onGenerateSpeech, speechGenerationBusy, speechCacheConfig, speechCacheRevision,
-            speechGeneration, onCancelSpeech, commonVoiceRoles, onRoleSelection, einkMode, onReplaceMatch, textEditBusy, resumeSearch, onSearchClosed)
+            speechGeneration, onCancelSpeech, commonVoiceRoles, onRoleSelection, einkMode, onReplaceMatch, textEditBusy, resumeSearch, onSearchClosed,
+            onContentReady, preparingBehindLibrary)
         return
     }
     ReaderWindowPolicy(settings)
@@ -1277,18 +1278,19 @@ internal fun ReaderScreen(
     }
 
     val latestContentReady by rememberUpdatedState(onContentReady)
+    LaunchedEffect(hasPresentedContent, onContentReady) {
+        if (hasPresentedContent) latestContentReady()
+    }
     LaunchedEffect(book.id, paginationError, reflowing, restoring, layoutGeneration, restoredLayoutGeneration,
         preparedLayoutGeneration, currentLayoutKey) {
         if (hasPresentedContent) return@LaunchedEffect
         if (paginationError != null || book.chapters.isEmpty()) {
             hasPresentedContent = true
-            latestContentReady()
         } else if (document != null && !reflowing && !restoring && conversionReady &&
             preparedLayoutGeneration == layoutGeneration && restoredLayoutGeneration == layoutGeneration &&
             activeLayoutKey == currentLayoutKey) {
             withFrameNanos { }
             hasPresentedContent = true
-            latestContentReady()
         }
     }
 
