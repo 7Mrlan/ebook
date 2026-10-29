@@ -21,6 +21,8 @@ Upgrade checks must cover listener lifecycle, Blob load/unload ownership, canoni
 
 Recent-reader reuse retains at most one quiescent live rendition behind a fresh UI lease. Host park/resume must validate readiness and the exact persisted CFI on both boundaries; scrolling compensation, stale callbacks, configuration changes and memory pressure invalidate reuse. A cached metadata object alone is not a ready rendition.
 
+Paged touch keeps its original 8px activation slop and uses origin-based reversal hysteresis: returning through neutral retracts the existing preview instead of exchanging page owners. A prepared animation surface synchronously paints the current gesture progress on construction; it must not reset to zero until a later RAF. Preserve click suppression, cancellation, axis/RTL mapping and accepted-turn ownership when updating these application modules.
+
 SHA-256 of current core files at the remediation checkpoint:
 
 - `view.js`: `1864fab6a9b0ef2aa7d817d94a8107219a98a0613fdd6287cbc510762628c227`

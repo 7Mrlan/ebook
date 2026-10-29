@@ -32,7 +32,7 @@ export class PageTransition {
     #shadow = document.createElement('div')
     #tint = document.createElement('div')
     #light = document.createElement('div')
-    constructor(stage, { from, to, back, effect, vertical, sign, paper }) {
+    constructor(stage, { from, to, back, effect, vertical, sign, paper, progress = 0 }) {
         this.#stage = stage; this.#from = from; this.#to = to; this.#back = back
         this.#effect = effect; this.#vertical = vertical; this.#sign = sign
         const bounds = stage.getBoundingClientRect(); this.#width = bounds.width; this.#height = bounds.height
@@ -51,7 +51,9 @@ export class PageTransition {
                 background: `linear-gradient(${sign > 0 ? 'to right' : 'to left'},rgba(0,0,0,.20),rgba(255,255,255,.10),rgba(0,0,0,.16))` })
             back.element.append(this.#tint, this.#light)
         }
-        this.#draw(0)
+        // A prepared surface may join an in-flight edge drag. Its first paint must already
+        // match that drag, rather than snapping to zero until the next render RAF.
+        this.#draw(Math.max(0, Math.min(1, progress)))
     }
     get progress() { return this.#progress }
     get metrics() { return { ...this.#metrics } }

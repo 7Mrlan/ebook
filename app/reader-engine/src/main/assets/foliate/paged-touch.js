@@ -32,7 +32,7 @@ export class PagedTouchController {
         const touch = event.touches[0]
         this.#state = { owner: event.currentTarget, id: touch.identifier, x: touch.screenX, y: touch.screenY,
             last: this.#options.axis() === 'vertical' ? touch.screenY : touch.screenX,
-            time: event.timeStamp, distance: 0, velocity: 0, dragging: false, busy: false }
+            time: event.timeStamp, distance: 0, direction: 0, velocity: 0, dragging: false, busy: false }
         this.#options.prepare?.()
     }
     #move = event => {
@@ -51,16 +51,21 @@ export class PagedTouchController {
             if (Math.abs(cross) > 8 && Math.abs(cross) >= Math.abs(distance)) { this.cancel(true); return }
             if (Math.abs(distance) <= 8) return
             state.dragging = true
+            state.direction = Math.sign(distance)
             state.busy = this.#options.busy()
             this.#options.start(state.busy)
         }
         if (event.cancelable) event.preventDefault()
         const point = vertical ? touch.screenY : touch.screenX
-        const delta = state.last - point
-        state.velocity = delta / Math.max(1, event.timeStamp - state.time)
+        state.velocity = (state.last - point) / Math.max(1, event.timeStamp - state.time)
         state.last = point
         state.time = event.timeStamp
-        state.distance = distance
+        // Returning through the origin is not a new direction until the opposite movement
+        // clears the same touch slop. Clamp the neutral region to rest, without swapping pages.
+        if (distance * state.direction < -8) state.direction = -state.direction
+        const projected = state.direction * Math.max(0, distance * state.direction)
+        const delta = projected - state.distance
+        state.distance = projected
         if (!state.busy) this.#options.move(delta)
     }
     #end = event => {

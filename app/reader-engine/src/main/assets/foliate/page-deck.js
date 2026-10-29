@@ -325,6 +325,11 @@ export class PageDeck extends HTMLElement {
     }
     #showDrag() {
         if (!this.#dragging || !this.#active || !this.hasAttribute('animated')) return
+        if (Math.abs(this.#distance) < .001) {
+            if (this.#transition) this.#transition.render(0)
+            else this.#active.element.style.transform = ''
+            return
+        }
         const forward = this.#forward(this.#distance), progress = Math.min(1, Math.abs(this.#distance) / this.#extent())
         if (this.#preview?.forward === forward && this.#transition) { this.#transition.render(progress); return }
         if (this.#preparingPreview?.forward === forward) return
@@ -343,8 +348,9 @@ export class PageDeck extends HTMLElement {
         this.#preparingPreview = { forward, promise, owner }
         void promise.then(preview => {
             if (!this.#dragging || token !== this.#dragToken || this.#closed) return
-            this.#preview = preview; this.#startTransition(preview)
-            this.#transition?.render(Math.min(1, Math.abs(this.#distance) / this.#extent()))
+            if (!preview) { this.#release(owner, true); return }
+            this.#preview = preview
+            this.#startTransition(preview, Math.min(1, Math.abs(this.#distance) / this.#extent()))
         }).catch(error => { if (!owner.accepted) this.#release(owner, true); if (!this.#closed && error.name !== 'AbortError') this.dispatchEvent(new CustomEvent('background-error', { detail: error })) })
             .finally(() => { if (this.#preparingPreview?.promise === promise) this.#preparingPreview = null })
     }
@@ -359,11 +365,11 @@ export class PageDeck extends HTMLElement {
         if (!this.#valid(owner)) throw abortError()
         return { from, to, back, forward, effect, owner }
     }
-    #startTransition(preview) {
+    #startTransition(preview, progress = 0) {
         if (!preview) return
         this.#transition?.destroy()
         this.#transition = new PageTransition(this.#stage, { ...preview, effect: preview.effect, vertical: this.#axis() === 'vertical',
-            sign: this.#sign(preview.forward), paper: this.getAttribute('paper') })
+            sign: this.#sign(preview.forward), paper: this.getAttribute('paper'), progress })
     }
     #cancelPreview() {
         this.#dragToken++; this.#dragging = false
@@ -391,7 +397,7 @@ export class PageDeck extends HTMLElement {
             this.#cancelTurn = null
             if (!preview || !this.#valid(owner)) return
             this.#preview = preview; this.#accepted = true
-            if (!this.#transition) this.#startTransition(preview)
+            if (!this.#transition) this.#startTransition(preview, progress)
             this.#scheduleWarm()
             const preparedAt = performance.now()
             if (this.hasAttribute('animated')) {
