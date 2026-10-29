@@ -43,3 +43,7 @@ UI只读审查指出TalkBack需声明真实离散步数，已补intervalCount−
 最后profile input generation合入后，规定compileDebugKotlin/lintVitalRelease/assembleRelease全部通过（2m18s，160任务/28执行）；git diff --check与两个JS module syntax check通过。实物APK31,679,029bytes，SHA256 `495bfe5877e762051c7bae85b5ba0e0c3ad56672c91e0ca291b23113422956e7`；surface-utils.js与paginator.js逐字节等于冻结源码，四向margin CSS构造串存在DEX，UPSTREAM八core加helper哈希均核对一致。版本3.0.0/code46、包名com.luoshu.reader、label洛书。apksigner验证通过，本地Android Debug签名SHA256 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`，仅作本地验证，未声称是正式签名发布包。
 
 临时browser/probe与构建日志取证后清理，不新增永久测试基础设施；用户附件保留。源码静态/桌面布局/纯函数证据与手机体验分开，不把120次函数提交称为120次实机滑动。
+
+## 发布授权
+
+用户随后明确要求提交并发布，撤销本轮仅本地提交限制。源码修复079a617；仅合回远端main的build69发布清单（update.json、release/update.json），不引入其他源码改动。沿用com.luoshu.reader、3.0.0基线、CI自动递增和正式证书门禁；推送main触发Android Release，不重复dispatch、不持续监听Actions，不把触发说成APK已生成。
