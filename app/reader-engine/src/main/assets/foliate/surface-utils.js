@@ -110,15 +110,23 @@ export class ScrollFrame {
     }
     #frameLayout() {
         const root = this.doc.documentElement, body = this.doc.body ?? root
-        const gap = Math.min(this.#width * .07 / .93, 48)
+        const style = this.doc.defaultView.getComputedStyle(root)
+        const margin = side => {
+            const value = Number.parseFloat(style.getPropertyValue(`--eread-margin-${side}`))
+            return Number.isFinite(value) ? Math.max(0, Math.min(64, value)) : 0
+        }
+        const left = margin('left'), right = margin('right')
+        const top = margin('top'), bottom = margin('bottom')
         if (this.vertical) {
             root.style.setProperty('height', this.#height + 'px', 'important')
-            root.style.setProperty('padding', gap + 'px 0', 'important')
-            body.style.setProperty('max-height', Math.max(1, this.#height - gap * 2) + 'px', 'important')
+            root.style.setProperty('padding', `${top}px ${right}px ${bottom}px ${left}px`, 'important')
+            body.style.setProperty('max-height', Math.max(1, this.#height - top - bottom) + 'px', 'important')
+            body.style.setProperty('max-width', 'none', 'important')
         } else {
             root.style.setProperty('width', this.#width + 'px', 'important')
-            root.style.setProperty('padding', '0 ' + gap + 'px', 'important')
-            body.style.setProperty('max-width', Math.min(720, this.#width - gap * 2) + 'px', 'important')
+            root.style.setProperty('padding', `${top}px ${right}px ${bottom}px ${left}px`, 'important')
+            body.style.setProperty('max-width', Math.max(1, Math.min(720, this.#width - left - right)) + 'px', 'important')
+            body.style.setProperty('max-height', 'none', 'important')
         }
         root.style.setProperty('box-sizing', 'border-box', 'important')
         root.style.setProperty('column-width', 'auto', 'important')

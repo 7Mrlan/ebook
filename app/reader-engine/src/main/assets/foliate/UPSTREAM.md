@@ -26,10 +26,14 @@ Paged touch keeps its original 8px activation slop and uses origin-based reversa
 SHA-256 of current core files at the remediation checkpoint:
 
 - `view.js`: `1864fab6a9b0ef2aa7d817d94a8107219a98a0613fdd6287cbc510762628c227`
-- `paginator.js`: `adf1044b28b96f3b636ac2c900d5c333983a4e06b0c04173d8355b9c4bc316db`
+- `paginator.js`: `4d4e2a136d2553183def0dc9c52f2b92976fa4e610ebf5b709b197668510190b`
 - `epub.js`: `eac71d2b87f5f5134d11f935833d9d8b9892b918e87926ca5b137370b9890a0c`
 - `progress.js`: `571145891570b4e4a8a3876ef5ed22d8283a3cc3822a4c06833eea51fbc9655e`
 - `epubcfi.js`: `e1a688ad5c84bf31f33cef467f92c7a6d060a0f17ec37c1d3c048e9c7b1cf645`
 - `fixed-layout.js`: `adc70dcef6c5275c625ee4160749960ff83bcc7d6264eebbc6bc5d8224807530`
 - `overlayer.js`: `d3d3396e3083277ccbd4f17c407621159b22a407107e43ce75ca3014578094fb`
 - `text-walker.js`: `4ad740ab6142b5be428700ef4d270253cef6649cf6e047ae7d2698a7aec65e92`
+
+Application layout helpers at the four-way reader-margin wiring checkpoint:
+
+- `surface-utils.js`: `8fb1525cafeecc42af542ea959258e7af5a319469bbd0bf70a92e5109b4ba507`

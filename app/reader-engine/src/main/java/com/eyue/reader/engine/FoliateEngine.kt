@@ -213,14 +213,17 @@ object FoliateEngine {
      * 颜色由阅读色对独立决定，与原书排版开关无关；插图画布及局部色块保留自己的色对。
      */
     internal fun styleCss(style: ReaderStyle, fontIndex: Int?, fontKey: String? = null): String = buildString {
+        fun marginPx(value: Double): String = "${if (value.isFinite()) value.coerceIn(0.0, 64.0) else 0.0}px"
+        append("html{--eread-margin-left:${marginPx(style.leftMargin ?: style.horizontalMargin)} !important;")
+        append("--eread-margin-right:${marginPx(style.rightMargin ?: style.horizontalMargin)} !important;")
+        append("--eread-margin-top:${marginPx(style.topMargin)} !important;--eread-margin-bottom:${marginPx(style.bottomMargin)} !important;}")
         append("html{font-size:${style.fontSize.coerceIn(12.0, 40.0)}px !important;}")
         append("body{line-height:${style.lineHeight.coerceIn(1.0, 3.0)} !important;")
-        if (style.letterSpacing > 0.001) append("letter-spacing:${style.letterSpacing}em !important;")
+        append("letter-spacing:${if (style.letterSpacing.isFinite()) style.letterSpacing else 0.0}em !important;")
         append("}")
-        if (style.paragraphSpacing > 0.01) {
-            append("p,blockquote,li{margin-block-start:${style.paragraphSpacing * 0.5}em !important;")
-            append("margin-block-end:${style.paragraphSpacing * 0.5}em !important;}")
-        }
+        val paragraphGap = if (style.paragraphSpacing.isFinite()) style.paragraphSpacing.coerceIn(0.0, 2.0) * 0.5 else 0.0
+        append("p,blockquote,li{margin-block-start:${paragraphGap}em !important;")
+        append("margin-block-end:${paragraphGap}em !important;}")
         if (style.bold) append("body p,body li,body blockquote{font-weight:700 !important;}")
         // Ordinary text follows the paper palette. Illustrated canvases are captured before
         // injection and painted once by their surface, independently of the reading column.

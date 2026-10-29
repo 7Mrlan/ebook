@@ -95,6 +95,15 @@ fun ReaderSettings.applyAppearanceProfile(profile: ReaderThemeProfile): ReaderSe
 
 private val numberedProfileName = Regex("配置[0-9]+")
 
+/** New means a factory appearance, not a duplicate. Preserve the outgoing profile and all
+ * non-appearance settings; source/default migration still uses saveAppearanceProfile. */
+fun ReaderSettings.createDefaultAppearanceProfile(): ReaderSettings {
+    val saved = autosaveAppearanceProfile()
+    val number = saved.appearanceProfiles.count { numberedProfileName.matches(it.name) } + 1
+    val profile = ReaderThemeProfile(name = "配置$number", appearance = ReaderAppearance())
+    return saved.copy(appearanceProfiles = saved.appearanceProfiles + profile).applyAppearanceProfile(profile)
+}
+
 /** Display numbers follow list order; IDs remain the ownership keys for selection,
  * pending font loads and stored appearance. Custom names from backups remain untouched. */
 private fun List<ReaderThemeProfile>.withContiguousNumbers(): List<ReaderThemeProfile> {

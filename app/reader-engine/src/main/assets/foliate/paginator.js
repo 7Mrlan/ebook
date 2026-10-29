@@ -256,6 +256,7 @@ class View {
     get document() {
         return this.#iframe.contentDocument
     }
+    get ready() { return !!this.#layout }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
         return new Promise((resolve, reject) => {
@@ -303,21 +304,25 @@ class View {
     scrolled({ gap, columnWidth }) {
         const vertical = this.#vertical
         const doc = this.document
+        const { left = 0, right = 0, top = 0, bottom = 0, hasMargins = false } = this.#layout
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
-            'padding': vertical ? `${gap}px 0` : `0 ${gap}px`,
+            'padding': hasMargins ? `${top}px ${right}px ${bottom}px ${left}px`
+                : vertical ? `${gap}px 0` : `0 ${gap}px`,
             'column-width': 'auto',
             'height': 'auto',
             'width': 'auto',
         })
         setStylesImportant(doc.body, {
-            [vertical ? 'max-height' : 'max-width']: `${columnWidth}px`,
+            [vertical ? 'max-height' : 'max-width']: `${hasMargins
+                ? Math.max(1, Math.min(columnWidth, vertical ? this.#layout.height - top - bottom : this.#layout.width - left - right))
+                : columnWidth}px`,
             'margin': 'auto',
         })
         this.setImageSize()
         this.expand()
     }
-    columnize({ width, height, gap, columnWidth }) {
+    columnize({ width, height, gap, columnWidth, left = 0, right = 0, top = 0, bottom = 0, hasMargins = false }) {
         const vertical = this.#vertical
         this.#size = vertical ? height : width
 
@@ -330,7 +335,8 @@ class View {
             ...(vertical
                 ? { 'width': `${width}px` }
                 : { 'height': `${height}px` }),
-            'padding': vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
+            'padding': hasMargins ? `${top}px ${right}px ${bottom}px ${left}px`
+                : vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
             'overflow': 'hidden',
             // force wrap long words
             'overflow-wrap': 'break-word',
@@ -350,7 +356,7 @@ class View {
         this.expand()
     }
     setImageSize() {
-        const { width, height, margin } = this.#layout
+        const { width, height, margin, left = 0, right = 0, top = 0, bottom = 0 } = this.#layout
         const vertical = this.#vertical
         const doc = this.document
         for (const el of doc.body.querySelectorAll('img, svg, video')) {
@@ -359,9 +365,9 @@ class View {
             setStylesImportant(el, {
                 'max-height': vertical
                     ? (maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%')
-                    : `${height - margin * 2}px`,
+                    : `${Math.max(1, height - margin * 2 - top - bottom)}px`,
                 'max-width': vertical
-                    ? `${width - margin * 2}px`
+                    ? `${Math.max(1, width - margin * 2 - left - right)}px`
                     : (maxWidth !== 'none' && maxWidth !== '0px' ? maxWidth : '100%'),
                 'object-fit': 'contain',
                 'page-break-inside': 'avoid',
@@ -404,7 +410,8 @@ class View {
             const contentSize = documentElement.getBoundingClientRect()[side]
             const expandedSize = contentSize
             const { margin } = this.#layout
-            const padding = this.#vertical ? `0 ${margin}px` : `${margin}px 0`
+            const { left = 0, right = 0, top = 0, bottom = 0, hasMargins = false } = this.#layout
+            const padding = hasMargins ? '0' : this.#vertical ? `0 ${margin}px` : `${margin}px 0`
             this.#element.style.padding = padding
             this.#iframe.style[side] = `${expandedSize}px`
             this.#element.style[side] = `${expandedSize}px`
@@ -556,6 +563,15 @@ export class Paginator extends HTMLElement {
             grid-row: 1 / -1;
             overflow: auto;
         }
+        /* PageDeck surfaces have native status/progress chrome. Their reading gutters come
+           solely from the document margin variables, not this standalone reader's 48px frame. */
+        :host([surface-only]) #top {
+            --_gap: 0%;
+            --_margin: 0px;
+            grid-template-columns: 0 0 minmax(0, 1fr) 0 0;
+            grid-template-rows: 0 minmax(0, 1fr) 0;
+        }
+        :host([surface-only]) :is(#header, #footer) { display: none; }
         #header {
             grid-column: 3 / 4;
             grid-row: 1;
@@ -727,7 +743,7 @@ export class Paginator extends HTMLElement {
         this.#container.append(this.#view.element)
         return this.#view
     }
-    #beforeRender({ vertical, rtl, background }) {
+    #beforeRender({ doc = this.#view?.document, vertical, rtl, background }) {
         this.#vertical = vertical
         this.#rtl = rtl
         this.#top.classList.toggle('vertical', vertical)
@@ -763,7 +779,16 @@ export class Paginator extends HTMLElement {
         //     f(x) = x / (1 + x).
         // But we want to keep the outer padding, and make the inner gap bigger.
         // So we apply the inverse, f⁻¹ = -x / (x - 1) to the column gap.
-        const gap = -g / (g - 1) * size
+        let gap = -g / (g - 1) * size
+        const sourceRoot = doc?.documentElement
+        const sourceStyle = sourceRoot && doc.defaultView.getComputedStyle(sourceRoot)
+        const hasMargins = !!sourceStyle?.getPropertyValue('--eread-margin-left').trim()
+        const readMargin = side => {
+            const value = Number.parseFloat(sourceStyle?.getPropertyValue(`--eread-margin-${side}`))
+            return Number.isFinite(value) ? Math.max(0, Math.min(64, value)) : 0
+        }
+        let left = readMargin('left'), right = readMargin('right')
+        let top = readMargin('top'), bottom = readMargin('bottom')
 
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {
@@ -777,11 +802,23 @@ export class Paginator extends HTMLElement {
             this.#header.replaceChildren()
             this.#footer.replaceChildren()
 
-            return { flow, margin, gap, columnWidth }
+            return { flow, margin, gap, columnWidth, width, height, left, right, top, bottom, hasMargins }
         }
 
         const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
-        const columnWidth = (size / divisor) - gap
+        if (hasMargins) gap = 0
+        const maxAxisMargins = Math.max(0, size / divisor - gap - 1)
+        const axisTotal = vertical ? top + bottom : left + right
+        if (axisTotal > maxAxisMargins && axisTotal > 0) {
+            const scale = maxAxisMargins / axisTotal
+            if (vertical) { top *= scale; bottom *= scale }
+            else { left *= scale; right *= scale }
+        }
+        const axisStart = vertical ? top : left
+        const axisEnd = vertical ? bottom : right
+        const columnGap = gap + axisStart + axisEnd
+        // Keep each page stride equal to the viewport even when the usable text column shrinks.
+        const columnWidth = (size / divisor) - gap - axisStart - axisEnd
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
 
         const marginalDivisor = vertical
@@ -789,7 +826,7 @@ export class Paginator extends HTMLElement {
             : divisor
         const marginalStyle = {
             gridTemplateColumns: `repeat(${marginalDivisor}, 1fr)`,
-            gap: `${gap}px`,
+            gap: `${columnGap}px`,
             direction: this.bookDir === 'rtl' ? 'rtl' : 'ltr',
         }
         Object.assign(this.#header.style, marginalStyle)
@@ -801,13 +838,15 @@ export class Paginator extends HTMLElement {
         this.#header.replaceChildren(...heads)
         this.#footer.replaceChildren(...feet)
 
-        return { height, width, margin, gap, columnWidth }
+        return { height, width, margin, gap: columnGap, columnWidth, left, right, top, bottom, hasMargins }
     }
     render() {
-        if (!this.#view) return
+        if (!this.#view?.ready) return
         this.#view.render(this.#beforeRender({
+            doc: this.#view.document,
             vertical: this.#vertical,
             rtl: this.#rtl,
+            background: getBackground(this.#view.document),
         }))
         this.#scrollToAnchor(this.#anchor)
     }
@@ -1148,6 +1187,10 @@ export class Paginator extends HTMLElement {
             $beforeStyle.textContent = beforeStyle
             $style.textContent = style
         } else $style.textContent = styles
+
+        // Root margin variables change the page geometry without necessarily changing any
+        // publisher element size; recompute column width/stride and retain the current anchor.
+        this.render()
 
         // NOTE: needs `requestAnimationFrame` in Chromium
         const current = this.#view

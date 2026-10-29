@@ -32,7 +32,7 @@ import com.eyue.reader.data.ReaderSettings
 import com.eyue.reader.data.ReaderFonts
 import com.eyue.reader.data.ReadingMode
 import com.eyue.reader.data.autosaveAppearanceProfile
-import com.eyue.reader.data.saveAppearanceProfile
+import com.eyue.reader.data.createDefaultAppearanceProfile
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -46,6 +46,7 @@ internal fun ReaderCompactSettings(
 ) {
     val sharedFontSelection = fontSelection ?: rememberReaderFontSelection(settings, onSettings)
     var editingProfileId by remember { mutableStateOf<String?>(null) }
+    var appearanceInputGeneration by remember { mutableIntStateOf(0) }
     val themedSettings = remember(settings) { settings.autosaveAppearanceProfile() }
     LaunchedEffect(themedSettings) {
         if (themedSettings != settings) onSettings(themedSettings)
@@ -54,7 +55,10 @@ internal fun ReaderCompactSettings(
     val updateSettings: (ReaderSettings) -> Unit = {
         // Invalidate at the action boundary as well as disposal: P -> Q -> P can
         // occur before composition observes Q, but its pending font is already stale.
-        if (it.activeAppearanceProfileId != themedSettings.activeAppearanceProfileId) sharedFontSelection.invalidate()
+        if (it.activeAppearanceProfileId != themedSettings.activeAppearanceProfileId) {
+            appearanceInputGeneration++
+            sharedFontSelection.invalidate()
+        }
         onSettings(it.autosaveAppearanceProfile())
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
@@ -63,10 +67,17 @@ internal fun ReaderCompactSettings(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             ReaderThemeProfiles(themedSettings, updateSettings, editingProfileId, { editingProfileId = it }, onNewProfile = {
                 editingProfileId = null
-                updateSettings(themedSettings.saveAppearanceProfile())
+                updateSettings(themedSettings.createDefaultAppearanceProfile())
             })
-            ReaderInterfaceSettings(themedSettings, raster, updateSettings, onImportBackground, onFonts, sharedFontSelection,
+            val controlGeneration = appearanceInputGeneration
+            key(themedSettings.activeAppearanceProfileId, controlGeneration) {
+            ReaderInterfaceSettings(themedSettings, raster, { next ->
+                // Profile selection can precede recomposition; an old finger-up must not save
+                // its previous settings snapshot over the profile just selected by another input.
+                if (controlGeneration == appearanceInputGeneration) updateSettings(next)
+            }, onImportBackground, onFonts, sharedFontSelection,
                 layoutControls, backgroundImageAvailable, pageTurnEffects, fixedLayoutControls)
+            }
             Spacer(Modifier.height(8.dp))
         }
     }
