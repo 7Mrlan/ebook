@@ -4,7 +4,7 @@ Upstream: https://github.com/johnfactotum/foliate-js
 Pinned baseline: `78914aef4466eb960965702401634c2cb348e9b1` (MIT; retain LICENSE).
 The eight core files below were byte-for-byte verified against that fixed upstream commit before remediation.
 
-Application modules: `host.html`, `host.js`, `native-loader.js`, `paged-touch.js`, `navigation-queue.js`, `surface-utils.js`, `publication-background.js`, `reader-colors.js`, `continuous.js`, `page-deck.js`, `page-transition.js`. The host loads the selected non-CSS-connected FontFace in parallel with archive initialization and registers that same face in each live document before layout. The continuous window compensates structural insertions synchronously before paint, then refines on the next frame without absorbing user scroll deltas; failed/unready paged documents remain reachable for subsequent font replacement. Android owns ZIP handles and supplies session-specific ordinary-200 archive entries; no Range reader or whole-book JS ZIP fetch is used by the host.
+Application modules: `host.html`, `host.js`, `native-loader.js`, `paged-touch.js`, `navigation-queue.js`, `surface-utils.js`, `publication-background.js`, `reader-colors.js`, `reader-prose.js`, `continuous.js`, `page-deck.js`, `page-transition.js`. The host loads the selected non-CSS-connected FontFace in parallel with archive initialization and registers that same face in each live document before layout. The continuous window compensates structural insertions synchronously before paint, then refines on the next frame without absorbing user scroll deltas; failed/unready paged documents remain reachable for subsequent font replacement. Android owns ZIP handles and supplies session-specific ordinary-200 archive entries; no Range reader or whole-book JS ZIP fetch is used by the host.
 
 Reader color ownership is captured with the publication background before injection. Explicit reader palettes replace ordinary text color/text-fill even in light mode; illustrated canvases, SVG/math and local filled surfaces retain authored pairs. Returning to publisher colors restores original inline values and priorities. This adds no text nodes or layout properties; the host applies the same color policy to newly loaded, retained and rolled-back documents.
 
@@ -26,7 +26,7 @@ Paged touch keeps its original 8px activation slop and uses origin-based reversa
 SHA-256 of current core files at the remediation checkpoint:
 
 - `view.js`: `1864fab6a9b0ef2aa7d817d94a8107219a98a0613fdd6287cbc510762628c227`
-- `paginator.js`: `4d4e2a136d2553183def0dc9c52f2b92976fa4e610ebf5b709b197668510190b`
+- `paginator.js`: `8939baa250d5918e40797caaca15863448ac09cb505b1a118abf6b2f8d9dc823`
 - `epub.js`: `eac71d2b87f5f5134d11f935833d9d8b9892b918e87926ca5b137370b9890a0c`
 - `progress.js`: `571145891570b4e4a8a3876ef5ed22d8283a3cc3822a4c06833eea51fbc9655e`
 - `epubcfi.js`: `e1a688ad5c84bf31f33cef467f92c7a6d060a0f17ec37c1d3c048e9c7b1cf645`
@@ -34,6 +34,8 @@ SHA-256 of current core files at the remediation checkpoint:
 - `overlayer.js`: `d3d3396e3083277ccbd4f17c407621159b22a407107e43ce75ca3014578094fb`
 - `text-walker.js`: `4ad740ab6142b5be428700ef4d270253cef6649cf6e047ae7d2698a7aec65e92`
 
-Application layout helpers at the four-way reader-margin wiring checkpoint:
+Application layout helpers at the prose-spacing checkpoint:
 
-- `surface-utils.js`: `8fb1525cafeecc42af542ea959258e7af5a319469bbd0bf70a92e5109b4ba507`
+- `surface-utils.js`: `ea33c1e2c834677257cd87be284de9fc18dfb70c2ffb27cd4fa0005c51eeada3`
+
+Reader prose spacing shares one declaration snapshot per bounded live document. Leading and paragraph gaps are applied to ordinary text owners before renderer geometry; inline variables update without repeated scans. Paragraph margin restoration preserves shorthand variables and logical/physical declaration order. Nonzero tracking owns text-bearing prose nodes in absolute reading pixels and temporarily disables justified distribution (including justified last lines); zero restores author tracking/alignment without clearing leading or gaps, and adds no independent scan. Protected inheritance boundaries use a first, zero-specificity stylesheet; author-owned responsive typography and reader heading rules still win. Preserve original text nodes, pre-layout ordering and bounded-document ownership on updates.

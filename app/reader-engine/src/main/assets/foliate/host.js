@@ -5,6 +5,7 @@ import './view.js'
 import { makeNativeBook } from './native-loader.js'
 import { PagedTouchController } from './paged-touch.js'
 import { applyReaderColors } from './reader-colors.js'
+import { applyReaderTracking } from './reader-prose.js'
 
 const bridge = window.EreadBridge
 const send = (type, payload) => {
@@ -230,6 +231,7 @@ async function applyOperationStyle(style, operation) {
         applyDocumentConversion(doc, previous.conversion, previous.dictionary)
         bindFont(doc, previous.selectedFont)
         applyReaderColors(doc, previous.styleCss.includes('--eread-reader-ink:'))
+        applyReaderTracking(doc, previous.styleCss)
         attach(doc, index)
         paintDecorations([{ doc, index }])
       },
@@ -292,6 +294,7 @@ function applyStyles() {
   for (const doc of renderer.getLoadedDocuments?.() ?? (renderer.getContents?.() ?? []).map(content => content.doc)) {
     bindFont(doc)
     applyReaderColors(doc, !view.isFixedLayout && styleCss.includes('--eread-reader-ink:'))
+    if (!view.isFixedLayout) applyReaderTracking(doc, styleCss)
   }
   if (appliedStyles.get(renderer) === styleCss) return
   renderer.setStyles?.(['', styleCss])
@@ -560,6 +563,7 @@ view.addEventListener('load', event => {
     applyDocumentConversion(doc, conversion, dictionary)
     bindFont(doc)
     applyReaderColors(doc, !view.isFixedLayout && styleCss.includes('--eread-reader-ink:'))
+    if (!view.isFixedLayout) applyReaderTracking(doc, styleCss)
   }
   applyStyles()
   attach(event.detail?.doc, event.detail?.index)

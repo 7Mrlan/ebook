@@ -1,3 +1,4 @@
+import { applyReaderProseLayout } from './reader-prose.js'
 import { capturePublicationBackground, publicationBackground } from './publication-background.js'
 
 export const nextFrame = () => document.hidden ? Promise.resolve() : new Promise(resolve => requestAnimationFrame(resolve))
@@ -111,6 +112,7 @@ export class ScrollFrame {
     #frameLayout() {
         const root = this.doc.documentElement, body = this.doc.body ?? root
         const style = this.doc.defaultView.getComputedStyle(root)
+        applyReaderProseLayout(this.doc, style)
         const margin = side => {
             const value = Number.parseFloat(style.getPropertyValue(`--eread-margin-${side}`))
             return Number.isFinite(value) ? Math.max(0, Math.min(64, value)) : 0

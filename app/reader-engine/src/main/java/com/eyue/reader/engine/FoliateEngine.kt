@@ -214,14 +214,20 @@ object FoliateEngine {
      */
     internal fun styleCss(style: ReaderStyle, fontIndex: Int?, fontKey: String? = null): String = buildString {
         fun marginPx(value: Double): String = "${if (value.isFinite()) value.coerceIn(0.0, 64.0) else 0.0}px"
+        // The UI's spacing is an absolute reading-pixel distance. A root px variable gives
+        // nested bold/large spans the same gap instead of multiplying it by each local em size.
+        val tracking = (style.letterSpacing * style.fontSize).takeIf { it.isFinite() } ?: 0.0
+        append("html{--eread-prose-tracking:${tracking}px !important;--eread-tracking-loose:${if (tracking != 0.0) 1 else 0};}")
         append("html{--eread-margin-left:${marginPx(style.leftMargin ?: style.horizontalMargin)} !important;")
         append("--eread-margin-right:${marginPx(style.rightMargin ?: style.horizontalMargin)} !important;")
         append("--eread-margin-top:${marginPx(style.topMargin)} !important;--eread-margin-bottom:${marginPx(style.bottomMargin)} !important;}")
         append("html{font-size:${style.fontSize.coerceIn(12.0, 40.0)}px !important;}")
-        append("body{line-height:${style.lineHeight.coerceIn(1.0, 3.0)} !important;")
-        append("letter-spacing:${if (style.letterSpacing.isFinite()) style.letterSpacing else 0.0}em !important;")
+        val leading = if (style.lineHeight.isFinite()) style.lineHeight.coerceIn(1.0, 3.0) else 1.65
+        append("html{--eread-prose-leading:${leading} !important;}")
+        append("body{line-height:${leading} !important;")
         append("}")
         val paragraphGap = if (style.paragraphSpacing.isFinite()) style.paragraphSpacing.coerceIn(0.0, 2.0) * 0.5 else 0.0
+        append("html{--eread-prose-paragraph-gap:${paragraphGap}em !important;}")
         append("p,blockquote,li{margin-block-start:${paragraphGap}em !important;")
         append("margin-block-end:${paragraphGap}em !important;}")
         if (style.bold) append("body p,body li,body blockquote{font-weight:700 !important;}")

@@ -1,3 +1,4 @@
+import { applyReaderProseLayout } from './reader-prose.js'
 import { PagedTouchController, mapPageInput, pageGestureTarget } from './paged-touch.js'
 import { NavigationQueue } from './navigation-queue.js'
 import { capturePublicationBackground, publicationBackground } from './publication-background.js'
@@ -782,6 +783,7 @@ export class Paginator extends HTMLElement {
         let gap = -g / (g - 1) * size
         const sourceRoot = doc?.documentElement
         const sourceStyle = sourceRoot && doc.defaultView.getComputedStyle(sourceRoot)
+        if (sourceStyle) applyReaderProseLayout(doc, sourceStyle)
         const hasMargins = !!sourceStyle?.getPropertyValue('--eread-margin-left').trim()
         const readMargin = side => {
             const value = Number.parseFloat(sourceStyle?.getPropertyValue(`--eread-margin-${side}`))

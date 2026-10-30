@@ -6,7 +6,7 @@ object ReaderTypographyDefaults {
     // Zhuque Fangsong: the user-picked default. Kai/hei faces ship no longer — the catalogue is
     // deliberately tiny (仿宋 / 悠哉 bundled, 跟随系统 for the platform face).
     const val FONT_NAME = "朱雀仿宋"
-    const val FONT_SIZE = 21f
+    const val FONT_SIZE = 19f
     const val LETTER_SPACING = 0f
     const val LINE_HEIGHT = 1.65f
     const val PARAGRAPH_SPACING = .7f
