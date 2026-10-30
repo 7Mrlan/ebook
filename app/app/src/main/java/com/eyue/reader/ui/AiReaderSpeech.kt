@@ -9,6 +9,7 @@ import com.eyue.reader.data.AiSpeechCache
 import com.eyue.reader.data.AiSpeechClient
 import com.eyue.reader.data.LocalNetworkPermissionException
 import com.eyue.reader.data.SpeechApiProtocol
+import com.eyue.reader.data.SpeechAudioNormalizer
 import com.eyue.reader.data.retryAiSpeechSynthesis
 import com.eyue.reader.data.BookVoiceRole
 import com.eyue.reader.data.LibraryRepository
@@ -117,6 +118,9 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
             var temporary: File? = null
             var completed = false
             val downloads = mutableSetOf<File>()
+            // 播放前生成的归一化副本。缓存里仍是服务端原始音频，这些只是临时文件；
+            // 归本会话所有，旧会话的 finally 不会误删新会话刚生成的副本。
+            val playable = ConcurrentHashMap.newKeySet<File>()
             try {
                 val config = if (configProvider != null || synthesize == null) withContext(Dispatchers.IO) {
                     requireNotNull(configProvider?.invoke() ?: AiSpeechConfigStore(context).read()) { "请先在设置中配置 AI 语音接口" }
@@ -179,6 +183,21 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                             throw error
                         }
                 }
+                // 每块独立合成，电平互不相同；播放前统一一次。归一失败就退回原始音频——
+                // 朗读不该因为后处理失败而中断。副本只在这一段播放期内存在，所以每个播放位
+                // 各生成一份：相同文本的块共用的是缓存源文件，不能共用会被删掉的副本。
+                suspend fun normalizeForPlayback(source: File): File {
+                    currentCoroutineContext().ensureActive()
+                    val target = File(context.cacheDir, "speech-${UUID.randomUUID()}.wav")
+                    val normalized = withContext(Dispatchers.IO) {
+                        runCatching { SpeechAudioNormalizer.normalize(source, target) }.getOrDefault(false)
+                    }
+                    if (!normalized) { target.delete(); return source }
+                    playable += target
+                    try { currentCoroutineContext().ensureActive() }
+                    catch (cancelled: CancellationException) { playable.remove(target); target.delete(); throw cancelled }
+                    return target
+                }
                 supervisorScope {
                     val upcoming = ArrayDeque<Pair<PlannedAiSpeechChunk, Deferred<File>>>()
                     val pendingByKey = mutableMapOf<String, Deferred<File>>()
@@ -189,8 +208,9 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                                 else if (plans.hasNext()) plans.next() else null
                             if (planned == null) break
                             val key = if (bookId != null) config?.let { AiSpeechCache.key(it, planned.chunk.text, planned.roleInstructions) } else null
-                            val pending = if (key == null) async(start = CoroutineStart.LAZY) { prepareChunk(planned) }
+                            val source = if (key == null) async(start = CoroutineStart.LAZY) { prepareChunk(planned) }
                                 else pendingByKey.getOrPut(key) { async(start = CoroutineStart.LAZY) { prepareChunk(planned) } }
+                            val pending = async(start = CoroutineStart.LAZY) { normalizeForPlayback(source.await()) }
                             upcoming.addLast(planned to pending)
                         }
                     }
@@ -270,13 +290,17 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
                             continuation.invokeOnCancellation { /* stop() releases the player on the main thread. */ }
                             current.prepareAsync()
                         } } catch (error: Exception) {
-                            if (error !is CancellationException && bookId != null && cacheKey != null) withContext(Dispatchers.IO) {
+                            // 播放失败的是我们自己生成的 WAV 时，缓存里的原始音频仍然有效，
+                            // 不能连它一起删掉，否则下次要重新请求。
+                            val source = playbackFile !in playable
+                            if (error !is CancellationException && source && bookId != null && cacheKey != null) withContext(Dispatchers.IO) {
                                 cache.remove(bookId, cacheKey, extension)
                             }
                             throw error
                         }
                         progressJob?.cancel(); progressJob = null; reportLocation = null
                         player?.release(); player = null; prepared = false
+                        playbackFile.takeIf { playable.remove(it) }?.delete()
                         temporary?.let { it.delete(); downloads -= it }; audio = null
                         temporary = null
                         onLocation(segment, segment.offset + end)
@@ -297,6 +321,8 @@ internal class AiReaderSpeech(private val context: Context, private val bookId: 
             finally {
                 temporary?.delete()
                 downloads.forEach { it.delete() }
+                playable.forEach { it.delete() }
+                playable.clear()
                 if (token == generation) {
                     playingState.value = false
                     progressJob?.cancel(); progressJob = null; reportLocation = null
