@@ -25,7 +25,9 @@ GitHub Actions 使用 `contents: write` 权限创建 Release、标签并同步�
 
 主仓库保持私有，仅供仓库所有者使用。应用读取公开镜像仓库 `7Mrlan/luoshu-release` 默认分支的 `update.json` 比较版本，安装包是同一镜像仓库对应 tag 的 Release 附件。镜像仓库只承载发布产物，不放源码；它是唯一匿名可读的更新通道，因此不需要也不得在 APK 中嵌入 GitHub Token。
 
-「关于 → 检查更新」发现新版本后，可在应用内下载：下载过程边写边算 SHA-256，完成后比对清单中的 `sha256` 与 `sizeBytes`，再核对包名、versionCode 和签名证书是否与本机一致；全部通过才交给系统 PackageInstaller，安装确认由用户点击系统弹窗，完成后应用重新打开。任一项不符即删除安装包并拒绝安装。
+「关于 → 检查更新」发现新版本后，可在应用内下载：下载过程边写边算 SHA-256，完成后比对清单中的 `sha256` 与 `sizeBytes`，再核对包名、versionCode 和签名证书是否与本机一致；任一项不符即删除安装包并拒绝安装。
+
+安装有两种方式。默认交给系统 PackageInstaller，由用户点击系统弹窗确认后完成。设备装有 Shizuku 并已授权时，应用改用 Shizuku 提供的 ADB shell 身份执行 `pm install -r`，APK 经 stdin 流式送入（shell 读不到应用私有缓存），装完由同一条 shell 命令拉起新版本，用户看到的是应用自行关闭再打开。Shizuku 不可用、未授权或调用失败时一律回退到系统确认，普通应用无法绕过系统确认。
 
 发布工作流写入镜像需要 `LUOSHU_MIRROR_TOKEN`（对该仓库有写权限的细粒度令牌）；缺少时发布直接失败，以免更新通道停留在旧版本。更新清单同时保留在主仓库的 Release 附件与两份仓库文件中，由 Actions 使用自身 GITHUB_TOKEN 读取并生成下一版编号。百度和夸克更新渠道已移除，个人 WebDAV 备份功能不受影响。
 

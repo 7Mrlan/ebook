@@ -8,10 +8,18 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
 import com.eyue.reader.BuildConfig
 import com.eyue.reader.MainActivity
+import moe.shizuku.server.IRemoteProcess
+import moe.shizuku.server.IShizukuService
+import rikka.shizuku.Shizuku
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,13 +32,17 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 
+/** How this device can install the downloaded APK. */
+enum class SilentInstall { Unavailable, NeedsPermission, Ready }
+
 sealed interface AppUpdateState {
     data object Idle : AppUpdateState
     data object Checking : AppUpdateState
     data class Latest(val update: AppUpdateResult) : AppUpdateState
     data class Available(val update: AppUpdateResult) : AppUpdateState
     data class Downloading(val update: AppUpdateResult, val downloaded: Long, val total: Long) : AppUpdateState
-    data class Ready(val update: AppUpdateResult, val needsPermission: Boolean) : AppUpdateState
+    data class Ready(val update: AppUpdateResult, val needsPermission: Boolean,
+        val silent: SilentInstall = SilentInstall.Unavailable) : AppUpdateState
     data object Installing : AppUpdateState
     data object Installed : AppUpdateState
     data class Unpublished(val update: AppUpdateResult) : AppUpdateState
@@ -110,7 +122,8 @@ object AppUpdateController {
                     apk.delete()
                     throw IOException(problem)
                 }
-                _state.value = AppUpdateState.Ready(update, needsPermission = !app.packageManager.canRequestPackageInstalls())
+                _state.value = AppUpdateState.Ready(update,
+                    needsPermission = !app.packageManager.canRequestPackageInstalls(), silent = silentInstallState())
             } catch (cancelled: CancellationException) {
                 _state.value = AppUpdateState.Available(update)
                 throw cancelled
@@ -129,20 +142,38 @@ object AppUpdateController {
             _state.value = AppUpdateState.Failure("安装包已丢失，请重新下载", update)
             return
         }
-        // Android only installs packages the user has allowed this app to install; the toggle is
-        // per source app, so the first update sends the user to that settings page once.
-        if (!app.packageManager.canRequestPackageInstalls()) {
-            _state.value = AppUpdateState.Ready(update, needsPermission = true)
-            runCatching {
-                app.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-            return
-        }
         val problem = verifyInstallable(app, apk)
         if (problem != null) {
             apk.delete()
             _state.value = AppUpdateState.Failure(problem, update)
+            return
+        }
+        // Shizuku runs the install as the ADB shell, which already holds INSTALL_PACKAGES; that is
+        // the only way a sideloaded app can update itself without the system confirmation screen.
+        when (silentInstallState()) {
+            SilentInstall.Ready -> {
+                appContext = app
+                pendingApk = apk
+                runSilentInstall(app, apk, update)
+                return
+            }
+            SilentInstall.NeedsPermission -> {
+                appContext = app
+                pendingApk = apk
+                _state.value = AppUpdateState.Ready(update, needsPermission = false, silent = SilentInstall.NeedsPermission)
+                requestShizukuPermission()
+                return
+            }
+            SilentInstall.Unavailable -> Unit
+        }
+        // Android only installs packages the user has allowed this app to install; the toggle is
+        // per source app, so the first update sends the user to that settings page once.
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            _state.value = AppUpdateState.Ready(update, needsPermission = true, silent = SilentInstall.Unavailable)
+            runCatching {
+                app.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
             return
         }
         if (job?.isActive == true) return
@@ -163,6 +194,77 @@ object AppUpdateController {
 
     internal fun onInstallStatus(next: AppUpdateState) {
         _state.value = next
+    }
+
+    /** Silent install needs Shizuku running and this app holding its permission. */
+    fun silentInstallState(): SilentInstall = runCatching {
+        if (!Shizuku.pingBinder()) return@runCatching SilentInstall.Unavailable
+        // Shizuku before 11 had no per-app permission model; being connected was enough.
+        if (Shizuku.isPreV11() || Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+            SilentInstall.Ready
+        } else {
+            SilentInstall.NeedsPermission
+        }
+    }.getOrDefault(SilentInstall.Unavailable)
+
+    private fun requestShizukuPermission() {
+        Handler(Looper.getMainLooper()).post { runCatching { Shizuku.requestPermission(SHIZUKU_PERMISSION_CODE) } }
+    }
+
+    private fun runSilentInstall(context: Context, apk: File, update: AppUpdateResult) {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            _state.value = AppUpdateState.Installing
+            try {
+                val failure = pmInstall(context, apk)
+                _state.value = if (failure == null) AppUpdateState.Installed else AppUpdateState.Failure(failure, update)
+            } catch (failure: Exception) {
+                _state.value = AppUpdateState.Failure(failure.message ?: "静默安装失败", update)
+            }
+        }
+    }
+
+    /**
+     * Streams the APK into `pm install -S`: the shell identity cannot read this app's private cache
+     * directory. The restart runs in the same shell, so it still happens after the installer has
+     * replaced this process.
+     */
+    private fun pmInstall(context: Context, apk: File): String? {
+        // Shizuku 13 no longer exposes newProcess(); the published AIDL still does, and it is the
+        // same binder the library itself uses. Any failure here falls back to the system installer.
+        val service = IShizukuService.Stub.asInterface(Shizuku.getBinder())
+        val component = "${context.packageName}/${MainActivity::class.java.name}"
+        val process = RemoteProcess(service.newProcess(
+            arrayOf("sh", "-c", "pm install -r -S ${apk.length()} 2>&1 && am start -n $component"), null, null))
+        try {
+            process.outputStream.use { output -> apk.inputStream().use { it.copyTo(output, 64 * 1024) } }
+        } catch (_: IOException) {
+            // pm exited before consuming the whole file; its output below says why.
+        }
+        val code = process.waitFor()
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        return if (code == 0) null else output.take(200).ifBlank { "静默安装失败（退出码 $code）" }
+    }
+
+    private var appContext: Context? = null
+    private var pendingApk: File? = null
+
+    private val shizukuPermission = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == SHIZUKU_PERMISSION_CODE) {
+            val update = (_state.value as? AppUpdateState.Ready)?.update
+            val apk = pendingApk
+            val app = appContext
+            if (grantResult == PackageManager.PERMISSION_GRANTED && apk != null && app != null && update != null) {
+                _state.value = AppUpdateState.Ready(update, needsPermission = false, silent = SilentInstall.Ready)
+                runSilentInstall(app, apk, update)
+            } else if (update != null) {
+                _state.value = AppUpdateState.Ready(update, needsPermission = false, silent = SilentInstall.Unavailable)
+            }
+        }
+    }
+
+    init {
+        runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermission) }
     }
 
     private fun commitInstallSession(context: Context, apk: File) {
@@ -212,6 +314,7 @@ object AppUpdateController {
     }
 
     private const val PROGRESS_INTERVAL_MS = 200L
+    private const val SHIZUKU_PERMISSION_CODE = 4213
 
     private fun updateDirectory(context: Context) = File(context.cacheDir, "updates")
     private fun apkFile(context: Context, update: AppUpdateResult) =
@@ -251,4 +354,14 @@ class AppInstallReceiver : BroadcastReceiver() {
             }
         }
     }
+}
+
+/** Adapts Shizuku's AIDL remote process to the standard [Process] surface. */
+private class RemoteProcess(private val remote: IRemoteProcess) : Process() {
+    override fun getOutputStream(): OutputStream = ParcelFileDescriptor.AutoCloseOutputStream(remote.outputStream)
+    override fun getInputStream(): InputStream = ParcelFileDescriptor.AutoCloseInputStream(remote.inputStream)
+    override fun getErrorStream(): InputStream = ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream)
+    override fun waitFor(): Int = remote.waitFor()
+    override fun exitValue(): Int = remote.exitValue()
+    override fun destroy() { runCatching { remote.destroy() } }
 }

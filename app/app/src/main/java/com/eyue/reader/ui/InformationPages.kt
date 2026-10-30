@@ -33,6 +33,7 @@ import com.eyue.reader.BuildConfig
 import com.eyue.reader.data.APP_RELEASES_URL
 import com.eyue.reader.data.AppUpdateController
 import com.eyue.reader.data.AppUpdateState
+import com.eyue.reader.data.SilentInstall
 
 internal const val PROJECT_ISSUES = "https://github.com/7Mrlan/ebook/issues"
 
@@ -132,12 +133,24 @@ internal fun openAuthorLink(context: Context, url: String) {
                 }
                 is AppUpdateState.Ready -> {
                     Text("${update.update.versionName} 已下载", style = MaterialTheme.typography.titleMedium)
-                    Text(if (update.needsPermission) "需要先允许洛书安装应用" else "装完洛书会自动重新打开",
-                        style = MaterialTheme.typography.bodySmall,
+                    val hint = when {
+                        update.silent == SilentInstall.Ready -> "通过 Shizuku 静默安装，装完自动打开"
+                        update.silent == SilentInstall.NeedsPermission -> "授权 Shizuku 后可以静默安装"
+                        update.needsPermission -> "需要先允许洛书安装应用"
+                        else -> "装完洛书会自动重新打开"
+                    }
+                    Text(hint, style = MaterialTheme.typography.bodySmall,
                         color = if (update.needsPermission) MaterialTheme.colorScheme.error else Muted)
+                    if (update.silent == SilentInstall.Unavailable && !update.needsPermission) {
+                        Text("装上 Shizuku 后可跳过系统确认", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    }
                     Button(onClick = { AppUpdateController.install(context) },
                         modifier = Modifier.fillMaxWidth().testTag("update_install")) {
-                        Text(if (update.needsPermission) "去允许安装" else "安装")
+                        Text(when {
+                            update.silent == SilentInstall.NeedsPermission -> "授权 Shizuku"
+                            update.needsPermission -> "去允许安装"
+                            else -> "安装"
+                        })
                     }
                 }
                 AppUpdateState.Installing -> Text("等待你在系统弹窗中确认", style = MaterialTheme.typography.titleSmall)

@@ -129,6 +129,10 @@ dependencies {
     implementation(libs.androidx.work.work.runtime.ktx)
     implementation(libs.com.squareup.okhttp3.okhttp)
     implementation(libs.com.tom.roush.pdfbox.android)
+    // Shizuku lets an update install silently through the ADB shell identity the user granted;
+    // without it the app falls back to the system installer confirmation.
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 

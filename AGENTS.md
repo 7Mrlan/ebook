@@ -4,6 +4,7 @@
 
 - 后续开发仓库为 `7Mrlan/ebook`，`origin` 指向该仓库；`upstream` 保留 `byonesheart/ERead`。
 - 主仓库保持私有，仅供所有者自用，不在 APK 中嵌入 GitHub Token。应用内更新读取公开镜像仓库 `7Mrlan/luoshu-release`：`update.json` 在其默认分支，安装包为同仓库 Release 附件。镜像仓库只承载发布产物，不放源码；发布工作流需要 `LUOSHU_MIRROR_TOKEN` 才能写入镜像。
+- 安装默认交给系统 PackageInstaller 由用户确认；设备装有并授权 Shizuku 时，改由 ADB shell 身份静默安装并自动重启应用，任何失败都回退到系统确认。普通应用无法绕过系统确认，不要试图移除回退路径。
 - Android Gradle 根目录为 `app/`，应用模块为 `app/app/`。Windows 目前只有交接资料。
 - 自洛书3.0.0起安装包applicationId为 `com.luoshu.reader`，与旧 `com.eyue.reader` 可并存；源码namespace保持旧值，新旧本地数据不自动迁移。
 - 性能与质量问题的持久记录入口为 [docs/performance/README.md](docs/performance/README.md)。开始相关任务前先读问题台账，完成后更新状态、验证证据和剩余限制。
