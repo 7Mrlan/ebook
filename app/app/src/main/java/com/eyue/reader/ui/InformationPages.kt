@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -23,7 +26,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.eyue.reader.BuildConfig
 import com.eyue.reader.data.APP_RELEASES_URL
 import com.eyue.reader.data.AppUpdateController
@@ -62,73 +67,102 @@ internal fun openAuthorLink(context: Context, url: String) {
     val context = LocalContext.current
     val update by AppUpdateController.state.collectAsState()
     val checking = update is AppUpdateState.Checking
+    // A running download owns the controller's single job; tapping check then would do nothing.
+    val busy = update is AppUpdateState.Downloading || update is AppUpdateState.Installing
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("洛书", style = MaterialTheme.typography.titleLarge)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("版本 ${BuildConfig.VERSION_NAME}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Muted)
-            TextButton(onClick = { AppUpdateController.check() }, enabled = !checking,
+            TextButton(onClick = { AppUpdateController.check() }, enabled = !checking && !busy,
                 modifier = Modifier.testTag("settings_check_update")) {
                 if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Text(if (checking) "检查中…" else "检查更新", Modifier.padding(start = 4.dp))
             }
         }
-        UpdateResultPanel(update, context)
-        Text("新版本在应用内下载并校验后交给系统安装，安装确认由你在系统弹窗中点击。",
-            style = MaterialTheme.typography.bodySmall, color = Muted)
+        UpdatePanel(update, context)
         Text("本地小说与漫画阅读器，支持 EPUB、TXT、MOBI、PDF、图片和漫画文件夹。管理个人书架，记录书签笔记，使用系统或 AI 语音朗读，并可选用 WebDAV 备份。", style = MaterialTheme.typography.bodyMedium)
         OutlinedButton(onClick = onOpenChangelog, modifier = Modifier.testTag("settings_open_changelog")) { Text("更新日志") }
     }
 }
 
-@Composable private fun UpdateResultPanel(update: AppUpdateState, context: Context) {
+/**
+ * The only live block on an otherwise static page, so it gets a tinted strip rather than another
+ * bordered card. Download progress reuses [BookProgressTrack] — the same rail the reader shows for
+ * position — so an update reads as a page being turned, not as a system dialog.
+ */
+@Composable private fun UpdatePanel(update: AppUpdateState, context: Context) {
     if (update is AppUpdateState.Idle || update is AppUpdateState.Checking) return
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium,
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = appShape(14.dp),
         modifier = Modifier.fillMaxWidth().testTag("settings_update_result")) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (update) {
-                is AppUpdateState.Failure -> Text("检查失败：${update.message}",
-                    color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("settings_update_error"))
-                is AppUpdateState.Latest -> {
-                    Text("✓ 当前已是最新版本 ${update.update.versionName}", style = MaterialTheme.typography.titleSmall)
-                    BrowserLink("查看更新日志", update.update.releaseUrl, "update_github_release")
+                is AppUpdateState.Failure -> {
+                    Text("更新失败：${update.message}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("settings_update_error"))
+                    TextButton(onClick = { AppUpdateController.check() }) { Text("重试") }
                 }
+                is AppUpdateState.Latest -> Text("已是最新版本", style = MaterialTheme.typography.titleSmall)
                 is AppUpdateState.Unpublished -> {
-                    Text("尚未发布更新信息", style = MaterialTheme.typography.titleSmall)
-                    Text(update.update.changelog, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { openAuthorLink(context, update.update.releaseUrl) }) { Text("查看 GitHub 仓库") }
+                    Text("尚未发布新版本", style = MaterialTheme.typography.titleSmall)
+                    ChangelogText(update.update.changelog)
+                    TextButton(onClick = { openAuthorLink(context, update.update.releaseUrl) }) { Text("查看仓库") }
                 }
                 is AppUpdateState.Available -> {
-                    Text("发现新版本 ${update.update.versionName}", style = MaterialTheme.typography.titleSmall)
-                    if (update.update.changelog.isNotBlank()) Text(update.update.changelog, style = MaterialTheme.typography.bodySmall)
+                    Text("新版本 ${update.update.versionName}", style = MaterialTheme.typography.titleMedium)
+                    ChangelogText(update.update.changelog)
+                    Text("${android.text.format.Formatter.formatShortFileSize(context, update.update.sizeBytes)} · 下载后由你确认安装",
+                        style = MaterialTheme.typography.bodySmall, color = Muted)
                     Button(onClick = { AppUpdateController.download(context) },
-                        modifier = Modifier.testTag("update_download")) {
-                        Text("下载更新 · ${android.text.format.Formatter.formatShortFileSize(context, update.update.sizeBytes)}")
-                    }
+                        modifier = Modifier.fillMaxWidth().testTag("update_download")) { Text("下载更新") }
                 }
                 is AppUpdateState.Downloading -> {
-                    Text("正在下载 ${update.update.versionName}", style = MaterialTheme.typography.titleSmall)
-                    val fraction = if (update.total > 0) (update.downloaded.toFloat() / update.total).coerceIn(0f, 1f) else null
-                    if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("update_progress"))
-                    else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().testTag("update_progress"))
-                    Text("${android.text.format.Formatter.formatShortFileSize(context, update.downloaded)} / " +
-                        android.text.format.Formatter.formatShortFileSize(context, update.total),
-                        style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { AppUpdateController.cancel() }, modifier = Modifier.testTag("update_cancel")) { Text("取消下载") }
-                }
-                is AppUpdateState.Ready -> {
-                    Text("新版本 ${update.update.versionName} 已就绪", style = MaterialTheme.typography.titleSmall)
-                    if (update.needsPermission) Text("请先允许洛书安装应用，返回后再次点击安装。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    Button(onClick = { AppUpdateController.install(context) },
-                        modifier = Modifier.testTag("update_install")) {
-                        Text(if (update.needsPermission) "去允许安装" else "安装更新")
+                    Text("正在下载 ${update.update.versionName}", style = MaterialTheme.typography.titleMedium)
+                    val fraction = if (update.total > 0) update.downloaded.toFloat() / update.total else 0f
+                    val shown by animateFloatAsState(fraction.coerceIn(0f, 1f),
+                        animationSpec = if (LocalAppMotionEnabled.current) tween(220) else snap(), label = "update-rail")
+                    BookProgressTrack(progress = shown, detailed = true,
+                        modifier = Modifier.fillMaxWidth().testTag("update_progress"))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(downloadSummary(update, context), Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall, color = Muted)
+                        TextButton(onClick = { AppUpdateController.cancel() },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.testTag("update_cancel")) { Text("取消") }
                     }
                 }
-                AppUpdateState.Installing -> Text("正在交给系统安装…", style = MaterialTheme.typography.titleSmall)
-                AppUpdateState.Installed -> Text("✓ 已完成安装，若应用未自动重开请手动启动",
-                    style = MaterialTheme.typography.titleSmall)
+                is AppUpdateState.Ready -> {
+                    Text("${update.update.versionName} 已下载", style = MaterialTheme.typography.titleMedium)
+                    Text(if (update.needsPermission) "需要先允许洛书安装应用" else "装完洛书会自动重新打开",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (update.needsPermission) MaterialTheme.colorScheme.error else Muted)
+                    Button(onClick = { AppUpdateController.install(context) },
+                        modifier = Modifier.fillMaxWidth().testTag("update_install")) {
+                        Text(if (update.needsPermission) "去允许安装" else "安装")
+                    }
+                }
+                AppUpdateState.Installing -> Text("等待你在系统弹窗中确认", style = MaterialTheme.typography.titleSmall)
+                AppUpdateState.Installed -> Text("安装完成，重新打开后生效", style = MaterialTheme.typography.titleSmall)
             }
         }
+    }
+}
+
+private fun downloadSummary(update: AppUpdateState.Downloading, context: Context): String {
+    val done = android.text.format.Formatter.formatShortFileSize(context, update.downloaded)
+    val total = android.text.format.Formatter.formatShortFileSize(context, update.total)
+    val percent = if (update.total > 0) (update.downloaded * 100 / update.total).toInt() else 0
+    return "$done / $total · $percent%"
+}
+
+/** Update notes run long; three lines is enough to judge whether to install. */
+@Composable private fun ChangelogText(text: String) {
+    if (text.isBlank()) return
+    var expanded by remember(text) { mutableStateOf(false) }
+    Text(text, style = MaterialTheme.typography.bodySmall, color = Muted,
+        maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+    if (text.length > 80) TextButton(onClick = { expanded = !expanded },
+        contentPadding = PaddingValues(0.dp), modifier = Modifier.heightIn(min = 24.dp)) {
+        Text(if (expanded) "收起" else "展开更新说明", fontSize = 12.sp)
     }
 }
 

@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>洛书 · 应用内更新交互方案</title>
+<style>
+  :root {
+    --paper: #F8FAFF;
+    --surface: #FFFFFF;
+    --ink: #1D2E4B;
+    --muted: #6B7C99;
+    --accent: #3D64C5;
+    --pale: #EDF3FF;
+    --line: #E4EBF7;
+    --accent2: #7FA9F0;
+    --error: #A33F38;
+    --stage: #EEF1F7;
+    --bezel: #0B1220;
+    --shadow: 0 24px 60px rgba(29, 46, 75, .16);
+    --radius-card: 18px;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+  }
+  html[data-theme="dark"] {
+    --paper: #111D31;
+    --surface: #192A43;
+    --ink: #F2F6FF;
+    --muted: #B4C6E0;
+    --accent: #B2CBFF;
+    --pale: #243C60;
+    --line: #344A6A;
+    --accent2: #A78BFA;
+    --error: #F4B5AB;
+    --stage: #0C1524;
+    --bezel: #05090F;
+    --shadow: 0 24px 60px rgba(0, 0, 0, .5);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    background: var(--stage);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    transition: background .25s ease, color .25s ease;
+  }
+
+  /* ---------- page chrome ---------- */
+  .top {
+    display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap;
+    padding: 28px 32px 0;
+  }
+  .top h1 { font-size: 19px; font-weight: 600; margin: 0; letter-spacing: .01em; }
+  .top p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+  .top .spacer { flex: 1; }
+
+  .tabs { display: flex; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; }
+  .tabs button {
+    appearance: none; border: 0; background: transparent; color: var(--muted);
+    font: inherit; font-size: 13px; padding: 7px 16px; border-radius: 999px; cursor: pointer;
+    transition: color .18s ease, background .18s ease;
+  }
+  .tabs button[aria-selected="true"] { background: var(--accent); color: var(--paper); }
+  html[data-theme="dark"] .tabs button[aria-selected="true"] { color: #10233F; }
+
+  .icon-btn {
+    appearance: none; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 13px; padding: 8px 14px; border-radius: 999px; cursor: pointer;
+  }
+
+  main {
+    display: grid; grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 32px; padding: 24px 32px 40px; align-items: start;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+  /* ---------- phone ---------- */
+  .stage { display: flex; justify-content: center; }
+  .phone {
+    width: 390px; height: min(780px, calc(100vh - 132px)); flex: none;
+    background: var(--paper); border-radius: 42px; border: 8px solid var(--bezel);
+    box-shadow: var(--shadow); overflow: hidden; position: relative;
+    display: flex; flex-direction: column;
+  }
+  .screen { flex: 1; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+
+  .app-header {
+    height: 52px; flex: none; display: flex; align-items: center; gap: 10px;
+    padding: 0 16px; font-size: 15px; font-weight: 500;
+    border-bottom: 1px solid transparent;
+  }
+  .app-header .back { font-size: 20px; color: var(--muted); line-height: 1; }
+  .app-header .grow { flex: 1; }
+  .app-header .hint { font-size: 12px; color: var(--muted); font-weight: 400; }
+
+  .scroll { flex: 1; overflow-y: auto; padding: 6px 16px 24px; }
+  .scroll::-webkit-scrollbar { width: 0; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
+    margin-bottom: 14px; overflow: hidden;
+  }
+  .pad { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .list .row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 13px 16px; font-size: 14px; border-top: 1px solid var(--line);
+  }
+  .list .row:first-child { border-top: 0; }
+  .list .row span:last-child { color: var(--muted); font-size: 13px; }
+
+  .app-title { font-size: 17px; font-weight: 600; margin: 0; }
+  .ver-row { display: flex; align-items: center; gap: 8px; }
+  .ver-row .ver { flex: 1; font-size: 14px; color: var(--muted); }
+  .text-btn {
+    appearance: none; border: 0; background: none; color: var(--accent);
+    font: inherit; font-size: 14px; font-weight: 500; padding: 4px 2px; cursor: pointer;
+  }
+  .text-btn:disabled { color: var(--muted); cursor: default; }
+  .intro { font-size: 14px; line-height: 1.6; color: var(--ink); margin: 2px 0 0; }
+  .full { width: 100%; }
+
+  .btn {
+    appearance: none; border: 0; border-radius: 10px; font: inherit; font-size: 14px; font-weight: 500;
+    padding: 11px 16px; cursor: pointer; background: var(--accent); color: #fff;
+    transition: filter .15s ease, transform .06s ease;
+  }
+  html[data-theme="dark"] .btn { color: #10233F; }
+  .btn:hover { filter: brightness(1.06); }
+  .btn:active { transform: translateY(1px); }
+  .btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  .btn[disabled] { opacity: .55; cursor: default; }
+
+  /* ---------- the rail: shared progress idiom ---------- */
+  .rail { position: relative; height: 14px; }
+  .rail .track, .rail .fill {
+    position: absolute; top: 50%; height: 2px; border-radius: 2px; transform: translateY(-50%);
+  }
+  .rail .track { left: 0; right: 0; background: var(--line); }
+  .rail .fill { left: 0; width: 0%; background: var(--accent); transition: width .22s linear; }
+  .rail .knob {
+    position: absolute; top: 50%; width: 10px; height: 10px; border-radius: 3px;
+    background: var(--accent); transform: translate(-50%, -50%); left: 0;
+    transition: left .22s linear;
+  }
+
+  /* ---------- A: settings strip ---------- */
+  .strip {
+    background: var(--pale); border-radius: 14px; padding: 14px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .strip .title { font-size: 15px; font-weight: 500; }
+  .meta { font-size: 12px; line-height: 1.55; color: var(--muted); }
+  .notes {
+    font-size: 12px; line-height: 1.6; color: var(--muted); margin: 0;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    white-space: pre-line;
+  }
+  .notes.open { -webkit-line-clamp: unset; }
+  .linkish {
+    appearance: none; border: 0; background: none; color: var(--accent);
+    font: inherit; font-size: 12px; padding: 0; cursor: pointer; text-align: left;
+  }
+  .progress-row { display: flex; align-items: center; gap: 8px; }
+  .progress-row .meta { flex: 1; }
+  .danger { color: var(--error); }
+  .ok { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; }
+  .ok::before { content: "✓"; color: var(--accent); font-weight: 600; }
+
+  /* ---------- B: dock ---------- */
+  .dock {
+    flex: none; margin: 8px 16px 4px; background: var(--pale); border-radius: 12px;
+    padding: 10px 12px 12px; cursor: pointer; position: relative; overflow: hidden;
+  }
+  .dock .row1 { display: flex; align-items: baseline; gap: 8px; }
+  .dock .v { font-size: 13px; font-weight: 500; }
+  .dock .s { font-size: 12px; color: var(--muted); margin-left: auto; }
+  .dock .edge { position: absolute; left: 0; bottom: 0; height: 2px; width: 0%; background: var(--accent); transition: width .22s linear; }
+  .section-label { font-size: 12px; color: var(--muted); margin: 12px 4px 8px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 0 4px; }
+  .book { aspect-ratio: 3 / 4.3; border-radius: 6px; background: var(--pale); border: 1px solid var(--line); }
+
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; background: var(--surface);
+    border-radius: 20px 20px 0 0; padding: 18px 18px 22px; box-shadow: 0 -12px 32px rgba(0,0,0,.18);
+    transform: translateY(102%); transition: transform .26s cubic-bezier(.2,.8,.2,1);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .sheet.open { transform: translateY(0); }
+  .sheet .grab { width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: 0 auto 4px; }
+
+  /* ---------- C: modal ---------- */
+  .scrim {
+    position: absolute; inset: 0; background: rgba(17, 29, 49, .35);
+    opacity: 0; pointer-events: none; transition: opacity .22s ease;
+  }
+  .scrim.on { opacity: 1; }
+  .modal {
+    position: absolute; left: 22px; right: 22px; top: 50%; transform: translateY(-46%) scale(.97);
+    background: var(--surface); border-radius: 20px; padding: 22px; overflow: hidden;
+    box-shadow: 0 28px 60px rgba(10,18,32,.35); opacity: 0; pointer-events: none;
+    transition: opacity .22s ease, transform .26s cubic-bezier(.2,.8,.2,1);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .modal.on { opacity: 1; transform: translateY(-50%) scale(1); pointer-events: auto; }
+  .modal .fill {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 0%;
+    background: var(--pale); transition: height .22s linear; z-index: 0;
+  }
+  .modal .fill::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--accent);
+  }
+  .modal > *:not(.fill) { position: relative; z-index: 1; }
+  .cover { font-size: 26px; line-height: 1.15; font-weight: 600; letter-spacing: -.01em; }
+  .cover small { display: block; font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 6px; letter-spacing: 0; }
+  .modal .pct { font-size: 28px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+  /* ---------- controls ---------- */
+  .panel { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 18px; }
+  .panel h2 { font-size: 13px; font-weight: 600; margin: 0; }
+  .state-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    appearance: none; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    font: inherit; font-size: 13px; padding: 8px 12px; border-radius: 10px; cursor: pointer;
+    transition: border-color .15s ease, background .15s ease;
+  }
+  .chip:hover { border-color: var(--accent2); }
+  .chip[data-active="true"] { border-color: var(--accent); background: var(--pale); }
+  .note { font-size: 13px; line-height: 1.7; color: var(--muted); margin: 0; }
+  .note strong { color: var(--ink); font-weight: 500; }
+  .principles { display: flex; flex-direction: column; gap: 8px; }
+  .principles div { font-size: 13px; line-height: 1.6; color: var(--muted); padding-left: 14px; position: relative; }
+  .principles div::before { content: ""; position: absolute; left: 0; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent2); }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div>
+    <h1>洛书 · 应用内更新</h1>
+    <p>三个交互方向的可用原型。切换方案后点右侧状态按钮体验，或直接「自动演示」。</p>
+  </div>
+  <div class="spacer"></div>
+  <div class="tabs" role="tablist" aria-label="方案">
+    <button role="tab" data-option="a" aria-selected="true">轨道</button>
+    <button role="tab" data-option="b" aria-selected="false">书签条</button>
+    <button role="tab" data-option="c" aria-selected="false">封面卡</button>
+  </div>
+  <button class="icon-btn" id="theme">夜间</button>
+</div>
+
+<main>
+  <section class="stage">
+    <div class="phone"><div class="screen" id="screen"></div></div>
+  </section>
+
+  <aside class="panel">
+    <div>
+      <h2>体验状态</h2>
+      <div class="state-row" id="states" style="margin-top:8px"></div>
+    </div>
+    <div>
+      <h2>这个方案在做什么</h2>
+      <p class="note" id="desc" style="margin-top:8px"></p>
+    </div>
+    <div class="principles" id="principles"></div>
+  </aside>
+</main>
+
+<script>
+const COPY = {
+  version: "3.0.0+build.71",
+  next: "3.0.0+build.72",
+  size: "31.7 MB",
+  notes: "阅读排版间距按发布样式统一，正文页边距在所有书籍中保持一致。\nAI 朗读分句在播放前归一，长段落不再被切成半句。\n新增应用内更新：下载后由系统校验签名，安装确认仍由你点击。"
+};
+
+const OPTIONS = {
+  a: {
+    label: "轨道 · 设置内",
+    desc: "更新只存在于「设置 → 关于」。进度沿用阅读器自己的进度轨——细线加游标，翻页时的同一个动作。安静，不打断阅读；代价是不进设置就看不到下载进度。",
+    principles: [
+      "进度条复用 BookProgressTrack，不是另一套视觉语言",
+      "不做嵌套卡片，用浅色条把「正在发生的事」和静态设置项分开",
+      "更新说明折三行，先判断值不值得装"
+    ]
+  },
+  b: {
+    label: "书签条 · 全局",
+    desc: "只要有新版本或正在下载，书架顶部就出现一条书签条，底边是一条细轨。点它展开底部面板。阅读时它不出现，回到书架才会看见——更新是背景事件，不抢当前页面。",
+    principles: [
+      "状态跟人走，而不是跟页面走",
+      "书架里的常驻入口，不弹窗、不遮挡内容",
+      "详情在底部面板里，需要时才展开"
+    ]
+  },
+  c: {
+    label: "封面卡 · 弹层",
+    desc: "检查到新版本时弹出一张卡，版本号当作封面大字。下载时卡片从底部被浅色填满，百分比就是唯一的动效。装完自动消失——把更新当成一个明确的时刻。",
+    principles: [
+      "一次只做一件事：看版本、决定、装",
+      "填充本身承担进度，不再另加进度条",
+      "高打扰，因此只在有新版本时出现一次"
+    ]
+  }
+};
+
+const state = {
+  option: "a",
+  phase: "idle",        // idle | checking | available | downloading | ready | installing | installed | failed
+  progress: 0,
+  sheet: false,
+  notesOpen: false,
+  timer: null
+};
+
+const el = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+const pct = () => Math.round(state.progress);
+
+/* ---------------- rails ---------------- */
+function rail(fillPct, withKnob) {
+  return `<div class="rail">
+    <div class="track"></div>
+    <div class="fill" style="width:${fillPct}%"></div>
+    ${withKnob ? `<div class="knob" style="left:${fillPct}%"></div>` : ""}
+  </div>`;
+}
+
+function notesBlock() {
+  return `<p class="notes ${state.notesOpen ? "open" : ""}">${COPY.notes}</p>
+    <button class="linkish" data-act="notes">${state.notesOpen ? "收起" : "展开更新说明"}</button>`;
+}
+
+/* ---------------- option A ---------------- */
+function renderA() {
+  const p = state.phase;
+  let panel = "";
+  if (p === "available" || p === "downloading" || p === "ready" || p === "installing" || p === "installed" || p === "failed") {
+    let body = "";
+    if (p === "available") {
+      body = `<div class="title">新版本 ${COPY.next}</div>
+        ${notesBlock()}
+        <div class="meta">${COPY.size} · 下载后由你确认安装</div>
+        <button class="btn full" data-act="download">下载更新</button>`;
+    } else if (p === "downloading") {
+      body = `<div class="title">正在下载 ${COPY.next}</div>
+        ${rail(pct(), true)}
+        <div class="progress-row">
+          <div class="meta">${(COPY.size)} · ${pct()}%</div>
+          <button class="linkish" data-act="cancel">取消</button>
+        </div>`;
+    } else if (p === "ready") {
+      body = `<div class="title">${COPY.next} 已下载</div>
+        <div class="meta">装完洛书会自动重新打开</div>
+        <button class="btn full" data-act="install">安装</button>`;
+    } else if (p === "installing") {
+      body = `<div class="title">等待你在系统弹窗中确认</div>
+        <div class="meta">安装期间请不要关闭洛书</div>`;
+    } else if (p === "installed") {
+      body = `<div class="title">安装完成，重新打开后生效</div>`;
+    } else if (p === "failed") {
+      body = `<div class="meta danger">更新失败：下载更新失败，请检查网络后重试</div>
+        <button class="linkish" data-act="check">重试</button>`;
+    }
+    panel = `<div class="strip">${body}</div>`;
+  } else if (p === "checking") {
+    panel = `<div class="strip"><div class="meta">正在检查…</div></div>`;
+  }
+
+  return `<div class="app-header"><span class="back">‹</span><span>关于</span><span class="grow"></span><span class="hint">设置</span></div>
+  <div class="scroll">
+    <section class="card"><div class="pad">
+      <h2 class="app-title">洛书</h2>
+      <div class="ver-row">
+        <span class="ver">版本 ${COPY.version}</span>
+        <button class="text-btn" data-act="check" ${p === "checking" ? "disabled" : ""}>${p === "checking" ? "检查中…" : "检查更新"}</button>
+      </div>
+      ${panel}
+      <p class="intro">本地小说与漫画阅读器，支持 EPUB、TXT、MOBI、PDF、图片和漫画文件夹。管理个人书架，记录书签笔记，使用系统或 AI 语音朗读，并可选用 WebDAV 备份。</p>
+      <button class="btn ghost full">更新日志</button>
+    </div></section>
+    <section class="card list">
+      <div class="row"><span>隐私政策</span><span>›</span></div>
+      <div class="row"><span>用户协议</span><span>›</span></div>
+      <div class="row"><span>开源相关</span><span>›</span></div>
+    </section>
+  </div>`;
+}
+
+/* ---------------- option B ---------------- */
+function dockStatus() {
+  const p = state.phase;
+  if (p === "available") return { text: `新版本 ${COPY.next} 可更新`, edge: 0, show: true };
+  if (p === "downloading") return { text: `下载中 ${pct()}%`, edge: pct(), show: true };
+  if (p === "ready") return { text: `${COPY.next} 已就绪 · 点按安装`, edge: 100, show: true };
+  if (p === "installing") return { text: "正在安装…", edge: 100, show: true };
+  return { show: false };
+}
+
+function renderB() {
+  const d = dockStatus();
+  const dock = d.show ? `<div class="dock" data-act="sheet">
+      <div class="row1"><span class="v">洛书 ${COPY.next}</span><span class="s">${d.text}</span></div>
+      <div class="edge" style="width:${d.edge}%"></div>
+    </div>` : "";
+
+  let sheet = "";
+  if (state.sheet) {
+    const p = state.phase;
+    let body = "";
+    if (p === "available") body = `<div class="title" style="font-size:15px;font-weight:500">新版本 ${COPY.next}</div>
+      ${notesBlock()}<div class="meta">${COPY.size} · 下载后由你确认安装</div>
+      <button class="btn full" data-act="download">下载更新</button>`;
+    else if (p === "downloading") body = `<div class="title" style="font-size:15px;font-weight:500">正在下载 ${COPY.next}</div>
+      ${rail(pct(), true)}<div class="progress-row"><div class="meta">${COPY.size} · ${pct()}%</div>
+      <button class="linkish" data-act="cancel">取消</button></div>`;
+    else if (p === "ready") body = `<div class="title" style="font-size:15px;font-weight:500">${COPY.next} 已下载</div>
+      <div class="meta">装完洛书会自动重新打开</div><button class="btn full" data-act="install">安装</button>`;
+    else body = `<div class="meta">这个版本已经装好了。</div>`;
+    sheet = `<div class="sheet open"><div class="grab"></div>${body}</div>`;
+  }
+
+  return `<div class="app-header"><span>洛书</span><span class="grow"></span><span class="hint">搜索 · 导入</span></div>
+    ${dock}
+    <div class="scroll">
+      <div class="section-label">最近阅读</div>
+      <div class="grid">${"<div class='book'></div>".repeat(6)}</div>
+      <div class="section-label">全部书籍</div>
+      <div class="grid">${"<div class='book'></div>".repeat(6)}</div>
+    </div>
+    ${sheet}`;
+}
+
+/* ---------------- option C ---------------- */
+function renderC() {
+  const p = state.phase;
+  const show = ["available", "downloading", "ready", "installing"].includes(p);
+  let modal = "";
+  if (show) {
+    let body = "";
+    if (p === "available") body = `<div class="cover">${COPY.next}<small>当前 ${COPY.version} · ${COPY.size}</small></div>
+      ${notesBlock()}
+      <button class="btn full" data-act="download">下载更新</button>
+      <button class="text-btn" data-act="dismiss" style="align-self:center">稍后再说</button>`;
+    else if (p === "downloading") body = `<div class="cover">${COPY.next}<small>正在下载 ${COPY.size}</small></div>
+      <div class="pct">${pct()}%</div>
+      <button class="text-btn" data-act="cancel" style="align-self:center">取消</button>`;
+    else if (p === "ready") body = `<div class="cover">${COPY.next}<small>下载完成，可以安装</small></div>
+      <button class="btn full" data-act="install">安装</button>`;
+    else body = `<div class="cover">正在安装<small>请在系统弹窗中确认</small></div>`;
+    modal = `<div class="modal on"><div class="fill" style="height:${p === "downloading" ? pct() : p === "ready" || p === "installing" ? 100 : 0}%"></div>${body}</div>`;
+  }
+  const scrim = (show || state.phase === "installed") ? `<div class="scrim ${show ? "on" : ""}"></div>` : "";
+
+  return `<div class="app-header"><span class="back">‹</span><span>关于</span><span class="grow"></span></div>
+  <div class="scroll">
+    <section class="card"><div class="pad">
+      <h2 class="app-title">洛书</h2>
+      <div class="ver-row"><span class="ver">版本 ${COPY.version}</span>
+      <button class="text-btn" data-act="check" ${p === "checking" ? "disabled" : ""}>${p === "checking" ? "检查中…" : "检查更新"}</button></div>
+      ${p === "installed" ? `<div class="strip"><div class="ok">已安装 ${COPY.next}，重新打开后生效</div></div>` : ""}
+      <p class="intro">本地小说与漫画阅读器，支持 EPUB、TXT、MOBI、PDF、图片和漫画文件夹。</p>
+      <button class="btn ghost full">更新日志</button>
+    </div></section>
+  </div>
+  ${scrim}${modal}`;
+}
+
+/* ---------------- render ---------------- */
+function render() {
+  const screen = document.getElementById("screen");
+  const html = state.option === "a" ? renderA() : state.option === "b" ? renderB() : renderC();
+  screen.innerHTML = html;
+  const opt = OPTIONS[state.option];
+  document.getElementById("desc").textContent = opt.desc;
+  document.getElementById("principles").innerHTML = opt.principles.map(p => `<div>${p}</div>`).join("");
+  document.querySelectorAll("#states .chip").forEach(c => {
+    c.dataset.active = String(c.dataset.phase === state.phase);
+  });
+}
+
+/* progress ticks without re-rendering, so the bar can animate */
+function tickProgress() {
+  const fill = document.querySelector(".rail .fill, .dock .edge, .modal .fill");
+  const knob = document.querySelector(".rail .knob");
+  const meta = document.querySelector(".progress-row .meta");
+  const bigPct = document.querySelector(".modal .pct");
+  if (fill) {
+    if (fill.classList.contains("edge")) fill.style.width = pct() + "%";
+    else if (fill.classList.contains("fill") && fill.parentElement.classList.contains("modal")) fill.style.height = pct() + "%";
+    else fill.style.width = pct() + "%";
+  }
+  if (knob) knob.style.left = pct() + "%";
+  if (meta) meta.textContent = `${COPY.size} · ${pct()}%`;
+  if (bigPct) bigPct.textContent = pct() + "%";
+  const dockStatusEl = document.querySelector(".dock .s");
+  if (dockStatusEl && state.phase === "downloading") dockStatusEl.textContent = `下载中 ${pct()}%`;
+}
+
+function startDownload() {
+  clearInterval(state.timer);
+  state.phase = "downloading"; state.progress = 0; state.sheet = state.option === "b" ? state.sheet : state.sheet;
+  render();
+  state.timer = setInterval(() => {
+    state.progress = Math.min(100, state.progress + 4 + Math.random() * 6);
+    if (state.progress >= 100) {
+      clearInterval(state.timer);
+      state.progress = 100;
+      setTimeout(() => { state.phase = "ready"; render(); }, 380);
+      return;
+    }
+    tickProgress();
+  }, 220);
+}
+
+function setPhase(phase) {
+  clearInterval(state.timer);
+  state.phase = phase;
+  state.progress = 0;
+  if (phase === "idle" || phase === "available") { state.sheet = false; state.notesOpen = false; }
+  render();
+  if (phase === "checking") setTimeout(() => { if (state.phase === "checking") { state.phase = "available"; render(); } }, 900);
+  if (phase === "downloading") startDownload();
+  if (phase === "installing") setTimeout(() => { if (state.phase === "installing") { state.phase = "installed"; state.sheet = false; render(); } }, 1600);
+}
+
+/* ---------------- events ---------------- */
+document.addEventListener("click", (e) => {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (!act) return;
+  if (act === "check") setPhase("checking");
+  if (act === "download") startDownload();
+  if (act === "install") setPhase("installing");
+  if (act === "cancel") setPhase("available");
+  if (act === "dismiss") { state.sheet = false; render(); }
+  if (act === "sheet") { state.sheet = !state.sheet; render(); }
+  if (act === "notes") { state.notesOpen = !state.notesOpen; render(); }
+});
+
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", String(x === b)));
+  state.option = b.dataset.option;
+  state.sheet = false;
+  render();
+}));
+
+const STATE_ORDER = [
+  ["idle", "未检查"], ["checking", "检查中"], ["available", "有新版本"],
+  ["downloading", "下载中"], ["ready", "已下载"], ["installing", "安装中"], ["installed", "已安装"], ["failed", "失败"]
+];
+document.getElementById("states").innerHTML = STATE_ORDER
+  .map(([k, l]) => `<button class="chip" data-phase="${k}">${l}</button>`).join("")
+  + `<button class="chip" id="auto">自动演示</button>`;
+
+document.getElementById("states").addEventListener("click", (e) => {
+  const chip = e.target.closest(".chip");
+  if (!chip) return;
+  if (chip.id === "auto") return autoDemo();
+  setPhase(chip.dataset.phase);
+});
+
+async function autoDemo() {
+  setPhase("checking");
+  await wait(1400);
+  setPhase("available");
+  await wait(900);
+  startDownload();
+}
+
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+
+document.getElementById("theme").addEventListener("click", (e) => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme === "dark";
+  root.dataset.theme = dark ? "light" : "dark";
+  e.target.textContent = dark ? "夜间" : "日间";
+});
+
+render();
+</script>
+</body>
+</html>
