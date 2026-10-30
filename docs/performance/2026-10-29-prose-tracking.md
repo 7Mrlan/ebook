@@ -44,3 +44,7 @@
 实物APK为 `app/app/build/outputs/apk/release/app-release.apk`，31,682,953 bytes，SHA-256 `c8918890e7fd307fd3530e8d3219f52b118e3d70ec35df378f10a22ea448070e`。Manifest为com.luoshu.reader / 3.0.0 / code46；本地签名为Android Debug（SHA-256 `0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038`），不能称为远端正式签名包。APK中的reader-prose.js/host.js/paginator.js/surface-utils.js与最终源码逐字节一致，无过渡reader-tracking.js残留；DEX含三项正文变量标记。
 
 本轮不自动推送/发布，未启动模拟器或真机。桌面Chrome结果只证明这些样书与反例的样式/几何机制，不代表手机视觉/耗时/FPS已经通过。普通正文主动设置字距时改为行首对齐，是避免justify抵消的明确取舍；字距归零恢复书内对齐。特殊出版排版保持保守边界，不承诺任意EPUB所有元素都被强制统一。
+
+## 发布授权（2026-10-30）
+
+用户明确要求“推送并且发布”，撤销本轮仅本地提交限制。源码修复e7e7c3a；发布前合回远端main的build70自动版本清单提交f37cbee，没有其他远端源码差异。将develop已验证内容推送main触发现有Android Release，自动递增版本并通过正式证书门禁。不重复dispatch、不持续监听，不把工作流触发说成APK已发布。
