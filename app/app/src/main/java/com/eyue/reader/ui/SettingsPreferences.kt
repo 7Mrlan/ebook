@@ -67,7 +67,6 @@ private enum class SettingsPage(val title: String) {
     onCleanup: ((LibraryCleanupKind, Boolean) -> Unit)? = null, speechCacheRevision: Int = 0,
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
-    onCheckUpdate: (suspend () -> AppUpdateResult)? = null,
     onNavigate: () -> Unit = {}) {
     // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
     var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
@@ -175,7 +174,7 @@ private enum class SettingsPage(val title: String) {
                 }
                 SettingsPage.ABOUT -> {
                     SettingsCard {
-                        AboutIntro(onCheckUpdate, onOpenChangelog = { open(SettingsPage.CHANGELOG) })
+                        AboutIntro(onOpenChangelog = { open(SettingsPage.CHANGELOG) })
                     }
                     SettingsCard {
                         listOf(SettingsPage.PRIVACY, SettingsPage.TERMS, SettingsPage.OPEN_SOURCE).forEachIndexed { index, destination ->

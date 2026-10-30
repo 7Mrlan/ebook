@@ -130,9 +130,10 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "dist/$APK_NAME" > dist/signature.txt
           grep -F 'certificate SHA-256 digest: d725d104abff746179b854f5c4ab44427d141771e89f5eac799cf1b8f8aedee2' dist/signature.txt
           python3 - <<'PY'
-          import json, os, subprocess
+          import hashlib, json, os, subprocess
           from pathlib import Path
-          expected = json.loads(Path('dist/update.json').read_text())
+          manifest = Path('dist/update.json')
+          expected = json.loads(manifest.read_text())
           apk = 'dist/' + os.environ['APK_NAME']
           badging = subprocess.check_output([os.environ['ANDROID_HOME'] + '/build-tools/35.0.0/aapt', 'dump', 'badging', apk], text=True)
           assert "package: name='com.luoshu.reader'" in badging
@@ -140,6 +141,11 @@ jobs:
           assert f"versionName='{expected['versionName']}'" in badging
           assert "application-label:'洛书'" in badging
           assert 'application-debuggable' not in badging
+          # The in-app installer authenticates the download with these and refuses the APK without them.
+          blob = Path(apk).read_bytes()
+          expected['sha256'] = hashlib.sha256(blob).hexdigest()
+          expected['sizeBytes'] = len(blob)
+          manifest.write_text(json.dumps(expected, ensure_ascii=False, indent=2) + '\n')
           PY
           (cd dist && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
       - name: Publish complete GitHub Release
@@ -161,6 +167,39 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" dist/*.apk dist/*.sha256 dist/update.json --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest
+      - name: Mirror the update channel to the public repository
+        env:
+          MIRROR_TOKEN: ${{ secrets.LUOSHU_MIRROR_TOKEN }}
+          MIRROR: 7Mrlan/luoshu-release
+          RELEASE_TAG: ${{ steps.metadata.outputs.tag }}
+          VERSION_NAME: ${{ steps.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The private repository's assets need a GitHub session; the app cannot carry a token,
+          # so in-app updates read this public mirror instead. Failing here is deliberate: a silent
+          # skip would leave the update channel pointing at an older build.
+          if [[ -z "$MIRROR_TOKEN" ]]; then
+            echo 'LUOSHU_MIRROR_TOKEN must allow writing to the public mirror repository.' >&2
+            exit 1
+          fi
+          export GH_TOKEN="$MIRROR_TOKEN"
+          if gh release view "$RELEASE_TAG" --repo "$MIRROR" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/*.apk dist/*.sha256 --repo "$MIRROR" --clobber
+          else
+            gh release create "$RELEASE_TAG" --repo "$MIRROR" --title "洛书 $VERSION_NAME" \
+              --notes-file dist/notes.md dist/*.apk dist/*.sha256
+          fi
+          work="$RUNNER_TEMP/mirror"
+          rm -rf "$work"
+          git clone --depth 1 "https://github.com/${MIRROR}.git" "$work"
+          cp dist/update.json "$work/update.json"
+          git -C "$work" config user.name 'github-actions[bot]'
+          git -C "$work" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$work" add update.json
+          if git -C "$work" diff --cached --quiet; then exit 0; fi
+          git -C "$work" commit -m "chore: publish update manifest for $RELEASE_TAG"
+          # update.json lives on the mirror's default branch so raw.githubusercontent.com serves it anonymously.
+          git -C "$work" push "https://x-access-token:${MIRROR_TOKEN}@github.com/${MIRROR}.git" HEAD:main
       - name: Point manual update checks at the published APK
         run: |
           set -euo pipefail

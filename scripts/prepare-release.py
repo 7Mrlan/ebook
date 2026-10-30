@@ -6,7 +6,11 @@ import os
 import re
 from pathlib import Path
 
-RELEASES = 'https://github.com/7Mrlan/ebook/releases'
+# The main repository is private, so its release assets cannot be fetched anonymously. The app
+# updates itself from this public mirror instead; update.json and the APK are copied there by
+# .github/workflows/android-release.yml.
+MIRROR = '7Mrlan/luoshu-release'
+RELEASES = f'https://github.com/{MIRROR}/releases'
 
 
 def make_manifest(source_code, source_name, previous, notes):

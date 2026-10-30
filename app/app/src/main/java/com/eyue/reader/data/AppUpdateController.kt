@@ -1,0 +1,254 @@
+package com.eyue.reader.data
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import com.eyue.reader.BuildConfig
+import com.eyue.reader.MainActivity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.IOException
+
+sealed interface AppUpdateState {
+    data object Idle : AppUpdateState
+    data object Checking : AppUpdateState
+    data class Latest(val update: AppUpdateResult) : AppUpdateState
+    data class Available(val update: AppUpdateResult) : AppUpdateState
+    data class Downloading(val update: AppUpdateResult, val downloaded: Long, val total: Long) : AppUpdateState
+    data class Ready(val update: AppUpdateResult, val needsPermission: Boolean) : AppUpdateState
+    data object Installing : AppUpdateState
+    data object Installed : AppUpdateState
+    data class Unpublished(val update: AppUpdateResult) : AppUpdateState
+    data class Failure(val message: String, val update: AppUpdateResult? = null) : AppUpdateState
+}
+
+/**
+ * Owns the whole in-app update flow so it outlives the settings screen: leaving "关于" during a
+ * download must not cancel it, and coming back has to show the same progress.
+ *
+ * The installer only accepts an APK whose manifest hash, package name, version code and signing
+ * certificate all agree with this app. The certificate check is the one that matters: the manifest
+ * itself travels over the same channel, so a swapped download must be rejected even if its hash
+ * matches a tampered manifest.
+ */
+object AppUpdateController {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val client = AppUpdateClient()
+    private val _state = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val state: StateFlow<AppUpdateState> = _state.asStateFlow()
+    private var job: Job? = null
+
+    fun check() {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            _state.value = AppUpdateState.Checking
+            try {
+                val result = client.check(BuildConfig.VERSION_CODE)
+                _state.value = when {
+                    !result.published -> AppUpdateState.Unpublished(result)
+                    result.available -> AppUpdateState.Available(result)
+                    else -> AppUpdateState.Latest(result)
+                }
+            } catch (cancelled: CancellationException) {
+                _state.value = AppUpdateState.Idle
+                throw cancelled
+            } catch (failure: Exception) {
+                _state.value = AppUpdateState.Failure(failure.message ?: "无法连接更新服务器，请稍后重试")
+            }
+        }
+    }
+
+    fun download(context: Context) {
+        val app = context.applicationContext
+        val update = when (val current = _state.value) {
+            is AppUpdateState.Available -> current.update
+            is AppUpdateState.Ready -> current.update
+            is AppUpdateState.Failure -> current.update
+            else -> null
+        } ?: return
+        val url = update.downloadUrl
+        if (url == null || update.sha256 == null || update.sizeBytes <= 0L) {
+            _state.value = AppUpdateState.Failure("更新清单缺少校验信息，请在浏览器中下载安装", update)
+            return
+        }
+        if (job?.isActive == true) return
+        job = scope.launch {
+            _state.value = AppUpdateState.Downloading(update, 0L, update.sizeBytes)
+            try {
+                val directory = updateDirectory(app)
+                directory.mkdirs()
+                // Only the newest build is worth keeping; a stale APK would just waste cache space.
+                directory.listFiles()?.forEach { it.delete() }
+                val apk = apkFile(app, update)
+                // Chunk-sized updates would recompose the settings screen hundreds of times per MB;
+                // the bar only needs to move a few times a second.
+                var lastEmit = 0L
+                client.download(url, apk, update.sizeBytes, update.sha256) { done, total ->
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastEmit >= PROGRESS_INTERVAL_MS || done >= update.sizeBytes) {
+                        lastEmit = now
+                        _state.value = AppUpdateState.Downloading(update, done, total)
+                    }
+                }
+                val problem = verifyInstallable(app, apk)
+                if (problem != null) {
+                    apk.delete()
+                    throw IOException(problem)
+                }
+                _state.value = AppUpdateState.Ready(update, needsPermission = !app.packageManager.canRequestPackageInstalls())
+            } catch (cancelled: CancellationException) {
+                _state.value = AppUpdateState.Available(update)
+                throw cancelled
+            } catch (failure: Exception) {
+                _state.value = AppUpdateState.Failure(failure.message ?: "下载更新失败", update)
+            }
+        }
+    }
+
+    fun install(context: Context) {
+        val app = context.applicationContext
+        val current = _state.value as? AppUpdateState.Ready ?: return
+        val update = current.update
+        val apk = apkFile(app, update)
+        if (!apk.isFile) {
+            _state.value = AppUpdateState.Failure("安装包已丢失，请重新下载", update)
+            return
+        }
+        // Android only installs packages the user has allowed this app to install; the toggle is
+        // per source app, so the first update sends the user to that settings page once.
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            _state.value = AppUpdateState.Ready(update, needsPermission = true)
+            runCatching {
+                app.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            return
+        }
+        val problem = verifyInstallable(app, apk)
+        if (problem != null) {
+            apk.delete()
+            _state.value = AppUpdateState.Failure(problem, update)
+            return
+        }
+        if (job?.isActive == true) return
+        job = scope.launch {
+            _state.value = AppUpdateState.Installing
+            try {
+                commitInstallSession(app, apk)
+            } catch (failure: Exception) {
+                _state.value = AppUpdateState.Failure(failure.message ?: "启动安装失败", update)
+            }
+        }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+    }
+
+    internal fun onInstallStatus(next: AppUpdateState) {
+        _state.value = next
+    }
+
+    private fun commitInstallSession(context: Context, apk: File) {
+        val installer = context.packageManager.packageInstaller
+        // A session left behind by an interrupted attempt would block the next one.
+        runCatching {
+            installer.mySessions.forEach { if (it.appPackageName == context.packageName) installer.abandonSession(it.sessionId) }
+        }
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(context.packageName)
+        val sessionId = installer.createSession(params)
+        try {
+            installer.openSession(sessionId).use { session ->
+                apk.inputStream().use { input ->
+                    session.openWrite("base.apk", 0L, apk.length()).use { output ->
+                        input.copyTo(output, 64 * 1024)
+                        session.fsync(output)
+                    }
+                }
+                val callback = Intent(context, AppInstallReceiver::class.java)
+                    .setAction(ACTION_INSTALL_STATUS)
+                    .putExtra(EXTRA_APK_VERSION, apk.name)
+                val pending = PendingIntent.getBroadcast(context, sessionId, callback,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                session.commit(pending.intentSender)
+            }
+        } catch (failure: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw failure
+        }
+    }
+
+    private fun verifyInstallable(context: Context, apk: File): String? {
+        val manager = context.packageManager
+        val archive = manager.getPackageArchiveInfo(apk.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+            ?: return "更新安装包无法解析"
+        if (archive.packageName != context.packageName) return "更新安装包与本应用不匹配"
+        if (archive.longVersionCode <= BuildConfig.VERSION_CODE) return "更新安装包版本不高于当前版本"
+        val archiveSigners = archive.signingInfo?.apkContentsSigners
+            ?: return "更新安装包缺少签名"
+        val installedSigners = manager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            .signingInfo?.apkContentsSigners ?: return "无法读取本应用签名"
+        val signedByUs = archiveSigners.any { candidate ->
+            installedSigners.any { it.toByteArray().contentEquals(candidate.toByteArray()) }
+        }
+        return if (signedByUs) null else "更新安装包签名与本应用不一致"
+    }
+
+    private const val PROGRESS_INTERVAL_MS = 200L
+
+    private fun updateDirectory(context: Context) = File(context.cacheDir, "updates")
+    private fun apkFile(context: Context, update: AppUpdateResult) =
+        File(updateDirectory(context), "Luoshu-${update.versionCode}.apk")
+
+    internal const val ACTION_INSTALL_STATUS = "com.eyue.reader.action.INSTALL_STATUS"
+    internal const val EXTRA_APK_VERSION = "apk_version"
+}
+
+/** Hands the session outcome back to [AppUpdateController]; the system owns this broadcast. */
+class AppInstallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirmation = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                }
+                if (confirmation == null) {
+                    AppUpdateController.onInstallStatus(AppUpdateState.Failure("系统未提供安装确认界面"))
+                } else {
+                    runCatching { context.startActivity(confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> {
+                AppUpdateController.onInstallStatus(AppUpdateState.Installed)
+                // Best effort: a self-update usually replaces this process before the broadcast lands.
+                runCatching { context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+            PackageInstaller.STATUS_FAILURE_ABORTED ->
+                AppUpdateController.onInstallStatus(AppUpdateState.Failure("已取消安装"))
+            else -> {
+                val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                AppUpdateController.onInstallStatus(AppUpdateState.Failure(
+                    "系统未完成安装${if (reason.isNullOrBlank()) "" else "：$reason"}"))
+            }
+        }
+    }
+}
