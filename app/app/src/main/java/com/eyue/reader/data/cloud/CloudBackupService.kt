@@ -159,21 +159,28 @@ class CloudBackupService private constructor(
             val contentIdentity = digests.contentIdentity(context, book, check)
             digests.save(check)
             val sourceHash = inspected.firstOrNull { it.name == portable.sourcePath }?.sha256
-            val previous = transport.metadata(directory + "manifest.json")?.let { readManifest(it, book.id) }
+            // Bind both the records-only update and a later content commit to the manifest
+            // revision observed before upload. A checkpoint keeps this exact base across retries.
+            val manifestPath = directory + "manifest.json"
+            val observedManifest = transport.versionedMetadata(manifestPath)
+            val previous = observedManifest?.let { readManifest(it.bytes, book.id) }
             if (previous != null && previous.assets == inspected && contentBook(previous.info.book) == contentBook(portable)) {
                 val info = previous.info.copy(book = portable, annotations = annotations, settings = settings,
                     group = group, backupAt = backupAt, readingSeconds = state.readingSeconds,
                     contentIdentity = contentIdentity, sourceSha256 = sourceHash)
                 onProgress(CloudOperationProgress("更新《${book.title}》的云端阅读记录", 1f))
                 digests.verify(check)
-                transport.putMetadata(directory + "manifest.json", writeManifest(info, inspected, previous.cover))
+                if (!transport.putVersionedMetadata(manifestPath, writeManifest(info, inspected, previous.cover), observedManifest.etag)) {
+                    throw CloudManifestConflictException(cause = markManifestConflict(temporary))
+                }
                 cloudOperationMutex.withCatalog(credentials.identity) { publishCatalog(transport, book.id, check) }
                 temporary.deleteRecursively()
                 return@withContext info
             }
             val archive = File(temporary, "book.zip")
             val contentDigest = digest(repository.writeBook(contentBook(portable)).toString())
-            val cached = readPending(temporary)?.takeIf { it.contentDigest == contentDigest && it.assets == inspected &&
+            val cached = readPending(temporary)?.takeIf { it.baseManifestCaptured &&
+                it.contentDigest == contentDigest && it.assets == inspected &&
                 archive.isFile && archive.length() == it.archiveBytes && CloudArchive.hash(archive, check) == it.archiveSha256 }
             var pending = cached ?: run {
                 temporary.deleteRecursively()
@@ -185,7 +192,8 @@ class CloudBackupService private constructor(
                         .toString().toByteArray(Charsets.UTF_8)
                 }, check)
                 check()
-                PendingUpload(revision, archive.length(), CloudArchive.hash(archive, check), contentDigest, inspected)
+                PendingUpload(revision, archive.length(), CloudArchive.hash(archive, check), contentDigest, inspected,
+                    baseManifestCaptured = true, baseManifestEtag = observedManifest?.etag)
                     .also { writePending(temporary, it) }
             }
             val revision = pending.revision
@@ -233,7 +241,11 @@ class CloudBackupService private constructor(
             onProgress(CloudOperationProgress("提交云端图书记录", 1f))
             // The old manifest remains valid until all parts and the cover are uploaded successfully.
             digests.verify(check)
-            transport.putMetadata(directory + "manifest.json", writeManifest(info, inspected, cloudCover))
+            if (!transport.putVersionedMetadata(manifestPath, writeManifest(info, inspected, cloudCover), pending.baseManifestEtag)) {
+                // Do not discard the archive/checkpoint. Retrying against the newer ETag would
+                // silently authorize an overwrite, so the same stale base must keep failing.
+                throw CloudManifestConflictException(cause = markManifestConflict(temporary))
+            }
             cloudOperationMutex.withCatalog(credentials.identity) { publishCatalog(transport, book.id, check) }
             temporary.deleteRecursively()
             info
@@ -454,9 +466,13 @@ class CloudBackupService private constructor(
         return File(root, digest(credentials.identity))
     }
 
-    fun discardPendingUpload(bookId: String) {
+    fun discardPendingUpload(bookId: String, expectedIdentity: String? = null) {
         CloudArchive.safeId(bookId)
-        val credentials = credentialStore.read() ?: return
+        val credentials = credentialStore.read() ?: run {
+            require(expectedIdentity == null) { "WebDAV 配置已更改，请重新确认云端冲突" }
+            return
+        }
+        require(expectedIdentity == null || credentials.identity == expectedIdentity) { "WebDAV 配置已更改，请重新确认云端冲突" }
         val root = File(context.filesDir, "cloud-pending").canonicalFile
         val bookDirectory = File(root, bookId).canonicalFile
         val directory = pendingDirectory(bookId, credentials.identity)
@@ -464,6 +480,29 @@ class CloudBackupService private constructor(
         directory.deleteRecursively()
         if (bookDirectory.isDirectory && bookDirectory.list()?.isEmpty() == true) bookDirectory.delete()
     }
+
+    /** A durable conflict marker keeps automatic and ordinary retries from adopting a new ETag. */
+    fun hasPendingManifestConflict(bookId: String): Boolean {
+        CloudArchive.safeId(bookId)
+        val credentials = credentialStore.read() ?: return false
+        val directory = pendingDirectory(bookId, credentials.identity)
+        val marker = File(directory, "manifest-conflict")
+        return marker.isFile || File(marker.path + ".bak").isFile
+    }
+
+    private fun markManifestConflict(directory: File): Exception? = try {
+        check(directory.isDirectory || directory.mkdirs()) { "无法保存云端冲突状态" }
+        val file = AtomicFile(File(directory, "manifest-conflict"))
+        val output = file.startWrite()
+        try {
+            output.write(System.currentTimeMillis().toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(output)
+        } catch (error: Exception) {
+            runCatching { file.failWrite(output) }
+            throw error
+        }
+        null
+    } catch (error: Exception) { error }
 
     private fun pendingDirectory(bookId: String, account: String): File {
         val root = File(context.filesDir, "cloud-pending").canonicalFile
@@ -476,7 +515,8 @@ class CloudBackupService private constructor(
     private data class PendingUpload(val revision: String, val archiveBytes: Long, val archiveSha256: String,
                                      val contentDigest: String, val assets: List<CloudAssetRecord>,
                                      val completedParts: Int = 0, val coverUploaded: Boolean = false,
-                                     val partBytes: Long = CLOUD_PART_BYTES)
+                                     val partBytes: Long = CLOUD_PART_BYTES,
+                                     val baseManifestCaptured: Boolean = false, val baseManifestEtag: String? = null)
 
     private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -492,7 +532,7 @@ class CloudBackupService private constructor(
             }
             val json = JSONObject(bytes.toString(Charsets.UTF_8))
             val version = json.getInt("version")
-            require(version in 1..2)
+            require(version in 1..3)
             val revision = CloudArchive.safeId(json.getString("revision"))
             val archiveBytes = json.getLong("archiveBytes")
             require(archiveBytes in 1..CLOUD_ARCHIVE_LIMIT)
@@ -503,16 +543,20 @@ class CloudBackupService private constructor(
             val partBytes = if (version == 1) 4L * 1024 * 1024 else json.getLong("partBytes")
             require(partBytes == CLOUD_PART_BYTES || partBytes == 4L * 1024 * 1024)
             require(completed in 0..CloudArchive.parts(archiveBytes, revision, partBytes).size)
+            val baseCaptured = version >= 3 && json.getBoolean("baseManifestCaptured")
+            val baseEtag = if (version >= 3 && !json.isNull("baseManifestEtag"))
+                cloudStrongETag(json.getString("baseManifestEtag")) else null
             PendingUpload(revision, archiveBytes, archiveSha256, contentDigest, readAssets(json), completed,
-                json.getBoolean("coverUploaded"), partBytes)
+                json.getBoolean("coverUploaded"), partBytes, baseCaptured, baseEtag)
         } catch (_: Exception) { null }
     }
 
     private fun writePending(directory: File, pending: PendingUpload) {
-        val bytes = JSONObject().put("version", 2).put("revision", pending.revision).put("partBytes", pending.partBytes)
+        val bytes = JSONObject().put("version", 3).put("revision", pending.revision).put("partBytes", pending.partBytes)
             .put("archiveBytes", pending.archiveBytes).put("archiveSha256", pending.archiveSha256)
             .put("contentDigest", pending.contentDigest).put("completedParts", pending.completedParts)
-            .put("coverUploaded", pending.coverUploaded).put("assets", JSONArray(pending.assets.map {
+            .put("coverUploaded", pending.coverUploaded).put("baseManifestCaptured", pending.baseManifestCaptured)
+            .put("baseManifestEtag", pending.baseManifestEtag).put("assets", JSONArray(pending.assets.map {
                 JSONObject().put("name", it.name).put("bytes", it.bytes).put("sha256", it.sha256)
             })).toString().toByteArray(Charsets.UTF_8)
         require(bytes.size <= CLOUD_METADATA_LIMIT) { "图书断点记录过大" }

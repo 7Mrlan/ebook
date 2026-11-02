@@ -507,6 +507,7 @@ object FoliateEngine {
                 .put("locations", JSONObject().put("progression", progression))
                 .put("text", JSONObject()
                     .put("highlight", text)
+                    .put("sourceHighlight", json.optString("sourceText", text))
                     .put("before", json.optString("before"))
                     .put("after", json.optString("after")))
             return ReaderAnchor.Publication(locator.toString(), originalSha256)
@@ -746,6 +747,51 @@ object FoliateEngine {
             if (!ready.isCompleted) ready.completeExceptionally(error)
         }
 
+        override suspend fun isIdle(): Boolean = withTimeoutOrNull(2_000) {
+            withContext(Dispatchers.Main.immediate) {
+                suspendCancellableCoroutine<Boolean> { continuation ->
+                    if (closed || !active) { continuation.resume(false) { _, _, _ -> }; return@suspendCancellableCoroutine }
+                    webView.evaluateJavascript("window.eread?.isIdle() === true") { value ->
+                        if (continuation.isActive) continuation.resume(value == "true") { _, _, _ -> }
+                    }
+                }
+            }
+        } ?: false
+
+        override suspend fun sourceAnchor(anchor: ReaderAnchor): ReaderAnchor {
+            val publication = anchor as? ReaderAnchor.Publication ?: return anchor
+            if (publication.originalSha256 != originalSha256) return anchor
+            val locator = JSONObject(publication.locator)
+            val index = locator.optInt("index", -1)
+            if (index !in archive.spine.indices || locator.optString("cfi").isBlank()) return anchor
+            ready.await()
+            val json = withTimeoutOrNull(5_000) { withContext(Dispatchers.Main.immediate) {
+                suspendCancellableCoroutine<String> { continuation ->
+                    if (closed || !active) { continuation.cancel(); return@suspendCancellableCoroutine }
+                    webView.evaluateJavascript("window.eread.sourceAnchor(${locator})") { value ->
+                        if (continuation.isActive) continuation.resume(value) { _, _, _ -> }
+                    }
+                }
+            } }
+            if (json == null || json == "null" || json.isBlank()) return anchor
+            val point = JSONObject(json)
+            val source = withContext(Dispatchers.IO) { archive.text(index) }
+            var hash = 0; var hash2 = 0x811c9dc5.toInt(); var length = 0; var offset = -1
+            source.forEachIndexed { position, char -> if (!char.isWhitespace()) {
+                if (length == point.optInt("start", -1)) offset = position
+                hash = 31 * hash + char.code; hash2 = (hash2 xor char.code) * 0x01000193; length++
+            } }
+            if (offset < 0 || length != point.optInt("length") || hash != point.optInt("hash") || hash2 != point.optInt("hash2")) return anchor
+            val end = minOf(source.length, offset + 32).let { if (it < source.length && source[it].isLowSurrogate()) it + 1 else it }
+            val sourceHighlight = locator.optJSONObject("text")?.optString("sourceHighlight")?.takeIf { it.isNotEmpty() }
+            locator.put("text", JSONObject().put("highlight", source.substring(offset, end))
+                .put("sourceStart", offset).put("sourceEnd", end)
+                .put("before", source.substring(maxOf(0, offset - 40), offset))
+                .put("after", source.substring(end, minOf(source.length, end + 40))))
+            sourceHighlight?.let { locator.getJSONObject("text").put("sourceHighlight", it) }
+            return ReaderAnchor.Publication(locator.toString(), originalSha256)
+        }
+
         override suspend fun selection(): ReaderSelection? = lastSelection
 
         private fun emitSelection() {
@@ -757,6 +803,8 @@ object FoliateEngine {
             val array = JSONArray()
             decorations.forEach { decoration ->
                 val anchor = decoration.anchor as? ReaderAnchor.Publication ?: return@forEach
+                if (anchor.originalSha256 != originalSha256 &&
+                    (anchor.originalSha256 != null || source.parentFile?.parentFile?.name == "revisions")) return@forEach
                 val locator = runCatching { JSONObject(anchor.locator) }.getOrNull() ?: return@forEach
                 val text = locator.optJSONObject("text") ?: JSONObject()
                 array.put(JSONObject()

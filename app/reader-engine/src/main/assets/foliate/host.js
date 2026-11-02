@@ -7,6 +7,7 @@ import { PagedTouchController } from './paged-touch.js'
 import { applyReaderColors } from './reader-colors.js'
 import { applyReaderTracking } from './reader-prose.js'
 
+let manualContact = false, lastManualMotion = 0
 const bridge = window.EreadBridge
 const send = (type, payload) => {
   try { bridge?.post(type, JSON.stringify(payload ?? {})) } catch (_) { /* 宿主已销毁 */ }
@@ -325,6 +326,27 @@ function pruneFixedInputs() {
   for (const [doc, controller] of fixedInputs) if (!current.has(doc)) { controller.destroy(); fixedInputs.delete(doc) }
 }
 
+// Equal-length display conversion retains original node slices. Editing never writes display text.
+function originalRangeText(doc, range) {
+  const originals = new Map()
+  for (const group of sourceTextByDocument.get(doc) ?? []) {
+    let offset = 0
+    for (const node of group.nodes) {
+      originals.set(node, group.source.slice(offset, offset + node.nodeValue.length))
+      offset += node.nodeValue.length
+    }
+  }
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+  let result = '', node
+  while ((node = walker.nextNode())) {
+    if (node.parentElement?.closest('script,style,[data-eread-generated],#eread-overlays') || !range.intersectsNode(node)) continue
+    const start = node === range.startContainer ? range.startOffset : 0
+    const end = node === range.endContainer ? range.endOffset : node.nodeValue.length
+    result += (originals.get(node) ?? node.nodeValue).slice(start, end)
+  }
+  return result
+}
+
 function attach(doc, index) {
   if (!doc || attached.has(doc)) return
   attached.add(doc)
@@ -359,6 +381,9 @@ function attach(doc, index) {
     })
   }, true)
 
+  doc.addEventListener('touchstart', () => { manualContact = true; lastManualMotion = performance.now() }, { passive: true })
+  for (const name of ['touchend', 'touchcancel']) doc.addEventListener(name, () => { manualContact = false; lastManualMotion = performance.now() }, { passive: true })
+  doc.addEventListener('scroll', () => { lastManualMotion = performance.now() }, { passive: true, capture: true })
   doc.addEventListener('selectionchange', () => {
     const selection = doc.getSelection?.()
     if (!selection || selection.isCollapsed) return
@@ -380,7 +405,7 @@ function attach(doc, index) {
       post.setStart(range.endContainer, range.endOffset)
       after = post.toString().slice(0, 40)
     } catch (_) { /* 跨节点选区偶发，缺上下文不影响本次标注 */ }
-    send('selection', { text, cfi, index, before, after })
+    send('selection', { text, cfi, index, before, after, sourceText: originalRangeText(doc, range) })
   })
 }
 
@@ -592,6 +617,7 @@ function locationPayload() {
   }
 }
 view.addEventListener('relocate', () => {
+  if (!pendingOperation) lastManualMotion = performance.now()
   if (working || pendingOperation || closed || parked) return
   const payload = locationPayload()
   prefetchAround(payload.index)
@@ -761,6 +787,30 @@ async function drain() {
 
 // ---- Host API -------------------------------------------------------------
 window.eread = {
+  isIdle() {
+    return !closed && !parked && !pendingOperation && !manualContact && performance.now() - lastManualMotion > 1200 && view.renderer?.canRetain === true
+  },
+  sourceAnchor(locator) {
+    if (!locator.cfi) return null
+    const resolved = view.resolveCFI(locator.cfi)
+    const contents = view.renderer.getContents?.() ?? []
+    const doc = contents.find(item => item.index === resolved.index)?.doc
+    if (!doc || typeof resolved.anchor !== 'function') return null
+    const range = resolved.anchor(doc)
+    const pre = doc.createRange()
+    pre.selectNodeContents(doc.body)
+    pre.setEnd(range.startContainer, range.startOffset)
+    const full = doc.createRange(); full.selectNodeContents(doc.body)
+    const compact = value => value.replace(/[\s\u001c-\u001f]/gu, '')
+    const source = compact(originalRangeText(doc, full))
+    const start = compact(originalRangeText(doc, pre)).length
+    let hash = 0, hash2 = 0x811c9dc5 | 0
+    for (let i = 0; i < source.length; i++) {
+      hash = (Math.imul(hash, 31) + source.charCodeAt(i)) | 0
+      hash2 = Math.imul(hash2 ^ source.charCodeAt(i), 0x01000193)
+    }
+    return { start, length: source.length, hash, hash2 }
+  },
   execute(json) {
     const operation = JSON.parse(json)
     if (closed || (parked && operation.kind !== 'resume') || operation.id <= latestId) {

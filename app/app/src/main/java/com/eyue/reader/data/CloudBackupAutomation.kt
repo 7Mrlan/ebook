@@ -30,6 +30,7 @@ import com.eyue.reader.MainActivity
 import com.eyue.reader.data.cloud.CloudBackupService
 import com.eyue.reader.data.cloud.CloudOperationProgress
 import com.eyue.reader.data.cloud.CloudHttpException
+import com.eyue.reader.data.cloud.CloudManifestConflictException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -39,6 +40,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.channels.awaitClose
@@ -126,7 +128,8 @@ internal fun cloudDirtyBookIds(repository: LibraryRepository, state: LibraryStat
 
 internal object CloudBackupAutomation {
     private const val PERIODIC = "eread-cloud-periodic"
-    private const val CHANGE = "eread-cloud-change"
+    internal const val CHANGE = "eread-cloud-change"
+    private const val CONTENT_TRIGGER = "luoshu-cloud-content-trigger"
     private const val MANUAL = "eread-cloud-upload"
     private const val BOOK_TAG = "eread-cloud-book:"
     internal const val KEY_BOOK = "book"
@@ -136,6 +139,7 @@ internal object CloudBackupAutomation {
     internal const val KEY_FRACTION = "fraction"
     internal const val KEY_ERROR = "error"
     internal const val KEY_CONFLICT = "conflict"
+    internal const val KEY_MANIFEST_CONFLICT = "manifest_conflict"
     internal fun automaticConstraints(allowMetered: Boolean): Constraints = Constraints.Builder()
         .setRequiredNetworkType(if (allowMetered) NetworkType.CONNECTED else NetworkType.UNMETERED).build()
 
@@ -147,6 +151,7 @@ internal object CloudBackupAutomation {
         if (!enabled) {
             manager.cancelUniqueWork(PERIODIC)
             manager.cancelUniqueWork(CHANGE)
+            manager.cancelUniqueWork(CONTENT_TRIGGER)
         } else {
             if (changed) manager.cancelUniqueWork(CHANGE)
             manager.enqueueUniquePeriodicWork(PERIODIC,
@@ -160,6 +165,15 @@ internal object CloudBackupAutomation {
         if (!configured || cloudBackupBooks(state).isEmpty()) return
         WorkManager.getInstance(context).enqueueUniqueWork(CHANGE, ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<CloudBackupWorker>().setInitialDelay(20, TimeUnit.SECONDS)
+                .setConstraints(automaticConstraints(state.cloudAutoBackupMetered)).build())
+    }
+
+    /** Only content commits use the trailing trigger. Replacing this small task never cancels an upload. */
+    fun contentChanged(context: Context, state: LibraryState, configured: Boolean) {
+        if (!configured || cloudBackupBooks(state).isEmpty()) return
+        WorkManager.getInstance(context).enqueueUniqueWork(CONTENT_TRIGGER, ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<CloudContentChangeWorker>().setInitialDelay(20, TimeUnit.SECONDS)
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
                 .setConstraints(automaticConstraints(state.cloudAutoBackupMetered)).build())
     }
 
@@ -268,7 +282,10 @@ class CloudBackupWorker(context: Context, parameters: WorkerParameters) : Corout
             val sourceUnavailable = generateSequence<Throwable>(error) { it.cause }
                 .any { it is java.io.FileNotFoundException || it is SecurityException }
             val retryable = !sourceUnavailable && if (error is CloudHttpException) error.retryable else error is IOException
-            if (retryable && runAttemptCount < 5) {
+            if (error is CloudManifestConflictException) {
+                Result.failure(workDataOf(CloudBackupAutomation.KEY_ERROR to message.take(600),
+                    CloudBackupAutomation.KEY_MANIFEST_CONFLICT to true))
+            } else if (retryable && runAttemptCount < 5) {
                 if (manualBookId != null) setProgress(progressData("网络中断，等待重试", null))
                 Result.retry()
             } else Result.failure(workDataOf(CloudBackupAutomation.KEY_ERROR to message.take(600),
@@ -280,6 +297,12 @@ class CloudBackupWorker(context: Context, parameters: WorkerParameters) : Corout
         history: CloudBackupHistory, account: String, bookId: String) {
         fun currentBook(state: LibraryState): Book? =
             (if (manualBookId == null) cloudBackupBooks(state) else state.books.filterNot { it.cloudOnly }).find { it.id == bookId }
+        if (service.hasPendingManifestConflict(bookId)) {
+            val message = "云端书籍记录已被其他设备更改。本次上传已暂停；请在手动上传入口确认丢弃本地待上传内容后再重新上传"
+            if (manualBookId != null) throw CloudManifestConflictException(message)
+            history.error(message)
+            return
+        }
         while (true) {
             currentCoroutineContext().ensureActive()
             val initial = cloudBackupHistoryState(repository.load()) { history.backupAt(account, it) }
@@ -338,5 +361,25 @@ class CloudBackupWorker(context: Context, parameters: WorkerParameters) : Corout
             }
             if (completed) return
         }
+    }
+}
+
+/** A bounded trailing edge closes KEEP's running-to-finished race without appending an upload chain. */
+class CloudContentChangeWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (!ConsentStore(applicationContext).isAccepted()) return@withContext Result.retry()
+        try {
+        val state = LibraryRepository(applicationContext).load()
+        if (cloudBackupBooks(state).isEmpty() || !CloudBackupService(applicationContext).configured()) return@withContext Result.success()
+        val manager = WorkManager.getInstance(applicationContext)
+        if (manager.getWorkInfosForUniqueWorkFlow(CloudBackupAutomation.CHANGE).first().any { !it.state.isFinished })
+            return@withContext Result.retry()
+        manager.enqueueUniqueWork(CloudBackupAutomation.CHANGE, ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<CloudBackupWorker>()
+                .setConstraints(CloudBackupAutomation.automaticConstraints(state.cloudAutoBackupMetered)).build()).await()
+        Result.success()
+        } catch (cancelled: CancellationException) { throw cancelled }
+          catch (_: IOException) { Result.retry() }
+          catch (failure: Exception) { Result.failure(workDataOf(CloudBackupAutomation.KEY_ERROR to (failure.message ?: "无法安排正文同步"))) }
     }
 }

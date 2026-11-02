@@ -18,7 +18,10 @@ internal class EbookSourceWriteback private constructor(
     private val context: Context,
     private val source: String,
     private val backup: File,
-    private val prepared: File
+    private val prepared: File,
+    private val mirror: File?,
+    private val mirrorBackup: File?,
+    val sourceSha256: String
 ) {
     private var committed = false
     var recoveryRequired = false
@@ -31,40 +34,87 @@ internal class EbookSourceWriteback private constructor(
         require(openDocumentStream(context, source).use { input ->
             hash(input) { copied -> progress.report("检查源文件", .15f * copied / backup.length().coerceAtLeast(1)) }
         } == originalHash) { "源文件在编辑期间发生变化，修改未保存，请重新导入" }
+        val mirrorBaseHash = mirrorBackup?.let(::fileHash)
+        require(mirror == null || fileHash(mirror) == mirrorBaseHash) { "内部原件副本在编辑期间发生变化，修改未保存" }
         try {
             progress.report("写入源文件", .15f)
             replace(prepared) { copied -> progress.report("写入源文件", .15f + .65f * copied / prepared.length().coerceAtLeast(1)) }
             progress.report("校验保存结果", .8f)
-            val expectedHash = fileHash(prepared)
+            val expectedHash = sourceSha256
             check(openDocumentStream(context, source).use { input ->
                 hash(input) { copied -> progress.report("校验保存结果", .8f + .19f * copied / prepared.length().coerceAtLeast(1)) }
             } == expectedHash) { "源文件写入校验失败" }
+            mirror?.let { target ->
+                require(fileHash(target) == mirrorBaseHash) { "内部原件副本在外部写入期间发生变化，修改未保存" }
+                replaceMirror(prepared, target)
+                check(fileHash(target) == expectedHash) { "内部原件副本写入校验失败" }
+            }
+            check(documentHash(context, source) == expectedHash) { "外部原件在镜像更新期间发生变化，修改未保存" }
             committed = true
         } catch (error: Exception) {
-            restoreBackup()
+            try { restoreTargets(originalHash, mirrorBaseHash) }
+            catch (restoreError: Exception) {
+                recoveryRequired = true
+                error.addSuppressed(restoreError)
+            }
             throw error
         }
         progress.report("保存完成", 1f)
     }
 
     fun rollback() {
-        if (committed) {
-            restoreBackup()
-            committed = false
-        }
+        if (!committed && !recoveryRequired) return
+        restoreTargets(fileHash(backup), mirrorBackup?.let(::fileHash))
+        committed = false
     }
 
-    private fun restoreBackup() {
+    private fun restoreTargets(baseHash: String, mirrorBaseHash: String?) {
+        var first: Exception? = null
         try {
-            replace(backup)
-            check(documentHash(context, source) == fileHash(backup)) { "原文件恢复校验失败" }
+            when (documentHash(context, source)) {
+                baseHash -> Unit
+                sourceSha256 -> {
+                    replace(backup)
+                    check(documentHash(context, source) == baseHash) { "原文件恢复校验失败" }
+                }
+                else -> error("外部原件已出现其他版本；保留事务备份")
+            }
+        } catch (error: Exception) { first = error }
+        if (mirror != null && mirrorBackup != null && mirrorBaseHash != null) try {
+            when (fileHash(mirror)) {
+                mirrorBaseHash -> Unit
+                sourceSha256 -> {
+                    replaceMirror(mirrorBackup, mirror)
+                    check(fileHash(mirror) == mirrorBaseHash) { "内部原件副本恢复校验失败" }
+                }
+                else -> error("内部原件副本已出现其他版本；保留事务备份")
+            }
         } catch (error: Exception) {
+            if (first == null) first = error else first.addSuppressed(error)
+        }
+        if (first != null) {
             recoveryRequired = true
-            throw IOException("无法恢复原文件，原文件暂存于 ${backup.absolutePath}", error)
+            throw IOException("无法完整恢复原件或内部副本；备份保留", first)
         }
     }
 
-    fun finish() { backup.delete(); prepared.delete() }
+    fun finish() {
+        if (backup.exists() && !backup.delete()) throw IOException("无法清理原件备份")
+        if (mirrorBackup?.exists() == true && !mirrorBackup.delete()) throw IOException("无法清理内部原件备份")
+        prepared.delete()
+    }
+
+    private fun replaceMirror(sourceFile: File, target: File) {
+        val parent = target.absoluteFile.parentFile ?: throw IOException("内部原件目录不存在")
+        val staging = File.createTempFile(".luoshu-mirror-", ".tmp", parent)
+        try {
+            sourceFile.inputStream().use { input -> staging.outputStream().use { input.copyTo(it) } }
+            try { Files.move(staging.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
+            catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(staging.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally { staging.delete() }
+    }
 
     private fun replace(file: File, onCopied: (Long) -> Unit = {}) {
         documentFile(source)?.let { target ->
@@ -78,14 +128,20 @@ internal class EbookSourceWriteback private constructor(
             } finally { staging.delete() }
             return
         }
-        context.contentResolver.openOutputStream(Uri.parse(source), "rwt")?.use { output ->
-            file.inputStream().use { copy(it, output, onCopied = onCopied) }
-        } ?: throw IOException("无法打开源文件进行写入")
+        try {
+            context.contentResolver.openOutputStream(Uri.parse(source), "rwt")?.use { output ->
+                file.inputStream().use { copy(it, output, onCopied = onCopied) }
+            } ?: throw SourceWritePermissionRequiredException(source)
+        } catch (_: SecurityException) { throw SourceWritePermissionRequiredException(source) }
+          catch (_: java.io.FileNotFoundException) { throw SourceWritePermissionRequiredException(source) }
     }
 
     companion object {
-        fun source(book: Book): String = (if (book.sourceLinked) book.sourceUri ?: book.sourcePath else book.sourcePath ?: book.sourceUri)
+        /** The URI is the user's external original; sourcePath remains the separately owned private mirror. */
+        fun source(book: Book): String = (book.sourceUri ?: book.sourcePath)
             ?: throw IOException("原文件不存在，请重新选择")
+
+        fun sha256(file: File): String = fileHash(file)
 
         fun requireWritable(context: Context, source: String) {
             try {
@@ -115,22 +171,48 @@ internal class EbookSourceWriteback private constructor(
             val source = source(before)
             requireWritable(context, source)
             val backup = File(directory, "original.${before.format.name.lowercase()}")
+            val privateMirror = before.sourcePath?.let { path ->
+                val file = documentFile(path)?.canonicalFile ?: File(path).canonicalFile
+                require(file.isFile) { "内部原件副本不存在，无法安全保存" }
+                val externalFile = documentFile(source)?.canonicalFile
+                file.takeIf { it != externalFile }
+            }
+            val mirrorBackup = privateMirror?.let { File(directory, "internal-original.${before.format.name.lowercase()}") }
             val sourceBytes = documentFile(source)?.length() ?: 0L
             openDocumentStream(context, source).use { input -> backup.outputStream().use { output ->
                 copy(input, output, checkActive) { copied ->
                     if (sourceBytes > 0) progress.report("读取原文件", .1f * copied / sourceBytes)
                 }
             } }
+            val externalBaseHash = fileHash(backup)
+            if (before.sourceSha256 != null) require(externalBaseHash.equals(before.sourceSha256, ignoreCase = true)) {
+                "外部原件与书籍校验基线不同，修改未保存，请重新导入"
+            }
+            privateMirror?.inputStream()?.use { input ->
+                requireNotNull(mirrorBackup).outputStream().use { output -> copy(input, output, checkActive) }
+            }
+            if (privateMirror != null) {
+                val mirrorBaseHash = fileHash(requireNotNull(mirrorBackup))
+                if (before.sourceSha256 == null) require(externalBaseHash == mirrorBaseHash) {
+                    "内部原件副本与外部原件不同，修改未保存"
+                }
+            }
             progress.report("读取原文件", .1f)
             val prepared = File(directory, "prepared.${before.format.name.lowercase()}")
-            when (before.format) {
-                BookFormat.TXT -> txt(prepared, edited, progress, checkActive)
-                BookFormat.EPUB -> epub(backup, prepared, before, edited, progress, checkActive)
-                BookFormat.MOBI -> mobi(backup, prepared, before, edited, progress, checkActive)
-                else -> error("不支持覆盖此格式")
+            try {
+                when (before.format) {
+                    BookFormat.TXT -> txt(prepared, edited, progress, checkActive)
+                    BookFormat.EPUB -> epub(backup, prepared, before, edited, progress, checkActive)
+                    BookFormat.MOBI -> mobi(backup, prepared, before, edited, progress, checkActive)
+                    else -> error("不支持覆盖此格式")
+                }
+            } catch (error: Throwable) {
+                prepared.delete()
+                mirrorBackup?.delete()
+                throw error
             }
             progress.report("文件准备完成", 1f)
-            return EbookSourceWriteback(context, source, backup, prepared)
+            return EbookSourceWriteback(context, source, backup, prepared, privateMirror, mirrorBackup, fileHash(prepared))
         }
 
         private fun txt(destination: File, edited: Book, progress: Progress, checkActive: () -> Unit) {
@@ -144,9 +226,9 @@ internal class EbookSourceWriteback private constructor(
             } }
             checkActive()
             progress.report("校验 TXT 正文", .8f)
-            val expected = text.readText(Charsets.UTF_8)
+            val expected = TxtSourceEdit.decodeSourceText(text.readBytes())
             checkActive()
-            check(destination.readText(Charsets.UTF_8) == expected && fileHash(destination) == fileHash(text)) {
+            check(TxtSourceEdit.decodeSourceText(destination.readBytes()) == expected && fileHash(destination) == fileHash(text)) {
                 "TXT 正文校验失败，原文件未修改"
             }
         }

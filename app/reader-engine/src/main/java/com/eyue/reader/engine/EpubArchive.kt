@@ -158,9 +158,7 @@ internal class EpubArchive(file: File) : Closeable {
         if (item.mediaType != "application/xhtml+xml" && item.mediaType != "text/html") return ""
         val html = readText(item.path) ?: throw ReaderEngineException(
             ReaderEngineException.Kind.CORRUPT, "EPUB 章节资源缺失：${item.href}")
-        val document = Jsoup.parse(html, item.path, Parser.htmlParser())
-        document.select("script,style,head,title").remove()
-        return document.body().wholeText().trim()
+        return PublicationTextPatch.text(html)
     }
     fun cover(): Bitmap? = structure.coverPath?.let { read(it) }?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
     fun read(path: String): ByteArray? = synchronized(zip) { zip.getEntry(path)?.let { zip.getInputStream(it).use { input -> input.readBytes() } } }

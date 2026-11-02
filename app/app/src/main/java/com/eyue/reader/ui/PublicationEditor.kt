@@ -1,0 +1,163 @@
+package com.eyue.reader.ui
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.eyue.reader.data.*
+import com.eyue.reader.engine.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import org.json.JSONObject
+import java.util.UUID
+
+/** The field always contains original source text, never the reader's Chinese display conversion. */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+@Composable
+internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publication, match: ReaderSearchMatch? = null,
+    onSave: suspend (String, String?) -> Unit, onDismiss: () -> Unit, initialReplacement: String? = null) {
+    val book = remember(currentBook.id, anchor) { currentBook }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember(book.id) { ReaderEditDraftStore(context) }
+    val href = remember(anchor) { JSONObject(anchor.locator).getString("href").substringBefore('#') }
+    var original by remember { mutableStateOf<String?>(null) }
+    var draftId by remember { mutableStateOf(UUID.randomUUID().toString()) }
+    var value by remember { mutableStateOf(TextFieldValue()) }
+    var from by remember { mutableIntStateOf(0) }
+    var until by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var ready by remember { mutableStateOf(false) }
+    var autosaveJob by remember { mutableStateOf<Job?>(null) }
+    var autosaveRevision by remember { mutableIntStateOf(0) }
+    var recoverable by remember { mutableStateOf<ReaderEditDraft?>(null) }
+    var writePermissionRequired by remember { mutableStateOf(false) }
+    var sourceOverride by remember { mutableStateOf<String?>(null) }
+    suspend fun persist() {
+        if (recoverable != null) return
+        val source = original ?: return
+        val text = value.text; val start = from; val end = until; val id = draftId
+        withContext(Dispatchers.IO) {
+            val target = source.substring(0, start) + text + source.substring(end)
+            if (target == source) store.delete(book.id, id)
+            else store.save(ReaderEditDraft(id, book.id, requireNotNull(book.sourceSha256), book.contentVersion.toLong(), href,
+                source, target, JSONObject(anchor.encode()).put("editorRange", JSONObject().put("start", start).put("end", end)).toString(), System.currentTimeMillis()))
+        }
+    }
+    fun save() { scope.launch {
+        saving = true; error = null
+        try { autosaveJob?.cancelAndJoin(); persist(); onSave(draftId, sourceOverride); onDismiss() }
+        catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            writePermissionRequired = failure is SourceWritePermissionRequiredException
+            error = failure.message ?: "保存失败，草稿已保留"
+        } finally { saving = false }
+    } }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) { context.contentResolver.takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+                sourceOverride = uri.toString(); writePermissionRequired = false; save()
+            } catch (failure: Exception) { error = failure.message ?: "未获得原件写入权限" }
+        }
+    }
+    LaunchedEffect(book.id, book.contentVersion, href) {
+        try {
+            val resource = withContext(Dispatchers.IO) { EpubTextEditor.read(prepareReaderSource(context, book), href) }
+            original = resource.text
+            val quote = JSONObject(anchor.locator).optJSONObject("text")
+            val selected = match?.text ?: quote?.optString("sourceHighlight", quote.optString("highlight")).orEmpty()
+            val proposed = match?.excerptStart ?: quote?.optInt("sourceStart", -1) ?: -1
+            val start = if (selected.isEmpty()) 0 else if (proposed >= 0 && resource.text.startsWith(selected, proposed)) proposed
+                else resource.text.indexOf(selected).takeIf { it >= 0 && resource.text.indexOf(selected, it + 1) < 0 }
+                    ?: error("选区无法唯一对应原文，请改用搜索编辑或章节编辑")
+            from = start
+            until = if (selected.isEmpty()) resource.text.length else start + selected.length
+            require(until - from <= 100_000) { "此章过长，请搜索或选择较短段落编辑" }
+            value = TextFieldValue(initialReplacement ?: resource.text.substring(from, until), TextRange(0))
+            recoverable = withContext(Dispatchers.IO) { store.load(book.id).lastOrNull { it.resourceHref == href } }
+            ready = true
+        } catch (failure: Exception) { if (failure is CancellationException) throw failure; error = failure.message }
+    }
+    LaunchedEffect(ready, from, until, recoverable, saving, autosaveRevision) {
+        autosaveJob = currentCoroutineContext()[Job]
+        if (ready && recoverable == null && !saving) snapshotFlow { value.text }.distinctUntilChanged().debounce(500).collect {
+            try { persist() } catch (failure: Exception) { if (failure is CancellationException) throw failure; error = "草稿保存失败：${failure.message}" }
+        }
+    }
+    fun closeKeepingDraft() { if (!saving) scope.launch {
+        try { autosaveJob?.cancelAndJoin(); persist(); onDismiss() } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            error = "草稿保存失败：${failure.message}"
+            autosaveRevision++
+        }
+    } }
+    Dialog(onDismissRequest = ::closeKeepingDraft, properties = DialogProperties(usePlatformDefaultWidth = false,
+        dismissOnBackPress = !saving, dismissOnClickOutside = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxSize().imePadding().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = ::closeKeepingDraft, enabled = !saving) { Text("返回") }
+                    TextButton(onClick = ::save, enabled = ready && !saving && recoverable == null && original?.let { value.text != it.substring(from, until) } == true) { Text("保存原件") }
+                }
+                Text("编辑原文", style = MaterialTheme.typography.titleLarge)
+                Text("输入只保存草稿；保存原件后更新阅读与同步。", style = MaterialTheme.typography.bodySmall)
+                recoverable?.let { pending ->
+                    Text("发现本资源的未完成草稿")
+                    Row {
+                        TextButton(onClick = {
+                            if (pending.baseSha256 != book.sourceSha256 || pending.contentVersion != book.contentVersion.toLong() || pending.expectedText != original)
+                                error = "草稿属于旧版本，已保留，请核对后编辑"
+                            else scope.launch { try {
+                                val range = withContext(Dispatchers.Default) {
+                                    val savedRange = JSONObject(pending.anchorJson).optJSONObject("editorRange")
+                                    var start = savedRange?.optInt("start", -1) ?: -1
+                                    var end = savedRange?.optInt("end", -1) ?: -1
+                                    if (start !in 0..pending.expectedText.length || end !in start..pending.expectedText.length) {
+                                        start = 0
+                                        while (start < minOf(pending.expectedText.length, pending.replacementText.length) && pending.expectedText[start] == pending.replacementText[start]) start++
+                                        end = pending.expectedText.length
+                                        var nextEnd = pending.replacementText.length
+                                        while (end > start && nextEnd > start && pending.expectedText[end - 1] == pending.replacementText[nextEnd - 1]) { end--; nextEnd-- }
+                                    }
+                                    val nextEnd = pending.replacementText.length - pending.expectedText.length + end
+                                    require(nextEnd in start..pending.replacementText.length && nextEnd - start <= 100_000) { "草稿修改范围过大，请缩小后编辑" }
+                                    require(pending.replacementText.startsWith(pending.expectedText.substring(0, start)) &&
+                                        pending.replacementText.endsWith(pending.expectedText.substring(end))) { "草稿范围不一致，原稿保留" }
+                                    Triple(start, end, pending.replacementText.substring(start, nextEnd))
+                                }
+                                draftId = pending.id; from = range.first; until = range.second
+                                value = TextFieldValue(range.third); recoverable = null
+                            } catch (failure: Exception) {
+                                if (failure is CancellationException) throw failure
+                                error = failure.message ?: "草稿恢复失败，原稿保留"
+                            } }
+                        }) { Text("恢复草稿") }
+                        TextButton(onClick = { scope.launch {
+                            try { withContext(Dispatchers.IO) { store.delete(book.id, pending.id) }; recoverable = null }
+                            catch (failure: Exception) { if (failure is CancellationException) throw failure; error = failure.message }
+                        } }) { Text("丢弃此草稿") }
+                    }
+                }
+                if (saving) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("正在验证并保存，请稍候") }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (writePermissionRequired) TextButton(onClick = { permission.launch(arrayOf("application/epub+zip", "application/zip")) }) { Text("选择同一本原件并授权写入") }
+                if (ready) OutlinedTextField(value, { value = it }, Modifier.weight(1f).fillMaxWidth(),
+                    enabled = !saving && recoverable == null, label = { Text("原文内容") })
+                else if (error == null) CircularProgressIndicator()
+            }
+        }
+    }
+}

@@ -98,6 +98,9 @@ interface ReaderSession : AutoCloseable {
      * the position index is still building (or when the engine has no such index).
      */
     fun progressEntry(progression: Double): Int? = null
+    /** Capture exact original text at a live CFI only on an explicit edit/bookmark action. */
+    suspend fun sourceAnchor(anchor: ReaderAnchor): ReaderAnchor = anchor
+    suspend fun isIdle(): Boolean = rendering?.value?.phase == ReaderRenderState.Phase.READY
     suspend fun selection(): ReaderSelection?
     fun decorate(decorations: List<ReaderDecoration>)
     suspend fun search(query: String, limit: Int = 200): List<ReaderSearchMatch>

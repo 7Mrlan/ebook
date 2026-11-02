@@ -44,6 +44,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     onReplaceMatch: ((ReaderSearchResult, String, String) -> Unit)? = null,
     textEditBusy: Boolean = false, resumeSearch: ReaderSearchDraft? = null, onSearchClosed: () -> Unit = {},
     onContentReady: () -> Unit = {}, preparingBehindLibrary: Boolean = false,
+    onSavePublication: (suspend (String, String?) -> Unit)? = null,
+    onReloadPublication: (suspend (String, Boolean, suspend () -> Boolean) -> Unit)? = null,
 ) {
     ReaderWindowPolicy(settings)
     val context = LocalContext.current
@@ -74,6 +76,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     var panel by remember(book.id) { mutableStateOf<String?>(if (resumeSearch != null) "search" else null) }
     var chrome by remember(book.id) { mutableStateOf(false) }
     val latestOnAnchor by rememberUpdatedState(onAnchor)
+    val latestSourceSha by rememberUpdatedState(book.sourceSha256)
     val latestAnnotations by rememberUpdatedState(annotations)
     val snack = remember { SnackbarHostState() }
     fun report(error: Throwable) { if (error !is CancellationException) scope.launch { snack.showSnackbar(error.message ?: "操作失败，数据已保留") } }
@@ -86,9 +89,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val source = book.renditionPath ?: book.sourcePath ?: book.sourceUri.orEmpty()
     val fontCatalogueKey = readerWebFontCatalogue(settings)
     val identity = "${book.id}:${book.contentVersion}:$source:${fontCatalogueKey.hashCode()}:$openRevision"
-    var sessionRef by remember(identity) { mutableStateOf<ReaderSession?>(null) }
+    var sessionRef by remember(book.id) { mutableStateOf<ReaderSession?>(null) }
     val rendering = sessionRef?.rendering?.collectAsState()?.value
-    var anchor by remember(identity) { mutableStateOf<ReaderAnchor?>(null) }
+    var anchor by remember(book.id) { mutableStateOf<ReaderAnchor?>(null) }
     val fontSelection = rememberReaderFontSelection(settings, onSettings, book.id, prepareNative = false)
     val speechFactory = LocalReaderSpeechFactory.current
     val speech = remember(book.id, speechFactory) { speechFactory(context) }
@@ -171,10 +174,30 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
+    var unresolvedAnnotation by remember(book.id) { mutableStateOf<Annotation?>(null) }
     var annotationQuery by remember(book.id) { mutableStateOf("") }
     var annotationFilter by remember(book.id) { mutableStateOf<AnnotationKind?>(null) }
     var note by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<ReaderSelection?>(null) }
+    var editingAnchor by remember(book.id) { mutableStateOf<ReaderAnchor.Publication?>(null) }
+    var editingMatch by remember(book.id) { mutableStateOf<ReaderSearchMatch?>(null) }
+    var editingReplacement by remember(book.id) { mutableStateOf<String?>(null) }
+    val editablePublication = book.format == BookFormat.EPUB && book.mode == LibraryMode.NOVEL && !book.cloudOnly &&
+        sessionRef?.metadata?.fixedLayout == false && onSavePublication != null && book.sourceSha256 != null &&
+        (sessionRef?.location?.value as? ReaderAnchor.Publication)?.originalSha256 == book.sourceSha256
+    fun openEditor(target: ReaderAnchor.Publication, hit: ReaderSearchMatch? = null, replacement: String? = null) {
+        stopSpeech()
+        operation {
+            val current = sessionRef ?: return@operation
+            current.location.value?.let { latestOnAnchor(current.sourceAnchor(it).encode()) }
+            editingMatch = hit; editingReplacement = replacement
+            val enriched = current.sourceAnchor(target) as? ReaderAnchor.Publication ?: target
+            val location = current.location.value?.let { current.sourceAnchor(it) }
+            val locator = JSONObject(enriched.locator)
+            location?.let { locator.put("editingReadingAnchor", JSONObject(it.encode())) }
+            editingAnchor = ReaderAnchor.Publication(locator.toString(), enriched.originalSha256)
+        }
+    }
     var annotationKind by remember { mutableStateOf(AnnotationKind.HIGHLIGHT) }
     var markColor by remember { mutableLongStateOf(ReaderMarkColors.first().second) }
     var preview by remember(identity) { mutableStateOf<ReaderInteraction.Image?>(null) }
@@ -207,17 +230,21 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val currentBookmarks = annotations.filter { it.bookId == book.id && it.kind == AnnotationKind.BOOKMARK &&
         it.readerAnchor?.let(ReaderAnchor::decode)?.let { saved -> when {
             anchor is ReaderAnchor.Pdf && saved is ReaderAnchor.Pdf -> saved.page == (anchor as ReaderAnchor.Pdf).page
-            anchor is ReaderAnchor.Publication && saved is ReaderAnchor.Publication -> saved.publicationHref() == anchor.publicationHref() &&
+            anchor is ReaderAnchor.Publication && saved is ReaderAnchor.Publication -> saved.originalSha256 == book.sourceSha256 && saved.publicationHref() == anchor.publicationHref() &&
                 kotlin.math.abs((session?.progress(saved) ?: -1f) - progress) < .0005f
             else -> saved == anchor
         } } == true }
     fun toggleBookmark() {
         if (currentBookmarks.isNotEmpty()) currentBookmarks.forEach { onDeleteAnnotation(it.id) }
         else {
-            val position = session?.location?.value ?: return
-            val (chapterIndex, pageIndex) = book.compatibleCoordinates(session, position)
-            onAddAnnotation(Annotation(bookId = book.id, chapterIndex = chapterIndex, pageIndex = pageIndex,
-                kind = AnnotationKind.BOOKMARK, readerAnchor = position.encode()))
+            val current = session ?: return
+            val position = current.location.value ?: return
+            operation {
+                val captured = current.sourceAnchor(position)
+                val (chapterIndex, pageIndex) = book.compatibleCoordinates(current, captured)
+                onAddAnnotation(Annotation(bookId = book.id, chapterIndex = chapterIndex, pageIndex = pageIndex,
+                    kind = AnnotationKind.BOOKMARK, readerAnchor = captured.encode()))
+            }
         }
     }
     // Toolbar clicks can arrive before the prior chapter ACK. Accumulate their intent rather
@@ -259,6 +286,40 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         selected = sessionRef?.selection()
         if (selected == null) snack.showSnackbar("长按正文选择内容后，可以高亮、批注或设置角色")
     } }
+    val sourceReload = rememberReaderSourceReloadDetection(book)
+    val sourceChange = sourceReload.result as? ReaderSourceReloadCheck.Changed
+    var reloadPrompt by remember(book.id) { mutableStateOf(false) }
+    var reloadDismissedSha by remember(book.id) { mutableStateOf<String?>(null) }
+    var reloadAttemptedSha by remember(book.id) { mutableStateOf<String?>(null) }
+    var reloading by remember(book.id) { mutableStateOf(false) }
+    val latestCanReload by rememberUpdatedState(editingAnchor == null && selected == null && !speechActive)
+    val latestReaderUiIdle by rememberUpdatedState(panel == null && !chrome)
+    fun applyExternalChange(approximate: Boolean) {
+        val changed = sourceChange ?: return
+        val reload = onReloadPublication ?: return
+        val current = sessionRef ?: return
+        operation {
+            reloading = true
+            try {
+                reload(changed.actualSha256, approximate) {
+                    latestCanReload && (approximate || latestReaderUiIdle) && sessionRef === current && current.isIdle()
+                }
+                reloadPrompt = false
+            } catch (failure: Exception) {
+                reloadPrompt = true
+                throw failure
+            } finally { reloading = false }
+        }
+    }
+    LaunchedEffect(sourceChange?.actualSha256, sourceReload.policy, panel, chrome, selected, editingAnchor, speechActive, textEditBusy) {
+        val changed = sourceChange ?: return@LaunchedEffect
+        if (sourceReload.policy == ReaderSourceReloadPolicy.ASK && reloadDismissedSha != changed.actualSha256 && editingAnchor == null) reloadPrompt = true
+        if (sourceReload.policy == ReaderSourceReloadPolicy.WHEN_IDLE && reloadAttemptedSha != changed.actualSha256 &&
+            panel == null && !chrome && selected == null && editingAnchor == null && !speechActive && !textEditBusy) {
+            delay(1500)
+            if (sessionRef?.isIdle() == true) { reloadAttemptedSha = changed.actualSha256; applyExternalChange(false) }
+        }
+    }
     Surface(Modifier.fillMaxSize(), color = background) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().testTag("reader_engine_body"), contentAlignment = Alignment.Center) {
@@ -278,7 +339,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         initialStyle, book.sourceSha256, readerWebFonts(context, settings))
                 }, onFailure = {
                     if (it is ReaderEngineException && it.kind == ReaderEngineException.Kind.PASSWORD) passwordNeeded = true
-                    else openFailed = true
+                    else { openFailed = true; report(it) }
                 },
                    placeholder = {
                        if (!preparingBehindLibrary) ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
@@ -290,6 +351,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     }
                     LaunchedEffect(current) {
                         current.location.collectLatest { position ->
+                            if (position is ReaderAnchor.Publication && position.originalSha256 != latestSourceSha) return@collectLatest
                             anchor = position
                             if (position != null) {
                                 if (navVeil && current.rendering == null) { delay(180); navVeil = false }
@@ -354,7 +416,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 // is honest blank paper, and showing that reads as a frozen white screen. Unlike the
                 // removed snapshot layer this cover is a real loading state: no bitmap, no disk IO,
                 // no stale page. Touch navigation starts only after the live rendition is ready.
-                var firstPainted by remember(identity) { mutableStateOf(false) }
+                var firstPainted by remember(book.id) { mutableStateOf(false) }
                 val latestContentReady by rememberUpdatedState(onContentReady)
                 LaunchedEffect(firstPainted, identity, onContentReady) {
                     // Errors release the library too, so retry/password/failure controls remain
@@ -402,6 +464,14 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 onPreview = { fraction -> previewEntry = sessionRef?.progressEntry(fraction.toDouble()) })
             ReaderNavVeil(if (rendering != null) rendering.phase == ReaderRenderState.Phase.UPDATING &&
                 rendering.operation != "next" && rendering.operation != "previous" && !rendering.contentPreserved else navVeil, background, foreground)
+            if (openFailed && sessionRef != null && rendering?.phase != ReaderRenderState.Phase.FAILED) {
+                Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding(), color = MaterialTheme.colorScheme.errorContainer) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("新版本未能打开，当前显示旧页面", Modifier.weight(1f).padding(12.dp))
+                        TextButton(onClick = { openFailed = false; openRevision++ }) { Text("重试") }
+                    }
+                }
+            }
             if (rendering?.phase == ReaderRenderState.Phase.FAILED) {
                 Surface(Modifier.fillMaxSize(), color = background) {
                     Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center,
@@ -439,13 +509,33 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 }
                 searchHit = match; navigate(match.anchor)
             }, busy = textEditBusy,
-            editingUnavailableReason = if (book.format == BookFormat.PDF) "PDF 仅支持定位" else "出版物正文暂不支持编辑")
+            onEdit = if (editablePublication) { hit, replacement -> (hit.anchor as? ReaderAnchor.Publication)?.let { openEditor(it, hit, replacement) } } else null,
+            onReplace = if (editablePublication) { hit, replacement ->
+                // The shared editor restores the exact original excerpt and keeps a durable preview.
+                (hit.anchor as? ReaderAnchor.Publication)?.let { openEditor(it, hit, replacement) }
+            } else null,
+            editingUnavailableReason = if (editablePublication) null else if (book.format == BookFormat.PDF) "PDF 仅支持定位" else "此格式暂不支持正文编辑")
     }
     if (panel == "contents") ReaderFullscreenContents(settings, onClose = { panel = null }) {
         EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,
             speechGeneration, onCancelSpeech, cache, { navigate(it) })
     }
     if (panel == "interface" || panel == "preferences" || panel == "annotations") ReaderFixedHalfSheet(settings, onDismiss = { panel = null }) {
+        if (book.format == BookFormat.EPUB && panel == "preferences") {
+            ReaderSourceReloadPolicySettings()
+            TextButton(onClick = { if (sourceChange != null) reloadPrompt = true else sourceReload.requestCheck() }, enabled = !reloading) { Text("检查并重载外部原件") }
+            when (val result = sourceReload.result) {
+                is ReaderSourceReloadCheck.Failed -> Text(result.message, color = MaterialTheme.colorScheme.error)
+                ReaderSourceReloadCheck.Checking -> Text("正在检查原件")
+                ReaderSourceReloadCheck.Unchanged -> Text("原件没有变化")
+                else -> Unit
+            }
+        }
+        if (editablePublication && panel == "preferences") TextButton(onClick = {
+            val current = sessionRef ?: return@TextButton
+            val target = current.metadata.readingOrder.getOrNull(current.entryIndex(current.location.value))?.anchor as? ReaderAnchor.Publication
+            target?.let { openEditor(it) }
+        }) { Text("编辑当前章节原文") }
         when (panel) {
             "interface" -> ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
                 onSettings, onImportFont, onImportBackground, { panel = "fonts" }, fontSelection,
@@ -461,6 +551,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     annotationQuery, { annotationQuery = it }, { annotation ->
                     val target = annotation.readerAnchor?.let(ReaderAnchor::decode)
                     when {
+                        target is ReaderAnchor.Publication && target.originalSha256 != book.sourceSha256 &&
+                            (target.originalSha256 != null || book.sourcePath?.contains("/revisions/") == true) -> { unresolvedAnnotation = annotation }
                         target is ReaderAnchor.Unknown -> operation { snack.showSnackbar("此记录来自其他版本，原始定位已保留") }
                         target != null -> navigate(target)
                         book.format == BookFormat.PDF -> navigate(book.legacyPdfAnchor(annotation.chapterIndex, annotation.pageIndex))
@@ -492,6 +584,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 }
                 ReaderColorPicker(markColor) { markColor = it }
                 if (annotationKind == AnnotationKind.NOTE) OutlinedTextField(note, { note = it }, label = { Text("笔记") })
+                if (editablePublication) TextButton(onClick = {
+                    (selection.anchor as? ReaderAnchor.Publication)?.let { openEditor(it) }; selected = null
+                }) { Text("编辑原文") }
                 if (onRoleSelection != null) TextButton(onClick = { selected = null; onRoleSelection(selection.text) }) { Text("设置朗读角色") }
             }
         }, confirmButton = { TextButton(onClick = {
@@ -516,4 +611,29 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         OutlinedTextField(passwordDraft, { passwordDraft = it }, label = { Text("密码") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
     }, confirmButton = { TextButton(onClick = { password = passwordDraft; passwordDraft = ""; passwordNeeded = false; openRevision++ }) { Text("打开") } },
         dismissButton = { TextButton(onClick = { passwordDraft = ""; passwordNeeded = false }) { Text("取消") } })
+    editingAnchor?.let { target -> onSavePublication?.let { save ->
+        PublicationEditor(book, target, editingMatch, onSave = { id, override ->
+            save(id, override)
+            editingAnchor = null; editingMatch = null; panel = null; chrome = false
+            searchHit = null; searchOrigin = null
+        }, onDismiss = { editingAnchor = null; editingMatch = null }, initialReplacement = editingReplacement)
+    } }
+
+    if (reloadPrompt && sourceChange != null && editingAnchor == null) AlertDialog(
+        onDismissRequest = { if (!reloading) { reloadPrompt = false; reloadDismissedSha = sourceChange.actualSha256 } },
+        title = { Text("发现外部原件已更新") },
+        text = { Text("应用内当前版本仍可阅读。更新后保留未改章节的位置；当前章若有变化，将按原章节进度近似恢复。未确认的批注原记录保留。有编辑草稿时不会覆盖。") },
+        confirmButton = { TextButton(onClick = { stopSpeech(); applyExternalChange(true) }, enabled = !reloading && !textEditBusy) { Text(if (reloading) "正在更新" else "更新阅读版本") } },
+        dismissButton = { TextButton(onClick = { reloadPrompt = false; reloadDismissedSha = sourceChange.actualSha256 }, enabled = !reloading) { Text("稍后") } })
+
+    unresolvedAnnotation?.let { pending ->
+        val old = pending.readerAnchor?.let(ReaderAnchor::decode)
+        val oldHref = old?.publicationHref()?.substringBefore('#')
+        val chapterTarget = sessionRef?.metadata?.readingOrder?.firstOrNull { it.anchor.publicationHref()?.substringBefore('#') == oldHref }?.anchor
+        AlertDialog(onDismissRequest = { unresolvedAnnotation = null }, title = { Text("这条记录的位置需要核对") },
+            text = { Text("正文修改后无法确认原来的精确位置，原记录与摘录已保留。可以打开对应章节核对，系统不会把它自动挪到另一句相同文字。") },
+            confirmButton = { TextButton(onClick = { unresolvedAnnotation = null; navigate(chapterTarget) }, enabled = chapterTarget != null) { Text("打开原章节") } },
+            dismissButton = { TextButton(onClick = { unresolvedAnnotation = null }) { Text("保留记录") } })
+    }
+
 }

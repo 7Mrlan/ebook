@@ -19,6 +19,7 @@ import com.eyue.reader.data.cloud.CloudBackupService
 import com.eyue.reader.ui.prepaginateBook
 import com.eyue.reader.ui.readerLayoutSpec
 import com.eyue.reader.ui.removeReaderPageCaches
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -104,6 +105,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private data class BookDraft(val baseBook: Book, val previewBook: Book,
         val annotations: List<Annotation>, val directories: List<File>)
     private var bookDrafts by mutableStateOf<Map<String, BookDraft>>(emptyMap())
+    private val nativeEditPreviewStore by lazy { NativeEditPreviewStore(getApplication()) }
+    private val nativeEditPreviewJobs = mutableMapOf<String, Job>()
     val unsavedBookIds: Set<String> get() = bookDrafts.keys
     val activeReaderBook: Book? get() = activeBookId?.let { id ->
         bookDrafts[id]?.previewBook ?: state.books.find { it.id == id }
@@ -150,6 +153,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingRestoreIdentity: String? = null
     var pendingCloudUpload by mutableStateOf<List<com.eyue.reader.data.cloud.CloudBookInfo>?>(null)
         private set
+    var pendingCloudManifestConflict by mutableStateOf<Book?>(null)
+        private set
+    var cloudManifestConflictBusy by mutableStateOf(false)
+        private set
+    private data class CloudManifestConflictSnapshot(val bookId: String, val account: String,
+        val contentVersion: Int, val fingerprint: String)
+    private var pendingCloudManifestConflictSnapshot: CloudManifestConflictSnapshot? = null
+    private var checkingCloudManifestConflictBookIds by mutableStateOf<Set<String>>(emptySet())
     private var pendingUploadBookIds by mutableStateOf<Set<String>>(emptySet())
     private var pendingUploadMatches: Map<Pair<String, String>, CloudBookMatch> = emptyMap()
     private var pendingUploadIdentity: String? = null
@@ -242,7 +253,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             val loaded = runCatching {
-                val original = withContext(Dispatchers.IO) { StagedDocumentImport.recover(application); repository.load() }
+                val original = withContext(Dispatchers.IO) { StagedDocumentImport.recover(application)
+                    val snapshot = repository.load()
+                    val issues = SourceRevisionTransaction.recover(application, snapshot.books)
+                    if (issues.isNotEmpty()) message = "有未完成的原件保存需要检查：${issues.first()}"
+                    snapshot }
                 val upgraded = importer.upgradeInlineBooks(original)
                 if (upgraded != original) withContext(Dispatchers.IO) {
                     repository.save(upgraded)
@@ -257,17 +272,24 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         if (file.path !in retained && file.toPath().startsWith(owned)) file.delete()
                     }
                 }
-                withContext(Dispatchers.IO) { removeUnusedEditDirectories(upgraded) }
-                upgraded
+                val previews = withContext(Dispatchers.IO) { nativeEditPreviewStore.loadAll(upgraded).also {
+                    if (nativeEditPreviewStore.recoveryIssues.isNotEmpty()) message = "有旧版 TXT 草稿未自动应用，原稿已保留：${nativeEditPreviewStore.recoveryIssues.first()}"
+                } }
+                withContext(Dispatchers.IO) { removeUnusedEditDirectories(upgraded, previews.values) }
+                upgraded to previews
             }
             if (loaded.isFailure) {
                 message = loaded.exceptionOrNull()?.message ?: "无法读取本地书架"
                 loading = false
                 return@launch
             }
-            val originalState = loaded.getOrThrow().withResolvedTheme(systemDark)
+            val (loadedBooks, previews) = loaded.getOrThrow()
+            val originalState = loadedBooks.withResolvedTheme(systemDark)
             state = originalState.copy(settings = originalState.settings.ensureActiveAppearanceProfile(),
                 comicSettings = originalState.comicSettings.ensureActiveAppearanceProfile())
+            bookDrafts = previews.mapValues { (_, record) ->
+                BookDraft(record.baseBook, record.previewBook, record.annotations, record.directories)
+            }
             message = (importer.lastImportErrors + importer.lastImportWarnings).takeIf { it.isNotEmpty() }?.joinToString("\n")
             storageReady = true
             if (state != originalState) persistNow()
@@ -567,8 +589,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             chapter.inlineImages.map { it.path } + chapter.sourceFootnotes.mapNotNull { it.imagePath } +
             chapter.pages.flatMap { listOfNotNull(it.path, it.textPath) } }
 
-    private fun removeUnusedEditDirectories(snapshot: LibraryState) {
-        val retained = snapshot.books.flatMap(::referencedBookPaths).map { File(it).absoluteFile.toPath() }
+    private fun removeUnusedEditDirectories(snapshot: LibraryState, previews: Collection<NativeEditPreviewRecord> = emptyList()) {
+        val retained = snapshot.books.flatMap(::referencedBookPaths).map { File(it).absoluteFile.toPath() } +
+            previews.flatMap { it.directories }.map { it.absoluteFile.toPath() } +
+            nativeEditPreviewStore.protectedDirectories().map { it.absoluteFile.toPath() }
         File(getApplication<Application>().filesDir, "books").listFiles()?.filter { it.isDirectory }?.forEach { bookDirectory ->
             bookDirectory.listFiles()?.filter { it.isDirectory && it.name.startsWith("edit-") }?.forEach { directory ->
                 val path = directory.absoluteFile.toPath()
@@ -577,8 +601,33 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun previewRecord(draft: BookDraft) = NativeEditPreviewRecord(
+        draft.baseBook, draft.previewBook, draft.annotations, draft.directories)
+
+    private fun scheduleNativeEditPreviewSave(bookId: String) {
+        if (bookId in editingBookIds || bookId in bookSaveProgress) return
+        val draft = bookDrafts[bookId] ?: return
+        if (draft.baseBook.format != BookFormat.TXT) return
+        nativeEditPreviewJobs.remove(bookId)?.cancel()
+        val record = previewRecord(draft)
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                delay(350)
+                nativeEditPreviewStore.save(record)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main) {
+                    if (bookId in bookDrafts) message = error.message ?: "TXT 预览记录暂未保存"
+                }
+            }
+        }
+        nativeEditPreviewJobs[bookId] = job
+    }
+
     override fun onCleared() {
-        val directories = bookDrafts.values.flatMap { it.directories }
+        // Persistent TXT preview directories belong to NativeEditPreviewStore until save/discard.
+        val directories = bookDrafts.values.filter { it.baseBook.format != BookFormat.TXT }.flatMap { it.directories }
         viewModelScope.coroutineContext[Job]?.invokeOnCompletion {
             val retained = state.books.flatMap(::referencedBookPaths).map { File(it).absoluteFile.toPath() }
             directories.filter { directory -> retained.none { it.startsWith(directory.absoluteFile.toPath()) } }
@@ -679,7 +728,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             progress = fraction, lastReadAt = System.currentTimeMillis(), positionImagePath = imagePath)
         val draft = bookDrafts[id]
         if (draft != null) {
-            if (!unchanged(draft.previewBook)) bookDrafts = bookDrafts + (id to draft.copy(previewBook = positioned(draft.previewBook)))
+            if (!unchanged(draft.previewBook)) {
+                bookDrafts = bookDrafts + (id to draft.copy(previewBook = positioned(draft.previewBook)))
+                scheduleNativeEditPreviewSave(id)
+            }
         } else {
             val book = state.books.find { it.id == id } ?: return
             if (unchanged(book)) return
@@ -745,13 +797,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun annotate(annotation: Annotation) {
         val draft = bookDrafts[annotation.bookId]
-        if (draft != null) bookDrafts = bookDrafts + (annotation.bookId to draft.copy(annotations = draft.annotations + annotation))
-        else changed(state.copy(annotations = state.annotations + annotation))
+        if (draft != null) {
+            bookDrafts = bookDrafts + (annotation.bookId to draft.copy(annotations = draft.annotations.filterNot { it.id == annotation.id } + annotation))
+            scheduleNativeEditPreviewSave(annotation.bookId)
+        }
+        else changed(state.copy(annotations = state.annotations.filterNot { it.id == annotation.id } + annotation))
     }
 
     fun deleteAnnotation(id: String) {
         val draft = bookDrafts.values.find { pending -> pending.annotations.any { it.id == id } }
-        if (draft != null) bookDrafts = bookDrafts + (draft.baseBook.id to draft.copy(annotations = draft.annotations.filterNot { it.id == id }))
+        if (draft != null) {
+            bookDrafts = bookDrafts + (draft.baseBook.id to draft.copy(annotations = draft.annotations.filterNot { it.id == id }))
+            scheduleNativeEditPreviewSave(draft.baseBook.id)
+        }
         else changed(state.copy(annotations = state.annotations.filterNot { it.id == id }))
     }
 
@@ -1251,7 +1309,110 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun uploadCloudBook(book: Book) = uploadCloudBooks(listOf(book))
+    fun uploadCloudBook(book: Book) {
+        if (cloudBusy || !storageReady || loading || rebuildingContents || !cloudConfigured ||
+            book.id in cloudTransfers || book.id in editingBookIds || hasBookDraft(book.id)) {
+            uploadCloudBooks(listOf(book))
+            return
+        }
+        val account = cloudIdentity ?: run { uploadCloudBooks(listOf(book)); return }
+        if (book.id in checkingCloudManifestConflictBookIds) return
+        if (state.books.none { it.id == book.id && !it.cloudOnly }) return
+        checkingCloudManifestConflictBookIds = checkingCloudManifestConflictBookIds + book.id
+        viewModelScope.launch {
+            try {
+                persistNow()
+                val snapshot = state
+                val currentBook = snapshot.books.find { it.id == book.id && !it.cloudOnly }
+                    ?: error("本地书籍已变化，请重新上传")
+                val service = CloudBackupService(getApplication())
+                val (fingerprint, hasConflict, checkedIdentity) = withContext(Dispatchers.IO) {
+                    val persisted = repository.load()
+                    val durable = persisted.books.find { it.id == currentBook.id && !it.cloudOnly }
+                        ?: error("本地书籍已变化，请重新上传")
+                    val visibleFingerprint = cloudBackupFingerprint(repository, snapshot, currentBook)
+                    val durableFingerprint = cloudBackupFingerprint(repository, persisted, durable)
+                    require(visibleFingerprint == durableFingerprint && durable.contentVersion == currentBook.contentVersion) {
+                        "本地书籍版本已变化，请重新上传"
+                    }
+                    Triple(visibleFingerprint, service.hasPendingManifestConflict(currentBook.id), service.identity())
+                }
+                require(cloudIdentity == account && checkedIdentity == account) { "WebDAV 配置已更改，请重新上传" }
+                val latestState = state
+                val latestBook = latestState.books.find { it.id == currentBook.id && !it.cloudOnly }
+                    ?: error("本地书籍已变化，请重新上传")
+                val latestFingerprint = withContext(Dispatchers.IO) {
+                    cloudBackupFingerprint(repository, latestState, latestBook)
+                }
+                require(cloudIdentity == account && latestFingerprint == fingerprint) { "本地书籍已变化，请重新上传" }
+                if (hasConflict) {
+                    pendingCloudManifestConflictSnapshot = CloudManifestConflictSnapshot(
+                        latestBook.id, account, latestBook.contentVersion, fingerprint)
+                    pendingCloudManifestConflict = latestBook
+                } else {
+                    uploadCloudBooks(listOf(latestBook))
+                }
+            } catch (error: CancellationException) { throw error }
+              catch (error: Exception) { message = error.message ?: "云端上传检查失败，请重试" }
+            finally { checkingCloudManifestConflictBookIds = checkingCloudManifestConflictBookIds - book.id }
+        }
+    }
+
+    fun cancelCloudManifestConflict() {
+        if (cloudManifestConflictBusy) return
+        pendingCloudManifestConflict = null
+        pendingCloudManifestConflictSnapshot = null
+    }
+
+    fun confirmCloudManifestConflict() {
+        if (cloudManifestConflictBusy) return
+        val expected = pendingCloudManifestConflictSnapshot ?: return
+        val visible = state
+        val book = visible.books.find { it.id == expected.bookId && !it.cloudOnly }
+        if (book == null || cloudIdentity != expected.account || book.id in editingBookIds || hasBookDraft(book.id)) {
+            cancelCloudManifestConflict()
+            message = "书籍或网盘配置已变化，请重新发起上传"
+            return
+        }
+        cloudManifestConflictBusy = true
+        viewModelScope.launch {
+            try {
+                cloudOperationMutex.withBook(expected.bookId) {
+                    require(cloudIdentity == expected.account) { "WebDAV 配置已更改，请重新上传" }
+                    val currentState = state
+                    val currentBook = currentState.books.find { it.id == expected.bookId && !it.cloudOnly }
+                        ?: error("本地书籍已变化，请重新上传")
+                    require(currentBook.contentVersion == expected.contentVersion && currentBook.id !in editingBookIds &&
+                        !hasBookDraft(currentBook.id)) { "本地书籍已变化，请重新发起确认" }
+                    val currentFingerprint = withContext(Dispatchers.IO) {
+                        cloudBackupFingerprint(repository, currentState, currentBook)
+                    }
+                    require(currentFingerprint == expected.fingerprint) { "本地书籍已变化，请重新发起确认" }
+                    val service = CloudBackupService(getApplication())
+                    withContext(Dispatchers.IO) {
+                        require(service.identity() == expected.account) { "WebDAV 配置已更改，请重新上传" }
+                        val durableState = repository.load()
+                        val persistedBook = durableState.books.find { it.id == expected.bookId && !it.cloudOnly }
+                            ?: error("本地书籍已变化，请重新上传")
+                        require(persistedBook.contentVersion == expected.contentVersion) { "本地书籍版本已变化，请重新发起确认" }
+                        require(cloudBackupFingerprint(repository, durableState, persistedBook) == expected.fingerprint) {
+                            "本地书籍版本已变化，请重新发起确认"
+                        }
+                        require(service.hasPendingManifestConflict(expected.bookId)) { "云端冲突状态已变化，请重新检查后上传" }
+                        service.discardPendingUpload(expected.bookId, expected.account)
+                    }
+                }
+                val current = state.books.find { it.id == expected.bookId && !it.cloudOnly }
+                    ?: error("本地书籍已变化，请重新上传")
+                require(cloudIdentity == expected.account) { "WebDAV 配置已更改，请重新上传" }
+                pendingCloudManifestConflict = null
+                pendingCloudManifestConflictSnapshot = null
+                uploadCloudBooks(listOf(current))
+            } catch (error: CancellationException) { throw error }
+              catch (error: Exception) { message = error.message ?: "云端冲突恢复失败，请重试" }
+            finally { cloudManifestConflictBusy = false }
+        }
+    }
 
     fun transferCloudBooks(books: List<Book>) {
         if (loading || rebuildingContents || !storageReady || cloudBusy) { message = "请等待书架或当前云端操作完成"; return }
@@ -1757,6 +1918,174 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private val publicationDraftStore by lazy { ReaderEditDraftStore(getApplication()) }
+
+    /** UI cancellation cannot abandon a source commit between external write and AtomicFile library save. */
+    suspend fun savePublicationDraft(bookId: String, draftId: String, sourceOverride: String? = null) =
+        viewModelScope.async {
+            require(bookId !in editingBookIds && bookId !in cloudTransfers && !organizing) { "请等待当前操作完成" }
+            editingBookIds = editingBookIds + bookId
+            bookSaveProgress = bookSaveProgress + (bookId to BookSaveProgress("准备正文修改", 0f))
+            var transaction: SourceRevisionTransaction? = null
+            var saved = false
+            var candidateDirectory: File? = null
+            var libraryCommitStarted = false
+            try {
+                stopAiSpeechConversion(bookId)
+                cloudOperationMutex.withBook(bookId) {
+                    val original = state.books.find { it.id == bookId } ?: error("图书已移除")
+                    require(original.format == BookFormat.EPUB && !original.cloudOnly) { "此格式暂不支持出版物编辑" }
+                    val draft = withContext(Dispatchers.IO) { publicationDraftStore.load(bookId).single { it.id == draftId } }
+                    require(original.contentVersion.toLong() == draft.contentVersion && original.sourceSha256 == draft.baseSha256) {
+                        "正文版本已变化，草稿保留，请核对后重新编辑"
+                    }
+                    val work = kotlinx.coroutines.currentCoroutineContext()
+                    val prepared = withContext(Dispatchers.IO) {
+                        val source = prepareReaderSource(getApplication(), original)
+                        require(source.inputStream().use { input -> java.security.MessageDigest.getInstance("SHA-256").let { digest ->
+                            val buffer = ByteArray(65536); var count: Int
+                            while (input.read(buffer).also { count = it } >= 0) { work.ensureActive(); digest.update(buffer, 0, count) }
+                            digest.digest().joinToString("") { "%02x".format(it) }
+                        } } == draft.baseSha256) { "原文件已变化，草稿保留" }
+                        val folder = File(getApplication<Application>().filesDir, "books/$bookId/revisions/${java.util.UUID.randomUUID()}")
+                        check(folder.mkdirs())
+                        candidateDirectory = folder
+                        val candidate = File(folder, "source.epub")
+                        com.eyue.reader.engine.EpubTextEditor.prepare(source, candidate, draft.resourceHref,
+                            draft.expectedText, draft.replacementText) { work.ensureActive() }
+                        val sha = candidate.inputStream().use { input -> java.security.MessageDigest.getInstance("SHA-256").let { digest ->
+                            val buffer = ByteArray(65536); var count: Int
+                            while (input.read(buffer).also { count = it } >= 0) { work.ensureActive(); digest.update(buffer, 0, count) }
+                            digest.digest().joinToString("") { "%02x".format(it) }
+                        } }
+                        transaction = SourceRevisionTransaction.prepare(getApplication(), bookId,
+                            sourceOverride ?: original.sourceUri, source, candidate, sha)
+                        candidate to sha
+                    }
+                    val (candidate, sha) = prepared
+                    val before = state.books.first { it.id == bookId }
+                    val annotationsBefore = state.annotations.filter { it.bookId == bookId }
+                    val (updated, annotationsAfter, approximateReading) = withContext(Dispatchers.Default) {
+                    val template = com.eyue.reader.engine.ReaderAnchor.decode(draft.anchorJson) as? com.eyue.reader.engine.ReaderAnchor.Publication
+                        ?: error("草稿定位无效")
+                    require(before.contentVersion == original.contentVersion && before.sourceSha256 == original.sourceSha256) { "保存期间图书版本已变化" }
+                    val fingerprint = PublicationEditMigration.fingerprint(draft.replacementText)
+                    val changes = com.eyue.reader.engine.PublicationTextPatch.changes(draft.expectedText, draft.replacementText)
+                    val migration = { raw: String? -> PublicationEditMigration.migrate(raw, draft.resourceHref, draft.expectedText,
+                        draft.replacementText, sha, draft.baseSha256, changes, fingerprint) }
+                    val captured = org.json.JSONObject(template.locator).optJSONObject("editingReadingAnchor")?.toString()
+                    val readingAnchor = captured ?: before.readerAnchor
+                    val (mappedReading, approximateReading) = PublicationEditMigration.reading(readingAnchor, draft.resourceHref,
+                        draft.expectedText, draft.replacementText, sha, draft.baseSha256, changes, fingerprint)
+                    val activeAnchor = mappedReading ?: PublicationEditMigration.point(draft.resourceHref, draft.replacementText, 0, template, sha, fingerprint).encode()
+                    if (approximateReading) withContext(Dispatchers.IO) {
+                        File(candidate.parentFile, "origin-anchor.json").writeText(readingAnchor.orEmpty())
+                    }
+                    val updated = before.copy(sourcePath = candidate.absolutePath, sourceUri = sourceOverride ?: before.sourceUri,
+                        sourceLinked = false, sourceSha256 = sha, sourceFileBytes = candidate.length(), renditionPath = null,
+                        contentVersion = before.contentVersion + 1, hasTextEdits = false, readerAnchor = activeAnchor,
+                        chapters = before.chapters.map { chapter -> if (chapter.publicationHref?.substringBefore('#') == draft.resourceHref)
+                            chapter.copy(textPath = null, lazySourcePath = null, characterCount = draft.replacementText.length) else chapter })
+                    val annotationsAfter = annotationsBefore.map { it.copy(readerAnchor = migration(it.readerAnchor)) }
+                        Triple(updated, annotationsAfter, approximateReading)
+                    }
+                    withContext(NonCancellable) {
+                        bookSaveProgress = bookSaveProgress + (bookId to BookSaveProgress("写回原件并保存阅读记录", .85f))
+                        withContext(Dispatchers.IO) { transaction!!.commitExternal() }
+                        saveJob?.cancel()
+                        libraryCommitStarted = true
+                        try { commitPublicationLibrary(updated, annotationsAfter) }
+                        catch (error: Exception) {
+                            val committed = withContext(Dispatchers.IO) { runCatching { repository.load().books.firstOrNull { it.id == bookId }?.sourcePath == candidate.absolutePath }.getOrNull() }
+                            if (committed == false) libraryCommitStarted = false
+                            if (committed != true) throw error
+                            publishPublicationState(updated, annotationsAfter)
+                        }
+                        saved = true
+                        withContext(Dispatchers.IO) {
+                            // Cleanup cannot turn an already committed revision into a failed save.
+                            runCatching { transaction!!.finish() }.onFailure { message = "原件已保存，事务清理将在下次启动继续" }
+                            runCatching {
+                                publicationDraftStore.delete(bookId, draftId)
+                                removeReaderPageCaches(getApplication(), bookId)
+                            }.onFailure { message = "原件已保存，草稿与缓存清理将在稍后继续" }
+                        }
+                    }
+                    if (approximateReading) message = "原件已保存，按原章节进度恢复；旧精确位置已保留"
+                    else message = if (state.cloudAutoBackup) "原件已保存，将按同步设置上传" else "原件已保存"
+                }
+            } finally {
+                try {
+                    if (!saved && !libraryCommitStarted) withContext(NonCancellable + Dispatchers.IO) {
+                        transaction?.rollback()
+                        candidateDirectory?.deleteRecursively()
+                    }
+                } finally {
+                    editingBookIds = editingBookIds - bookId
+                    bookSaveProgress = bookSaveProgress - bookId
+                }
+            }
+        }.await()
+
+    /** Commit the revision and its mapped records together; old position sidecars have a different owner. */
+    private suspend fun commitPublicationLibrary(updated: Book, annotations: List<Annotation>) {
+        saveMutex.withLock {
+            val snapshot = state.copy(books = state.books.map { if (it.id == updated.id) updated else it },
+                annotations = state.annotations.filterNot { it.bookId == updated.id } + annotations)
+            withContext(Dispatchers.IO) { repository.save(snapshot, setOf(updated.id)) }
+            publishPublicationState(updated, annotations)
+        }
+    }
+
+    private fun publishPublicationState(updated: Book, annotations: List<Annotation>) {
+        state = state.copy(books = state.books.map { if (it.id == updated.id) updated else it },
+            annotations = state.annotations.filterNot { it.bookId == updated.id } + annotations)
+        structuralRevision++
+        pendingPositions.remove(updated.id)
+        pendingPositionOverrides.remove(updated.id)
+        scheduleSave()
+        runCatching { CloudBackupAutomation.contentChanged(getApplication(), state, cloudConfigured) }
+            .onFailure { message = "本地已保存，同步任务尚未启动，请稍后重试" }
+    }
+
+    suspend fun reloadExternalPublication(bookId: String, expectedVersion: Int, expectedExternalSha: String, allowApproximate: Boolean,
+        canApply: suspend () -> Boolean) =
+        viewModelScope.async {
+            require(bookId !in editingBookIds && bookId !in cloudTransfers && !hasBookDraft(bookId) && !organizing) { "请先完成当前编辑或同步" }
+            editingBookIds = editingBookIds + bookId
+            var candidate: File? = null
+            var committed = false
+            try {
+                cloudOperationMutex.withBook(bookId) {
+                    val original = state.books.first { it.id == bookId }
+                    require(original.contentVersion == expectedVersion) { "阅读版本已变化，请重新检查原件" }
+                    require(withContext(Dispatchers.IO) { publicationDraftStore.load(bookId).isEmpty() }) { "有未保存的正文草稿，请先保存或丢弃" }
+                    val annotations = state.annotations.filter { it.bookId == bookId }
+                    val prepared = ExternalPublicationReload.prepare(getApplication(), original, expectedExternalSha, allowApproximate,
+                        annotations.mapNotNull { it.readerAnchor })
+                    candidate = File(requireNotNull(prepared.updatedBook.sourcePath)).parentFile
+                    require(state.books.first { it.id == bookId }.contentVersion == expectedVersion) { "准备期间正文版本已变化" }
+                    require(canApply()) { "正在操作阅读页面，新版本尚未应用，请稍后重试" }
+                    withContext(NonCancellable) {
+                        val migratedAnnotations = annotations.map { it.copy(readerAnchor = prepared.migrateAnnotationAnchor(it.readerAnchor)) }
+                        try { commitPublicationLibrary(prepared.updatedBook, migratedAnnotations) }
+                        catch (error: Exception) {
+                            val onDisk = withContext(Dispatchers.IO) { runCatching { repository.load().books.first { it.id == bookId }.sourcePath == prepared.updatedBook.sourcePath }.getOrNull() }
+                            // An unknown disk state keeps the candidate for the next open, never deletes a possible committed source.
+                            if (onDisk != false) committed = true
+                            if (onDisk == true) publishPublicationState(prepared.updatedBook, migratedAnnotations)
+                            else throw error
+                        }
+                        committed = true
+                    }
+                    message = if (prepared.approximatePosition) "原件已重载，按原章节进度恢复；旧精确位置已保留" else "原件已重载"
+                }
+            } finally {
+                if (!committed) withContext(NonCancellable + Dispatchers.IO) { candidate?.deleteRecursively() }
+                editingBookIds = editingBookIds - bookId
+            }
+        }.await()
+
     private data class PendingSourceSave(val bookId: String, val onSaved: () -> Unit)
     private var pendingSourceSave: PendingSourceSave? = null
     var pendingSourceWriteUri by mutableStateOf<String?>(null)
@@ -1811,6 +2140,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (organizing || cloudBusy || book.id in editingBookIds || book.id in cloudTransfers) {
             message = "请等待当前整理或本书云端操作完成后再编辑"; return
         }
+        val hasExistingDraft = book.id in bookDrafts
+        val chapterRule = state.settings.chapterRule
         editingBookIds = editingBookIds + book.id
         viewModelScope.launch {
             var directory: File? = null
@@ -1818,6 +2149,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             var replacementCount = 0
             try {
                 stopAiSpeechConversion(book.id)
+                nativeEditPreviewJobs.remove(book.id)?.cancelAndJoin()
                 cloudOperationMutex.withBook(book.id) {
                     val (updated, relocate) = withContext<Pair<Book, (Annotation) -> Annotation>>(Dispatchers.IO) {
                         val folder = File(getApplication<Application>().filesDir, "books/${book.id}/edit-${java.util.UUID.randomUUID()}")
@@ -1844,21 +2176,35 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                             if (expectedText != null) require(texts.getOrNull(chapter)?.let {
                                 start >= 0 && end <= it.length && it.substring(start, end) == expectedText
                             } == true) { "搜索结果已变化，请重新搜索后替换" }
-                            val edit = if (findAll == null) TxtEdit(texts,
-                                mapOf(chapter to changesFor(texts.getOrNull(chapter) ?: error("编辑位置无效，请重新打开文本"))),
-                                state.settings.chapterRule)
-                            else {
+                            val changesByChapter = if (findAll == null) mapOf(chapter to changesFor(
+                                texts.getOrNull(chapter) ?: error("编辑位置无效，请重新打开文本"))) else {
                                 val replacements = texts.mapIndexed { index, text ->
                                     index to literalTextReplacements(text, findAll, replacement)
                                 }.filter { it.second.isNotEmpty() }.toMap()
                                 replacementCount = replacements.values.sumOf { it.size }
                                 require(replacementCount > 0) { "没有找到可替换的文字，请重新搜索" }
-                                TxtEdit(texts, replacements, state.settings.chapterRule)
+                                replacements
                             }
-                            val source = File(folder, "source.txt").apply { writeText(edit.source) }
-                            val chapters = edit.chapters.mapIndexed { index, parsed ->
+                            val edit = TxtEdit(texts, changesByChapter, chapterRule)
+                            val sourceBytes = if (hasExistingDraft) {
+                                val previewSource = File(requireNotNull(book.sourcePath) { "TXT 预览源文件缺失，无法继续编辑" })
+                                require(previewSource.isFile) { "TXT 预览源文件已丢失，无法继续编辑" }
+                                previewSource.readBytes()
+                            } else {
+                                val source = book.sourcePath ?: book.sourceUri
+                                if (source != null) openDocumentStream(getApplication(), source).use { it.readBytes() }
+                                else texts.joinToString("\n\n").toByteArray(Charsets.UTF_8)
+                            }
+                            val sourceEdit = TxtSourceEdit.apply(sourceBytes, texts, changesByChapter, chapterRule)
+                            require(edit.chapters.map { it.title to it.text } == sourceEdit.chapters.map { it.title to it.text }) {
+                                "TXT 原文目录与预览章节不一致，请重新打开文本后编辑"
+                            }
+                            val source = File(folder, "source.txt").apply { writeBytes(sourceEdit.sourceBytes) }
+                            val chapters = sourceEdit.chapters.mapIndexed { index, parsed ->
                                 Chapter(title = parsed.title, textPath = File(folder, "chapter-$index.txt").apply { writeText(parsed.text) }.absolutePath,
-                                    characterCount = parsed.text.length)
+                                    inlineImages = parsed.inlineImages, sourceStyles = parsed.sourceStyles,
+                                    characterCount = parsed.text.length, tocParentTitle = parsed.tocParentTitle,
+                                    sourceFootnotes = parsed.sourceFootnotes, sourceCssStyles = parsed.sourceCssStyles)
                             }
                             val position = edit.position(book.chapterIndex, book.characterOffset)
                             val progress = (edit.chapters.take(position.first).sumOf { it.text.length }.toFloat() + position.second) /
@@ -1885,8 +2231,13 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     val previous = bookDrafts[book.id]
                     val annotations = previous?.annotations ?: state.annotations.filter { it.bookId == book.id }
-                    bookDrafts = bookDrafts + (book.id to BookDraft(previous?.baseBook ?: book, updated,
-                        annotations.map(relocate), previous?.directories.orEmpty() + requireNotNull(directory)))
+                    val nextDraft = BookDraft(previous?.baseBook ?: book, updated,
+                        annotations.map(relocate), previous?.directories.orEmpty() + requireNotNull(directory))
+                    nativeEditPreviewJobs.remove(book.id)?.cancelAndJoin()
+                    if (nextDraft.baseBook.format == BookFormat.TXT) {
+                        withContext(Dispatchers.IO) { nativeEditPreviewStore.save(previewRecord(nextDraft)) }
+                    }
+                    bookDrafts = bookDrafts + (book.id to nextDraft)
                     retained = true
                     if (findAll != null) message = "已预览替换 $replacementCount 处文字，请点击右上角保存"
                 }
@@ -1897,6 +2248,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     if (!retained) withContext(NonCancellable + Dispatchers.IO) { directory?.deleteRecursively() }
                 } finally {
                     editingBookIds = editingBookIds - book.id
+                    if (!retained) scheduleNativeEditPreviewSave(book.id)
                 }
             }
         }
@@ -1904,10 +2256,20 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 
     fun discardBookDraft(bookId: String) {
         if (bookId in editingBookIds) return
-        val draft = bookDrafts[bookId] ?: return
+        val draft = bookDrafts[bookId]
         bookDrafts = bookDrafts - bookId
         if (pendingSourceSave?.bookId == bookId) cancelSourceWrite()
-        viewModelScope.launch(Dispatchers.IO) { draft.directories.forEach { it.deleteRecursively() } }
+        val pending = nativeEditPreviewJobs.remove(bookId)
+        pending?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                pending?.join()
+                nativeEditPreviewStore.delete(bookId)
+                draft?.directories?.forEach { it.deleteRecursively() }
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main) { message = error.message ?: "TXT 预览已关闭，缓存清理未完成" }
+            }
+        }
     }
 
     fun saveBookDraft(bookId: String, onSaved: () -> Unit = {}) = saveBookDraft(bookId, onSaved, null)
@@ -1916,6 +2278,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val draft = bookDrafts[bookId] ?: return onSaved()
         if (organizing || cloudBusy || bookId in editingBookIds || bookId in cloudTransfers) {
             message = "请等待当前整理或本书操作完成后再保存"; return
+        }
+        if (draft.baseBook.format == BookFormat.TXT) {
+            saveNativeTxtDraft(bookId, onSaved, sourceOverride)
+            return
         }
         editingBookIds = editingBookIds + bookId
         bookSaveProgress = bookSaveProgress + (bookId to BookSaveProgress("准备保存", 0f))
@@ -1932,13 +2298,14 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             try {
+                nativeEditPreviewJobs.remove(bookId)?.cancelAndJoin()
                 stopAiSpeechConversion(bookId)
                 cloudOperationMutex.withBook(bookId) {
                     try {
                         val original = state.books.find { it.id == bookId } ?: error("书籍已移除，无法保存")
                         require(original.contentVersion == draft.baseBook.contentVersion) { "书籍正文已变化，请放弃预览后重新编辑" }
                         val sourceBook = if (sourceOverride == null) draft.baseBook else draft.baseBook.copy(
-                            sourceUri = sourceOverride, sourcePath = documentFile(sourceOverride)?.absolutePath, sourceLinked = true)
+                            sourceUri = sourceOverride, sourcePath = draft.baseBook.sourcePath, sourceLinked = true)
                         withContext(Dispatchers.IO) {
                             val editWork = kotlinx.coroutines.currentCoroutineContext()
                             val directory = File(getApplication<Application>().filesDir, "books/$bookId/save-${java.util.UUID.randomUUID()}")
@@ -1955,11 +2322,19 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         val latest = bookDrafts.getValue(bookId)
                         val preview = latest.previewBook
+                        val committedSourcePath = sourceBook.sourcePath ?: preview.sourcePath
+                        val committedSourceSha = withContext(Dispatchers.IO) {
+                            val sourceFile = File(requireNotNull(committedSourcePath) { "修改后的 TXT 私有原件不存在" })
+                            val sha = EbookSourceWriteback.sha256(sourceFile)
+                            transaction?.let { require(sha == it.sourceSha256) { "已保存原件与内部副本校验不一致" } }
+                            sha
+                        }
                         val committed = original.copy(chapters = preview.chapters, chapterIndex = preview.chapterIndex,
                             pageIndex = preview.pageIndex, characterOffset = preview.characterOffset, progress = preview.progress,
                             lastReadAt = preview.lastReadAt, positionImagePath = preview.positionImagePath,
                             contentVersion = preview.contentVersion, hasTextEdits = true,
-                            sourcePath = if (sourceBook.sourceUri == null && sourceBook.sourcePath == null) preview.sourcePath else sourceBook.sourcePath,
+                            sourcePath = committedSourcePath, sourceSha256 = committedSourceSha,
+                            sourceFileBytes = File(requireNotNull(committedSourcePath)).length(),
                             sourceUri = sourceBook.sourceUri, sourceLinked = sourceBook.sourceLinked)
                         val updated = withContext(Dispatchers.IO) { hydrateBookSourceIdentity(getApplication(), committed) }
                         progress("保存阅读记录", 0.97f)
@@ -1986,7 +2361,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                         if (pendingSourceSave?.bookId == bookId) cancelSourceWrite()
                         progress("保存完成", 1f)
                         withContext(NonCancellable + Dispatchers.IO) {
-                            transaction?.finish()
+                            runCatching { transaction?.finish() }
+                                .onFailure { message = "原件已保存，临时备份清理未完成" }
+                            runCatching { nativeEditPreviewStore.delete(bookId) }
+                                .onFailure { message = "原件已保存，预览记录将在下次启动清理" }
                             removeReaderPageCaches(getApplication(), bookId)
                             val retained = referencedBookPaths(updated).map { File(it).absoluteFile.toPath() }
                             latest.directories.filter { directory -> retained.none { it.startsWith(directory.absoluteFile.toPath()) } }
@@ -2010,10 +2388,182 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             finally {
                 bookSaveProgress = bookSaveProgress - bookId
                 editingBookIds = editingBookIds - bookId
+                if (!saved) scheduleNativeEditPreviewSave(bookId)
             }
             if (saved) onSaved()
         }
     }
+    /** Persist TXT edits as a new private revision and let the source journal recover a process crash. */
+    private fun saveNativeTxtDraft(bookId: String, onSaved: () -> Unit, sourceOverride: String?) {
+        val initial = bookDrafts[bookId] ?: return onSaved()
+        if (organizing || cloudBusy || bookId in editingBookIds || bookId in cloudTransfers) {
+            message = "请等待当前整理或本书云端操作完成后再保存"; return
+        }
+        editingBookIds = editingBookIds + bookId
+        bookSaveProgress = bookSaveProgress + (bookId to BookSaveProgress("准备保存 TXT 原件", 0f))
+        viewModelScope.launch {
+            var transaction: SourceRevisionTransaction? = null
+            var candidateDirectory: File? = null
+            var saved = false
+            var libraryCommitStarted = false
+            val report: (String, Float) -> Unit = { stage, fraction ->
+                viewModelScope.launch {
+                    if (bookId in bookSaveProgress) {
+                        val previous = bookSaveProgress.getValue(bookId).fraction ?: 0f
+                        bookSaveProgress = bookSaveProgress + (bookId to
+                            BookSaveProgress(stage, maxOf(previous, fraction.coerceIn(0f, 1f))))
+                    }
+                }
+            }
+            try {
+                nativeEditPreviewJobs.remove(bookId)?.cancelAndJoin()
+                stopAiSpeechConversion(bookId)
+                cloudOperationMutex.withBook(bookId) {
+                    val original = state.books.firstOrNull { it.id == bookId } ?: error("书籍已移除，无法保存")
+                    require(original.format == BookFormat.TXT && !original.cloudOnly &&
+                        original.contentVersion == initial.baseBook.contentVersion &&
+                        original.sourceSha256 == initial.baseBook.sourceSha256) {
+                        "书籍正文已变化，请放弃预览后重新编辑"
+                    }
+                    val work = kotlinx.coroutines.currentCoroutineContext()
+                    val externalSource = sourceOverride ?: initial.baseBook.sourceUri
+                    val (candidate, sha) = withContext(Dispatchers.IO) {
+                        val root = File(getApplication<Application>().filesDir, "books/$bookId").canonicalFile
+                        require(root.isDirectory) { "TXT 私有目录不存在，无法保存" }
+                        val oldPrivate = initial.baseBook.sourcePath?.let { path ->
+                            val file = File(path).canonicalFile
+                            require(file.isFile && isChildPath(root, file) &&
+                                !isChildPath(File(root, "source-transactions"), file)) {
+                                "原私有 TXT 不在书籍目录内，无法安全保存"
+                            }
+                            file
+                        }
+                        require(externalSource == null || oldPrivate != null) {
+                            "缺少 TXT 原件私有基线，无法安全更新外部原件"
+                        }
+                        if (oldPrivate != null && initial.baseBook.sourceSha256 != null)
+                            require(EbookSourceWriteback.sha256(oldPrivate).equals(initial.baseBook.sourceSha256, ignoreCase = true)) { "TXT 私有基线已变化，草稿保留" }
+                        val revisionRoot = File(root, "revisions").canonicalFile
+                        require(revisionRoot.parentFile == root)
+                        val directory = File(revisionRoot, java.util.UUID.randomUUID().toString()).canonicalFile
+                        require(directory.parentFile == revisionRoot && directory.mkdirs()) { "无法准备 TXT 新版本" }
+                        candidateDirectory = directory
+                        val candidate = File(directory, "source.txt")
+                        val previewPath = requireNotNull(bookDrafts[bookId]?.previewBook?.sourcePath) {
+                            "TXT 预览原件不存在，无法保存"
+                        }
+                        val preview = File(previewPath)
+                        require(preview.isFile) { "TXT 预览原件不存在，无法保存" }
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
+                        val buffer = ByteArray(64 * 1024)
+                        preview.inputStream().use { input -> candidate.outputStream().use { output ->
+                            while (true) {
+                                work.ensureActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                                digest.update(buffer, 0, count)
+                            }
+                            output.flush()
+                        } }
+                        val copiedSha = digest.digest().joinToString("") { "%02x".format(it) }
+                        val candidateSha = EbookSourceWriteback.sha256(candidate)
+                        require(copiedSha == candidateSha) { "TXT 新版本复制校验失败" }
+                        work.ensureActive()
+                        if (oldPrivate != null) {
+                            transaction = SourceRevisionTransaction.prepare(getApplication(), bookId, externalSource,
+                                oldPrivate, candidate, candidateSha)
+                        }
+                        candidate to candidateSha
+                    }
+                    val current = state.books.firstOrNull { it.id == bookId } ?: error("书籍已移除，无法保存")
+                    require(current.contentVersion == initial.baseBook.contentVersion &&
+                        current.sourceSha256 == initial.baseBook.sourceSha256) { "保存期间 TXT 版本已变化" }
+                    withContext(NonCancellable) {
+                        bookSaveProgress = bookSaveProgress + (bookId to BookSaveProgress("更新 TXT 原件", .75f))
+                        transaction?.let { withContext(Dispatchers.IO) { it.commitExternal() } }
+                        val latest = bookDrafts[bookId] ?: error("TXT 预览已放弃，无法保存")
+                        val updated = latest.previewBook.copy(sourcePath = candidate.absolutePath,
+                            sourceUri = externalSource ?: latest.baseBook.sourceUri, sourceLinked = false,
+                            sourceSha256 = sha, sourceFileBytes = candidate.length(), renditionPath = null,
+                            hasTextEdits = true)
+                        saveJob?.cancel()
+                        libraryCommitStarted = true
+                        try {
+                            commitPublicationLibrary(updated, latest.annotations)
+                        } catch (error: Exception) {
+                            val diskCommitted = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    repository.load().books.firstOrNull { it.id == bookId }?.let { diskBook ->
+                                        diskBook.sourcePath == candidate.absolutePath &&
+                                            diskBook.sourceSha256.equals(sha, ignoreCase = true)
+                                    }
+                                }.getOrNull()
+                            }
+                            if (diskCommitted == false) libraryCommitStarted = false
+                            if (diskCommitted != true) throw error
+                            publishPublicationState(updated, latest.annotations)
+                        }
+                        saved = true
+                        val completed = bookDrafts[bookId]
+                        bookDrafts = bookDrafts - bookId
+                        if (completed != null && completed != latest) {
+                            val position = completed.previewBook
+                            changed(state.copy(books = state.books.map { currentBook -> if (currentBook.id == bookId)
+                                currentBook.copy(chapterIndex = position.chapterIndex, pageIndex = position.pageIndex,
+                                    characterOffset = position.characterOffset, progress = position.progress,
+                                    lastReadAt = position.lastReadAt, positionImagePath = position.positionImagePath) else currentBook },
+                                annotations = state.annotations.filterNot { it.bookId == bookId } + completed.annotations))
+                        }
+                        if (pendingSourceSave?.bookId == bookId) cancelSourceWrite()
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            runCatching { transaction?.finish() }
+                                .onFailure { message = "TXT 已保存，源事务清理将在下次启动继续" }
+                            runCatching { nativeEditPreviewStore.delete(bookId) }
+                                .onFailure { message = "TXT 已保存，预览记录将在下次启动清理" }
+                            removeReaderPageCaches(getApplication(), bookId)
+                            val retained = state.books.firstOrNull { it.id == bookId }?.let(::referencedBookPaths)
+                                .orEmpty().map { File(it).absoluteFile.toPath() }
+                            completed?.directories.orEmpty().filter { directory ->
+                                retained.none { it.startsWith(directory.absoluteFile.toPath()) }
+                            }.forEach { it.deleteRecursively() }
+                        }
+                    }
+                }
+                message = if (state.cloudAutoBackup) "TXT 原件已保存，将按同步设置上传" else "TXT 原件已保存"
+            } catch (error: CancellationException) { throw error }
+              catch (error: SourceWritePermissionRequiredException) {
+                  pendingSourceSave = PendingSourceSave(bookId, onSaved)
+                  pendingSourceWriteUri = error.source
+                  message = error.message
+              }
+              catch (error: Exception) { message = error.message ?: "TXT 原件保存失败，预览修改仍保留" }
+            finally {
+                try {
+                    if (!saved && !libraryCommitStarted) withContext(NonCancellable + Dispatchers.IO) {
+                        var rollbackFailed = false
+                        try { transaction?.rollback() }
+                        catch (error: Exception) {
+                            rollbackFailed = true
+                            message = error.message ?: "TXT 外部原件恢复失败"
+                        }
+                        if (!rollbackFailed) candidateDirectory?.deleteRecursively()
+                    }
+                } finally {
+                    bookSaveProgress = bookSaveProgress - bookId
+                    editingBookIds = editingBookIds - bookId
+                    if (!saved) scheduleNativeEditPreviewSave(bookId)
+                }
+            }
+            if (saved) onSaved()
+        }
+    }
+
+    private fun isChildPath(parent: File, child: File): Boolean {
+        val prefix = parent.canonicalPath.trimEnd(File.separatorChar) + File.separator
+        return child.canonicalPath.startsWith(prefix)
+    }
+
     private data class PreparedBookReplacement(val book: Book, val count: Int, val annotation: (Annotation) -> Annotation)
 
     private suspend fun prepareEbookReplacement(book: Book, folder: File, query: String, replacement: String): PreparedBookReplacement {

@@ -31,6 +31,12 @@ data class CloudRestoredBook(
     val readingSeconds: Long = 0
 )
 
+/** The server manifest changed after this upload began; its resumable archive remains local. */
+class CloudManifestConflictException(
+    message: String = "云端书籍记录已被其他设备更改。本次上传已暂停；请在手动上传入口确认丢弃本地待上传内容后再重新上传",
+    cause: Throwable? = null
+) : java.io.IOException(message, cause)
+
 const val DEFAULT_WEBDAV_SERVER = "https://dav.jianguoyun.com/dav/"
 
 internal fun normalizeWebDavServer(value: String): String {

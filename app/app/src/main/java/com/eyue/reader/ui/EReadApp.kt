@@ -239,7 +239,8 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         if (book != null) {
             var showSpeechSettings by remember(book.id) { mutableStateOf(false) }
             var resumeSearch by remember(book.id) { mutableStateOf<ReaderSearchDraft?>(null) }
-            key(book.id, book.contentVersion, book.chapters) {
+            val modernPublication = book.format in setOf(BookFormat.EPUB, BookFormat.MOBI, BookFormat.PDF) && !book.hasTextEdits
+            key(book.id, if (modernPublication) null else book.contentVersion, if (modernPublication) null else book.chapters) {
                 val speechFactory: (android.content.Context) -> ReaderSpeechController = remember(state.speechEngine, vm.aiSpeechConfig, state.aiSpeechFallback,
                     if (state.speechEngine == SpeechEngine.AI && vm.aiSpeechConfig?.rolePromptEnabled == true) book.voiceRoles else null,
                     if (state.speechEngine == SpeechEngine.AI && vm.aiSpeechConfig?.rolePromptEnabled == true) state.commonVoiceRoles else null, networkPermission) {
@@ -261,7 +262,9 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                     onClose = ::closeReader,
                     onContentReady = contentReady,
                     preparingBehindLibrary = !nativePageReady,
-                    onReaderAnchor = { vm.engineProgress(book.id, it) },
+                    onReaderAnchor = { if (vm.activeReaderBook?.contentVersion == book.contentVersion) vm.engineProgress(book.id, it) },
+                    onSavePublication = { draftId, sourceOverride -> vm.savePublicationDraft(book.id, draftId, sourceOverride) },
+                    onReloadPublication = { sha, approximate, idle -> vm.reloadExternalPublication(book.id, book.contentVersion, sha, approximate, idle) },
                     onProgress = { chapter, page, offset, progress, imagePath -> vm.progress(chapter, page, offset, progress, book.id, imagePath) },
                     onSettings = changeReaderSettings,
                     onAddAnnotation = vm::annotate, onDeleteAnnotation = vm::deleteAnnotation,
@@ -444,6 +447,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             })
         }
         if (vm.pendingImportConflict != null) ImportBookConflictDialog(requireNotNull(vm.pendingImportConflict), vm::resolveImportConflict)
+        else if (vm.pendingCloudManifestConflict != null) CloudManifestConflictDialog(requireNotNull(vm.pendingCloudManifestConflict), vm.cloudManifestConflictBusy, vm::cancelCloudManifestConflict, vm::confirmCloudManifestConflict)
         else if (vm.pendingCloudUpload != null) CloudRestoreDialog(vm.cloudUploadConflicts, vm.meteredNetwork, vm.cloudBusy,
             vm::cancelCloudUploadConflict, { selections, metered ->
                 cloudTask { vm.resolveCloudUploadSelections(selections, metered) }
