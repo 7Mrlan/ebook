@@ -10,7 +10,6 @@ import android.webkit.WebView
 
 /** Keep Chromium's selection geometry and handles; only replace the reading actions. */
 internal class ReaderWebView(context: Context) : WebView(context) {
-    var onSelectionAction: ((ReaderSelectionAction) -> Unit)? = null
     private var activeMode: ActionMode? = null
     var enableEditing = false
         set(value) { if (field != value) { field = value; activeMode?.invalidate() } }
@@ -63,87 +62,37 @@ internal class ReaderWebView(context: Context) : WebView(context) {
             if (base is ActionMode.Callback2) base.onGetContentRect(mode, view, outRect)
             else super.onGetContentRect(mode, view, outRect)
         }
+        /**
+         * Leave the menu completely empty. A menu with zero items makes the platform skip drawing
+         * its floating container entirely — that container is the white rounded box behind the
+         * sheet — while `return true` keeps the action mode (and therefore Chromium's selection
+         * highlight and drag handles) alive.
+         *
+         * Returning false, or refusing in startActionMode, kills the selection instead; and filling
+         * the menu with our own items (the previous approach) forces the container to be drawn so
+         * it can host them. Empty is the only state that gives a selection with no platform chrome.
+         */
         override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
             val created = base.onCreateActionMode(mode, menu)
-            if (created) { activeMode = mode; if (install(menu)) mode?.invalidate() }
+            menu?.clear()
+            if (created) activeMode = mode
             return created
         }
+
         override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
-            val prepared = base.onPrepareActionMode(mode, menu)
-            install(menu)
-            // The system appends Translate/assist entries after our callback returns, and it may do
-            // so on more than one frame. Re-assert our menu on the next few frames; each pass is
-            // idempotent (ours are never removed), so this converges instead of fighting itself.
-            menu?.let { m -> keepOwnMenu(mode, m, KEEP_PASSES) }
-            return prepared || menu != null
+            base.onPrepareActionMode(mode, menu)
+            // The platform re-populates the menu before every prepare; clear it again and always
+            // report true so the mode survives.
+            menu?.clear()
+            return true
         }
 
-        /**
-         * Keep the toolbar ours while the platform finishes populating it. This used to spend a
-         * fixed number of frames unconditionally; it now stops as soon as a pass finds nothing to
-         * change, so a device with no vendor entries pays one cheap pass instead of six
-         * relayout-inducing invalidates.
-         */
-        private fun keepOwnMenu(mode: ActionMode?, menu: Menu, remaining: Int) {
-            if (remaining <= 0 || !isAttachedToWindow) return
-            postDelayed({
-                if (!isAttachedToWindow) return@postDelayed
-                if (install(menu)) mode?.invalidate()
-                if (remaining > 1) keepOwnMenu(mode, menu, remaining - 1)
-            }, 16L)
-        }
-        /**
-         * Replace everything the platform put in the toolbar — the system Translate/a11y items and
-         * the redundant Select all — with the reader's own actions. All visible actions are ALWAYS
-         * so they stay directly tappable; the overflow would otherwise swallow the rest.
-         */
-        private fun install(menu: Menu?): Boolean {
-            if (menu == null) return false
-            var changed = false
-            // Remove every item that is not ours. Leaving them merely hidden still renders a bar
-            // when a vendor injects its own (Translate/AI) entries, so they go entirely.
-            for (index in menu.size() - 1 downTo 0) {
-                val item = menu.getItem(index)
-                if (ACTIONS.none { it.first == item.itemId }) {
-                    menu.removeItem(item.itemId)
-                    changed = true
-                }
-            }
-            val shown = ACTIONS.filter { (_, action, _) ->
-                (action != ReaderSelectionAction.EDIT || enableEditing) &&
-                    (action != ReaderSelectionAction.ROLE || enableRoleSelection)
-            }
-            shown.forEachIndexed { index, (id, _, title) ->
-                if (menu.findItem(id) == null) {
-                    menu.add(READING_GROUP, id, index, title).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                    changed = true
-                }
-            }
-            return changed
-        }
-        override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
-            val action = ACTIONS.firstOrNull { it.first == item?.itemId }?.second
-            if (action != null) {
-                onSelectionAction?.invoke(action)
-                mode?.finish()
-                return true
-            }
-            return base.onActionItemClicked(mode, item)
-        }
+        // The platform menu is empty, so no item can ever be clicked here. Selection actions come
+        // from the reader's own sheet via the live-selection bridge instead.
+        override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
         override fun onDestroyActionMode(mode: ActionMode?) {
             if (activeMode === mode) activeMode = null
             base.onDestroyActionMode(mode)
         }
-    }
-    private companion object {
-        const val READING_GROUP = 0x0EAC
-        /** Frames to keep re-asserting the menu while the platform appends its own items. */
-        const val KEEP_PASSES = 6
-        val ACTIONS = listOf(
-            Triple(0x0EAD, ReaderSelectionAction.NOTE, "笔记"),
-            Triple(0x0EAE, ReaderSelectionAction.HIGHLIGHT, "标记"),
-            Triple(0x0EAF, ReaderSelectionAction.UNDERLINE, "划线"),
-            Triple(0x0EB0, ReaderSelectionAction.EDIT, "编辑"),
-            Triple(0x0EB1, ReaderSelectionAction.ROLE, "角色"))
     }
 }
