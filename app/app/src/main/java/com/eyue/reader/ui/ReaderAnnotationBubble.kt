@@ -2,6 +2,11 @@ package com.eyue.reader.ui
 
 import android.graphics.Rect as AndroidRect
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +42,55 @@ internal fun readerAnnotationBubblePlacement(anchor: Rect, visibleBounds: IntRec
     val tailMargin = (tail * 2).coerceAtMost(popupSize.width / 2).toFloat()
     return ReaderBubblePlacement(IntOffset(x, y), above,
         (anchor.center.x - x).coerceIn(tailMargin, (popupSize.width - tailMargin).coerceAtLeast(tailMargin)))
+}
+
+/**
+ * Selection-sheet flavour of [ReaderAnnotationPopup]: dark capsule, no text tail, and an entrance
+ * value the caller can drive so the surface springs in instead of appearing.
+ */
+@Composable
+internal fun ReaderSelectionPopup(anchor: Rect, motion: Boolean, onDismiss: () -> Unit,
+    content: @Composable (enter: Float) -> Unit) {
+    val enter = remember(anchor) { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(anchor) {
+        if (motion) enter.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 900f))
+    }
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val window = LocalWindowInfo.current.containerSize
+    val ime = WindowInsets.ime.getBottom(density)
+    val visible = remember(view, window, ime) {
+        val frame = AndroidRect()
+        view.getWindowVisibleDisplayFrame(frame)
+        val screen = IntArray(2); val inWindow = IntArray(2)
+        view.getLocationOnScreen(screen); view.getLocationInWindow(inWindow)
+        val originX = screen[0] - inWindow[0]; val originY = screen[1] - inWindow[1]
+        if (frame.width() > 0 && frame.height() > 0) IntRect(frame.left - originX, frame.top - originY,
+            frame.right - originX, frame.bottom - originY) else IntRect(0, 0, window.width, window.height)
+    }
+    val margin = with(density) { 10.dp.roundToPx() }
+    val provider = remember(anchor, visible, margin) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
+                layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                val bounds = IntRect(visible.left.coerceIn(0, windowSize.width), visible.top.coerceIn(0, windowSize.height),
+                    visible.right.coerceIn(0, windowSize.width), visible.bottom.coerceIn(0, windowSize.height))
+                // Anchored above the selected line, with a small gap so the capsule never touches it.
+                return readerAnnotationBubblePlacement(anchor, bounds, popupContentSize, margin, 0).offset
+            }
+        }
+    }
+    val availableWidth = with(density) { (visible.width - margin * 2).coerceAtLeast(1).toDp() }
+    Popup(popupPositionProvider = provider, onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = false, dismissOnClickOutside = true)) {
+        Box(Modifier.widthIn(max = minOf(340.dp, availableWidth)).testTag("reader_selection_sheet")) {
+            Surface(color = ReaderSheetSurfaceToken, contentColor = Color(0xFFF2F3F5),
+                shape = RoundedCornerShape(18.dp), shadowElevation = 18.dp, tonalElevation = 0.dp,
+                border = BorderStroke(1.dp, Color(0x1AFFFFFF))) {
+                content(enter.value)
+            }
+        }
+    }
 }
 
 @Composable

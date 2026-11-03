@@ -8,6 +8,8 @@ import { applyReaderColors } from './reader-colors.js'
 import { applyReaderTracking } from './reader-prose.js'
 
 let manualContact = false, lastManualMotion = 0
+// 选区稳定这么久之后才去算 CFI/前后文/原文。气泡不等它——它走 selectionLive。
+const SELECTION_DETAIL_DELAY_MS = 120
 const bridge = window.EreadBridge
 const send = (type, payload) => {
   try { bridge?.post(type, JSON.stringify(payload ?? {})) } catch (_) { /* 宿主已销毁 */ }
@@ -38,6 +40,9 @@ const paintedDocuments = new WeakMap()
 const appliedStyles = new WeakMap()
 const rendererHooks = new WeakSet()
 const fixedInputs = new Map()
+// 同一时刻只有一份活选区；记录它的文档和该文档的 pending 取消器，供跨文档拖动时互相让位。
+let lastSelectionDocument = null
+const selectionCancellers = new WeakMap()
 let selectedFont = null
 let requestedFont = null
 const documentFonts = new WeakMap()
@@ -347,10 +352,55 @@ function originalRangeText(doc, range) {
   return result
 }
 
+// 选区的宿主视口矩形。getBoundingClientRect 在 iframe 自己的视口里，先换算到宿主文档坐标，
+// 宿主再按 WebView density 换成 Android 像素。只读一次布局，不碰文本内容，用于气泡即时定位。
+function selectionAnchorRect(doc, range) {
+  let rects = []
+  try { rects = Array.from(range.getClientRects()) } catch (_) { rects = [] }
+  if (!rects.length) {
+    const box = range.getBoundingClientRect()
+    if (box && (box.width || box.height)) rects = [box]
+  }
+  if (!rects.length) return null
+  const viewWidth = doc.documentElement?.clientWidth || 1
+  const viewHeight = doc.documentElement?.clientHeight || 1
+  const visible = rects.filter(r => r.bottom > 0 && r.top < viewHeight && r.right > 0 && r.left < viewWidth)
+  const lines = visible.length ? visible : rects
+  // 气泡优先贴在选区上方（用第一行），上方放不下时翻到下方（用最后一行）。上下都报，
+  // 让宿主的 readerAnnotationBubblePlacement 能自己选边，而不是被一个固定矩形锁死。
+  const first = lines[0]
+  const last = lines[lines.length - 1]
+  const frame = doc.defaultView?.frameElement
+  const toHost = (x, y) => {
+    if (!frame) return { x, y }
+    const bounds = frame.getBoundingClientRect()
+    return { x: bounds.left + x * (frame.offsetWidth ? bounds.width / frame.offsetWidth : 1),
+      y: bounds.top + y * (frame.offsetHeight ? bounds.height / frame.offsetHeight : 1) }
+  }
+  const top = toHost(first.left, first.top)
+  const right = toHost(first.right, first.bottom)
+  const bottom = toHost(last.left, last.bottom)
+  return { left: top.x, top: top.y, right: right.x, bottom: bottom.y }
+}
+
+// Chromium 默认的选区色是灰蓝，压在纸色正文上很像"系统 bug"。这里统一换成低饱和的琥珀色，
+// 与标记用的暖色系一致，同时保留足够的对比度让选中范围清楚可读。
+function applySelectionTint(doc) {
+  if (!doc || doc.getElementById('eread-selection-tint')) return
+  try {
+    const style = doc.createElement('style')
+    style.id = 'eread-selection-tint'
+    style.textContent = '::selection{background:rgba(240,186,90,.34);color:inherit}' +
+      '::-webkit-selection{background:rgba(240,186,90,.34);color:inherit}'
+    ;(doc.head || doc.documentElement)?.append(style)
+  } catch (_) { /* 选区着色失败不影响阅读 */ }
+}
+
 function attach(doc, index) {
   if (!doc || attached.has(doc)) return
   attached.add(doc)
   bindFixedInput(doc)
+  applySelectionTint(doc)
 
   doc.addEventListener('click', event => {
     if (working || closed || view.renderer?.inputEnabled === false) {
@@ -384,28 +434,69 @@ function attach(doc, index) {
   doc.addEventListener('touchstart', () => { manualContact = true; lastManualMotion = performance.now() }, { passive: true })
   for (const name of ['touchend', 'touchcancel']) doc.addEventListener(name, () => { manualContact = false; lastManualMotion = performance.now() }, { passive: true })
   doc.addEventListener('scroll', () => { lastManualMotion = performance.now() }, { passive: true, capture: true })
+  // 选区一变化就回传矩形，气泡据此立刻出现；CFI/上下文/原文这些重活交给静默去抖。
+  // 两者分开的原因：气泡的等待时间不该等于「遍历整篇文档文本节点」的耗时。
+  // 两个定时器是同文档的：拖手柄跨页时前一个文档的 pending 任务必须先取消，否则会把旧
+  // 选区当成新选区再回传一次。
+  let liveFrame = 0
+  let detailTimer = 0
+  const cancelPending = () => {
+    if (liveFrame) { cancelAnimationFrame(liveFrame); liveFrame = 0 }
+    if (detailTimer) { clearTimeout(detailTimer); detailTimer = 0 }
+  }
+  selectionCancellers.set(doc, cancelPending)
   doc.addEventListener('selectionchange', () => {
     const selection = doc.getSelection?.()
-    if (!selection || selection.isCollapsed) return
+    if (!selection || selection.isCollapsed || !selection.rangeCount) {
+      // Do NOT cancel the detail timer here. Tapping a platform toolbar item collapses the DOM
+      // selection *before* the action is dispatched, so cancelling would kill the very pass that
+      // produces the anchor the action needs. The pending pass re-reads the selection and no-ops
+      // if it really is gone.
+      if (liveFrame) { cancelAnimationFrame(liveFrame); liveFrame = 0 }
+      if (lastSelectionDocument !== doc) return
+      lastSelectionDocument = null
+      send('selectionLive', { index, text: '', rect: null })
+      return
+    }
+    // 同一时刻只有一个文档拥有选区；别的文档（比如翻到新页后残留的旧监听）要静默让位。
+    if (lastSelectionDocument && lastSelectionDocument !== doc) {
+      selectionCancellers.get(lastSelectionDocument)?.()
+    }
+    lastSelectionDocument = doc
     const text = selection.toString().trim()
-    if (!text) return
+    if (!text) { send('selectionLive', { index, text: '', rect: null }); return }
     const range = selection.getRangeAt(0)
-    let cfi = ''
-    try { cfi = view.getCFI(index, range) } catch (_) { /* CFI 计算失败则只回传文本 */ }
-    // 批注要能在换引擎后仍然定位：把选区前后的原文一起带回去，重开书时按上下文重新找位置。
-    let before = ''
-    let after = ''
-    try {
-      const pre = doc.createRange()
-      pre.selectNodeContents(doc.body)
-      pre.setEnd(range.startContainer, range.startOffset)
-      before = pre.toString().slice(-40)
-      const post = doc.createRange()
-      post.selectNodeContents(doc.body)
-      post.setStart(range.endContainer, range.endOffset)
-      after = post.toString().slice(0, 40)
-    } catch (_) { /* 跨节点选区偶发，缺上下文不影响本次标注 */ }
-    send('selection', { text, cfi, index, before, after, sourceText: originalRangeText(doc, range) })
+    cancelPending()
+    liveFrame = requestAnimationFrame(() => {
+      liveFrame = 0
+      send('selectionLive', { index, text, rect: selectionAnchorRect(doc, range) })
+    })
+    detailTimer = setTimeout(() => {
+      detailTimer = 0
+      // Prefer the live selection, but fall back to the range captured when the detail pass was
+      // scheduled: a toolbar tap collapses the DOM selection first and we still owe it an anchor.
+      const current = doc.getSelection?.()
+      const usable = current && !current.isCollapsed && current.rangeCount
+      const live = usable ? current.getRangeAt(0) : range
+      const liveText = usable ? current.toString().trim() : text
+      if (!liveText) return
+      let cfi = ''
+      try { cfi = view.getCFI(index, live) } catch (_) { /* CFI 计算失败则只回传文本 */ }
+      // 批注要能在换引擎后仍然定位：把选区前后的原文一起带回去，重开书时按上下文重新找位置。
+      let before = ''
+      let after = ''
+      try {
+        const pre = doc.createRange()
+        pre.selectNodeContents(doc.body)
+        pre.setEnd(live.startContainer, live.startOffset)
+        before = pre.toString().slice(-40)
+        const post = doc.createRange()
+        post.selectNodeContents(doc.body)
+        post.setStart(live.endContainer, live.endOffset)
+        after = post.toString().slice(0, 40)
+      } catch (_) { /* 跨节点选区偶发，缺上下文不影响本次标注 */ }
+      send('selection', { text: liveText, cfi, index, before, after, sourceText: originalRangeText(doc, live) })
+    }, SELECTION_DETAIL_DELAY_MS)
   })
 }
 
@@ -567,8 +658,14 @@ function paintDecorations(contents = view.renderer?.getContents?.() ?? []) {
       const name = 'eread-' + String(decoration.id).replace(/[^a-zA-Z0-9_-]/g, '')
       const color = cssColor(decoration.color ?? 0x33FFC800)
       highlights.set(name, new doc.defaultView.Highlight(range)); painted.add(name)
-      css += '::highlight(' + name + '){background-color:' + color + ';' +
-        (decoration.underline ? 'text-decoration:underline;text-decoration-color:' + color + ';' : '') + '}'
+      // 划线样式是记录自身的属性：直线与波浪同色，只是 text-decoration-style 不同。
+      // 背景色仅在「标记」时保留；纯划线不加底纹，否则两者在视觉上无法区分。
+      const decoration_ = decoration.underline
+        ? 'text-decoration:underline;text-decoration-color:' + color + ';' +
+          'text-decoration-style:' + (decoration.wave ? 'wavy' : 'solid') + ';'
+        : ''
+      css += '::highlight(' + name + '){' +
+        (decoration.underline ? decoration_ : 'background-color:' + color + ';') + '}'
     }
     paintedDocuments.set(doc, painted)
     let style = doc.getElementById('eread-decoration')

@@ -22,17 +22,31 @@ object EpubTextEditor {
     data class Resource(val href: String, val text: String)
     data class Change(val expected: String, val target: String)
 
+    // Opening the reader's editor is a tap → dialog path, and the descent below (archive structure,
+    // ZIP inflate, Jsoup parse of the whole chapter) dominated it. The source file is immutable while
+    // its length/mtime are unchanged, so the derived plain text is safe to reuse across opens.
+    private const val READ_CACHE_SIZE = 4
+    private val readCache = object : LinkedHashMap<String, Resource>(READ_CACHE_SIZE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Resource>?) =
+            size > READ_CACHE_SIZE
+    }
+
     fun read(file: File, href: String): Resource {
+        val resourceHref = href.substringBefore('#')
+        val key = "${file.absolutePath}|${file.length()}|${file.lastModified()}|$resourceHref"
+        synchronized(readCache) { readCache[key]?.let { return it } }
         val item = EpubArchive(file).use { archive ->
             require(!archive.metadata(null).fixedLayout) { "固定版式暂不支持正文编辑" }
-            archive.spine.singleOrNull { it.href == href.substringBefore('#') }
+            archive.spine.singleOrNull { it.href == resourceHref }
                 ?: error("编辑资源不属于当前阅读顺序")
         }
         ZipFile(file).use { zip ->
             requireUniqueEntries(zip)
             val entry = requireNotNull(zip.getEntry(item.path)) { "编辑资源不存在" }
             val bytes = zip.getInputStream(entry).use { readBounded(it) }
-            return Resource(item.href, PublicationTextPatch.text(decode(bytes)))
+            val resource = Resource(item.href, PublicationTextPatch.text(decode(bytes)))
+            synchronized(readCache) { readCache[key] = resource }
+            return resource
         }
     }
 

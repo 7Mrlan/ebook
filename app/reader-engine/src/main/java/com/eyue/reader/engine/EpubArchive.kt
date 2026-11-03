@@ -153,12 +153,24 @@ internal class EpubArchive(file: File) : Closeable {
     }
     private val prefix: LongArray = LongArray(sizes.size + 1).also { p -> sizes.indices.forEach { p[it + 1] = p[it] + sizes[it] } }
 
+    // Derived plain text is expensive (ZIP inflate + Jsoup parse of the whole chapter) and the
+    // archive is immutable, so the result is safe to reuse. Selection anchors and the editor's
+    // source lookup both hit the same few chapters repeatedly; a small LRU keeps off the hot path
+    // without pinning every chapter of a large book.
+    private val textCache = object : LinkedHashMap<Int, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?) = size > TEXT_CACHE_SIZE
+    }
+
     fun text(index: Int): String {
+        synchronized(textCache) { textCache[index]?.let { return it } }
         val item = spine.getOrNull(index) ?: throw IndexOutOfBoundsException("EPUB chapter $index")
-        if (item.mediaType != "application/xhtml+xml" && item.mediaType != "text/html") return ""
-        val html = readText(item.path) ?: throw ReaderEngineException(
-            ReaderEngineException.Kind.CORRUPT, "EPUB 章节资源缺失：${item.href}")
-        return PublicationTextPatch.text(html)
+        val text = if (item.mediaType != "application/xhtml+xml" && item.mediaType != "text/html") "" else {
+            val html = readText(item.path) ?: throw ReaderEngineException(
+                ReaderEngineException.Kind.CORRUPT, "EPUB 章节资源缺失：${item.href}")
+            PublicationTextPatch.text(html)
+        }
+        synchronized(textCache) { textCache[index] = text }
+        return text
     }
     fun cover(): Bitmap? = structure.coverPath?.let { read(it) }?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
     fun read(path: String): ByteArray? = synchronized(zip) { zip.getEntry(path)?.let { zip.getInputStream(it).use { input -> input.readBytes() } } }
@@ -167,6 +179,9 @@ internal class EpubArchive(file: File) : Closeable {
     override fun close() = synchronized(zip) { zip.close() }
 
     companion object {
+        /** Chapters of derived text retained for repeated anchor/editor lookups. */
+        private const val TEXT_CACHE_SIZE = 4
+
         private fun publicationAnchor(item: SpineItem, index: Int, orderSize: Int, progression: Double, sha256: String?) =
             ReaderAnchor.Publication(JSONObject().put("href", item.href).put("type", item.mediaType).put("index", index)
                 .put("legacyHref", item.legacyHref)

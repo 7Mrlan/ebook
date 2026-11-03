@@ -69,6 +69,7 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
         } finally { saving = false }
     } }
     LaunchedEffect(book.id, book.contentVersion, href) {
+        val editorOpenedAt = System.nanoTime()
         try {
             val resource = withContext(Dispatchers.IO) { EpubTextEditor.read(prepareReaderSource(context, book), href) }
             original = resource.text
@@ -85,6 +86,7 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
             value = TextFieldValue(initialText, if (selected.isNotEmpty()) TextRange(0, initialText.length) else TextRange(0))
             recoverable = withContext(Dispatchers.IO) { store.load(book.id).filter { it.resourceHref == href }.maxByOrNull { it.createdAt } }
             ready = true
+            android.util.Log.i("EreadPerf", "editorReady ${(System.nanoTime() - editorOpenedAt) / 1_000_000}ms")
         } catch (failure: Exception) { if (failure is CancellationException) throw failure; error = failure.message }
     }
     LaunchedEffect(ready, from, until, recoverable, saving, autosaveRevision) {
