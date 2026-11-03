@@ -17,6 +17,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -45,8 +48,8 @@ internal fun readerAnnotationBubblePlacement(anchor: Rect, visibleBounds: IntRec
 }
 
 /**
- * Selection-sheet flavour of [ReaderAnnotationPopup]: dark capsule, no text tail, and an entrance
- * value the caller can drive so the surface springs in instead of appearing.
+ * Selection-sheet flavour of [ReaderAnnotationPopup]: dark capsule, a tail pointing at the text, and
+ * an entrance value the caller can drive so the surface springs in instead of appearing.
  */
 @Composable
 internal fun ReaderSelectionPopup(anchor: Rect, motion: Boolean, onDismiss: () -> Unit,
@@ -68,25 +71,73 @@ internal fun ReaderSelectionPopup(anchor: Rect, motion: Boolean, onDismiss: () -
         if (frame.width() > 0 && frame.height() > 0) IntRect(frame.left - originX, frame.top - originY,
             frame.right - originX, frame.bottom - originY) else IntRect(0, 0, window.width, window.height)
     }
-    val margin = with(density) { 10.dp.roundToPx() }
-    val provider = remember(anchor, visible, margin) {
+    val margin = with(density) { 12.dp.roundToPx() }
+    // A tail plus breathing room, so the capsule reads as pointing at the text rather than as a
+    // stray box dropped on top of it.
+    val tail = with(density) { 9.dp.roundToPx() }
+    var placement by remember(anchor) { mutableStateOf(ReaderBubblePlacement(IntOffset.Zero, true, 20f)) }
+    val provider = remember(anchor, visible, margin, tail) {
         object : PopupPositionProvider {
             override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize,
                 layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
                 val bounds = IntRect(visible.left.coerceIn(0, windowSize.width), visible.top.coerceIn(0, windowSize.height),
                     visible.right.coerceIn(0, windowSize.width), visible.bottom.coerceIn(0, windowSize.height))
-                // Anchored above the selected line, with a small gap so the capsule never touches it.
-                return readerAnnotationBubblePlacement(anchor, bounds, popupContentSize, margin, 0).offset
+                return readerAnnotationBubblePlacement(anchor, bounds, popupContentSize, margin, tail)
+                    .also { placement = it }.offset
             }
         }
     }
     val availableWidth = with(density) { (visible.width - margin * 2).coerceAtLeast(1).toDp() }
     Popup(popupPositionProvider = provider, onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = false, dismissOnClickOutside = true)) {
-        Box(Modifier.widthIn(max = minOf(340.dp, availableWidth)).testTag("reader_selection_sheet")) {
-            Surface(color = ReaderSheetSurfaceToken, contentColor = Color(0xFFF2F3F5),
-                shape = RoundedCornerShape(18.dp), shadowElevation = 18.dp, tonalElevation = 0.dp,
-                border = BorderStroke(1.dp, Color(0x1AFFFFFF))) {
+        // The shadow bleeds past the capsule, so the popup carries its own inset; without it the
+        // popup window clips the blur and the shadow reads as a hard edge.
+        Box(Modifier.padding(12.dp)
+            .widthIn(max = minOf(340.dp, availableWidth)).testTag("reader_selection_sheet")) {
+            val half = with(density) { 9.dp.toPx() }
+            val tailHeight = tail.toFloat()
+            val corner = with(density) { 18.dp.toPx() }
+            Canvas(Modifier.matchParentSize()) {
+                val middle = placement.tailX.coerceIn(0f, size.width)
+                val bodyTop = if (placement.above) 0f else tailHeight
+                val bodyBottom = if (placement.above) size.height - tailHeight else size.height
+                val triangle = Path().apply {
+                    if (placement.above) {
+                        moveTo(middle - half, size.height - tailHeight)
+                        lineTo(middle + half, size.height - tailHeight)
+                        lineTo(middle, size.height)
+                    } else {
+                        moveTo(middle, 0f)
+                        lineTo(middle + half, tailHeight)
+                        lineTo(middle - half, tailHeight)
+                    }
+                    close()
+                }
+                // One silhouette (capsule + tail) so the shadow belongs to the whole shape.
+                val silhouette = android.graphics.Path().apply {
+                    addPath(triangle.asAndroidPath())
+                    addRoundRect(android.graphics.RectF(0f, bodyTop, size.width, bodyBottom),
+                        corner, corner, android.graphics.Path.Direction.CW)
+                }
+                val wash = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.argb(20, 0, 0, 0)
+                    style = android.graphics.Paint.Style.FILL
+                }
+                val washOffset = with(density) { 3.dp.toPx() }
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.save()
+                    canvas.nativeCanvas.translate(0f, washOffset)
+                    canvas.nativeCanvas.drawPath(silhouette, wash)
+                    canvas.nativeCanvas.restore()
+                }
+                drawPath(triangle, ReaderSheetSurfaceToken)
+            }
+            Surface(modifier = Modifier.padding(top = if (placement.above) 0.dp else 10.dp,
+                bottom = if (placement.above) 10.dp else 0.dp),
+                color = ReaderSheetSurfaceToken, contentColor = Color(0xFFF2F3F5),
+                shape = RoundedCornerShape(18.dp), shadowElevation = 20.dp, tonalElevation = 0.dp,
+                border = BorderStroke(1.dp, Color(0x1FFFFFFF))) {
                 content(enter.value)
             }
         }
