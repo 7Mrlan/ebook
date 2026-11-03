@@ -66,3 +66,7 @@
 源码冻结后从app执行compileDebugKotlin/lintVitalRelease/assembleRelease/assembleDebug成功（1m12s，221任务/32执行），git diff空白检查通过。Release APK为31962557字节，SHA256 23fabe2446d61ca62266dc80cc2a973cb68e1d7b372f9664b04859c54be1b031；包名com.luoshu.reader / 3.0.0 / code46；本地Android Debug证书SHA256 0f154b53a60a4c09c16bdf67b7c47344feac50d146bc6dd6aaf27fe1a8dd1038（不是远端正式包）。APK host.js与源码相同，DEX中应用修改/应用替换/关键词/预览/Callback2标记已核验。
 
 多轮对抗性审查修复了菜单准备返回值、窄屏主次动作、预览owner变化导致位置/批注丢失、已保存sidecar旧尾沿覆盖新库，以及实际Android路径别名误删。保存tail用base/target书籍+notes指纹门控；不确定数据保留待核对，不能凭旧CFI自动升级身份。现阶段未覆盖所有手机供应商、云服务并发/断电/任意复杂HTML；跨节点结构不确定的修改仍拒绝并保留草稿。仅本地提交，不自动推送发布。
+
+## 发布授权（2026-11-03）
+
+用户随后明确要求“提交并发布”，撤销本轮不推送限制。核心修复4b54544；发布前合回main自动生成的build74更新清单97a5d10，仅update.json/release/update.json变化，无新增远端业务源码。推送develop/main触发既有Android Release：自动递增版本、正式签名并同步7Mrlan/luoshu-release公开镜像。只确认工作流已接收，不持续监听或把触发当成安装包已发布。超长单资源MOBI冷开限制保持原记录，不因发布标成已解决。
