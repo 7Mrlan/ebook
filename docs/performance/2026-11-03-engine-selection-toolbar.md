@@ -36,10 +36,13 @@ host.js `selectionchange` 拆两段：
 
 - `startActionModeForChild` 必须一并覆盖：Chromium 的选区在 iframe 子视图中，
   请求从这个重载进入，只覆盖 `startActionMode` 时系统工具栏原封不动（设备日志已证）。
-- `install()` 移除所有非我方菜单项（系统 Translate/AI 项在 onCreate 之后注入，
-  且 `onCreate` 时 menu 仍为空），只保留我方动作。
-- 系统会在后续帧继续追加，因此 `onPrepareActionMode` 之后按帧重复清理（`KEEP_PASSES`），
-  每次幂等，收敛而非互相打架。
+- **菜单必须彻底清空（`menu.clear()`），一条我方条目都不留。** 这一步是"白色系统浮框"消失的关键：
+  Android 只有在 ActionMode 菜单有内容时才绘制它的浮动容器，那个容器就是白框本身。
+  先前"删掉系统项、加回自己的项"的做法，等于强制容器必须存在来承载我方条目，白框因此一直在。
+  `onCreateActionMode` 与 `onPrepareActionMode` 都要 clear（platform 每次 prepare 前会重新填充），
+  且必须 `return true` 以保住 ActionMode 与选区手柄。
+  该做法与上游 ERead 的 `EbookReaderSurface.selection()` 一致。
+- 菜单为空后不再需要任何逐帧清理——从未放入内容，也就没有内容需要反复擦除。
 
 ### 3. 标记色盘 + 划线独立样式（需求 2、3）
 - 弹层内“标记”“划线”各进二级面板：色盘（黄/绿/蓝/粉）+ 划线样式（直线/波浪）。
@@ -79,6 +82,6 @@ host.js `selectionchange` 拆两段：
 ## 未覆盖
 
 - 未在真机（非模拟器）验证手感与帧率；模拟器只证明行为正确，不证明 jank 为 0。
-- 系统厂商注入的 AI/翻译项清除用 `postDelayed` 逐帧复核，但已改为**条件式**：某一趟没有改动就立即停止。
-  无水印/无厂商项的设备只花 1 次 16ms 回调、且不触发 invalidate；有厂商项时才继续追帧。
+- 菜单清空策略依赖 platform 不再向已清空的菜单追加可见项；已在 API 36 模拟器确认系统框与
+  Translate 项均不出现，但未覆盖所有厂商 ROM。
 - 超长单资源 MOBI 冷开慢的问题不在本轮范围。
