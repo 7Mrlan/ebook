@@ -20,6 +20,10 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuDropdownProvider
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.LocalView
@@ -35,6 +39,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import com.eyue.reader.data.AnnotationKind
+import com.eyue.reader.data.UnderlineStyle
 import com.eyue.reader.data.ChineseTextConverter
 
 internal data class ReaderSelectedPassage(
@@ -58,6 +63,8 @@ internal fun ReaderSelectableText(
     pageStart: Int,
     selectionReset: Int,
     onAction: (ReaderSelectedPassage, AnnotationKind) -> Unit,
+    /** Carries the palette/underline choice the sheet collected; falls back to [onAction]. */
+    onActionStyled: ((ReaderSelectedPassage, AnnotationKind, Long, UnderlineStyle) -> Unit)? = null,
     modifier: Modifier = Modifier,
     onTextLayout: (TextLayoutResult) -> Unit = {},
     onTextTap: (Int, Rect) -> Unit = { _, _ -> },
@@ -74,8 +81,14 @@ internal fun ReaderSelectableText(
     var toolbarHandedOff by remember(chapter, pageStart, text.text) { mutableStateOf(false) }
     var toolbarRect by remember { mutableStateOf(Rect.Zero) }
     var copyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Newer Compose routes text selection through the context-menu providers rather than
+    // LocalTextToolbar; without these the platform's own menu is shown (verified on device: the
+    // custom toolbar's showMenu was never called). Mirrors the upstream reader's approach.
+    var contextMenuData by remember(chapter, pageStart) { mutableStateOf<TextContextMenuDataProvider?>(null) }
+    var contextMenuSession by remember(chapter, pageStart) { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Unit>?>(null) }
     val latestValue by rememberUpdatedState(value)
     val latestAction by rememberUpdatedState(onAction)
+    val latestActionStyled by rememberUpdatedState(onActionStyled)
     val latestTap by rememberUpdatedState(onTextTap)
     val latestEdit by rememberUpdatedState(onEdit)
     val latestRole by rememberUpdatedState(onRole)
@@ -129,7 +142,29 @@ internal fun ReaderSelectableText(
             override fun hide() { toolbarVisible = false }
         }
     }
-    CompositionLocalProvider(LocalTextToolbar provides toolbar) {
+    // Selection in current Compose arrives here, not through LocalTextToolbar. Suspending until the
+    // sheet closes is what keeps the platform from drawing its own menu over ours.
+    val contextMenu = remember(chapter, pageStart) {
+        object : TextContextMenuProvider {
+            override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+                if (toolbarHandedOff || !latestMenuEnabled) return
+                val session = kotlinx.coroutines.CompletableDeferred<Unit>()
+                contextMenuSession?.complete(Unit)
+                contextMenuSession = session
+                contextMenuData = dataProvider
+                copyAction = null
+                toolbarVisible = true
+                try { session.await() } finally {
+                    if (contextMenuSession === session) { toolbarVisible = false; contextMenuData = null }
+                }
+            }
+        }
+    }
+    CompositionLocalProvider(
+        LocalTextToolbar provides toolbar,
+        LocalTextContextMenuToolbarProvider provides contextMenu,
+        LocalTextContextMenuDropdownProvider provides contextMenu,
+    ) {
         BasicTextField(
             value = value.copy(annotatedString = text),
             onValueChange = { newValue -> value = newValue.copy(annotatedString = text) },
@@ -170,43 +205,96 @@ internal fun ReaderSelectableText(
     }
     if (toolbarVisible && !toolbarHandedOff && selectionMenuEnabled && !value.selection.collapsed) {
         val location = IntArray(2).also(view::getLocationInWindow)
-        val anchor = toolbarRect.translate(location[0].toFloat(), location[1].toFloat())
-        ReaderAnnotationPopup(anchor, onDismiss = { toolbarVisible = false }) {
-                fun selectedPassage(): ReaderSelectedPassage? {
-                    val selected = latestValue.selection
-                    val start = selected.min.coerceIn(0, text.length)
-                    val end = selected.max.coerceIn(start, text.length)
-                    return if (end > start) ReaderSelectedPassage(chapter, page, pageStart + start, pageStart + end,
-                        text.text.substring(start, end), anchor = anchor) else null
+        // The context-menu path never reports a rect, so derive the selection's real bounds from the
+        // laid-out text. Falling back to toolbarRect would anchor the sheet at (0,0) — the top of the
+        // screen — which is exactly what it looked like before.
+        val anchor = run {
+            val layout = textLayout
+            val place = coordinates
+            val selection = value.selection
+            if (layout != null && place?.isAttached == true && !selection.collapsed) {
+                val start = selection.min.coerceIn(0, text.length)
+                val end = selection.max.coerceIn(start, text.length)
+                if (end > start) {
+                    val first = layout.getBoundingBox(start)
+                    val lastLine = layout.getLineForOffset(end - 1)
+                    val last = layout.getBoundingBox(maxOf(start, layout.getLineStart(lastLine)))
+                    val topLeft = place.localToWindow(androidx.compose.ui.geometry.Offset(first.left, first.top))
+                    val bottomRight = place.localToWindow(androidx.compose.ui.geometry.Offset(last.right, first.bottom))
+                    Rect(topLeft.x, topLeft.y, maxOf(topLeft.x + 1f, bottomRight.x),
+                        maxOf(topLeft.y + 1f, bottomRight.y))
+                } else toolbarRect.translate(location[0].toFloat(), location[1].toFloat())
+            } else toolbarRect.translate(location[0].toFloat(), location[1].toFloat())
+        }
+        // The same sheet the engine reader draws: dark capsule, icon actions, colour palette and
+        // underline style, so every format looks and behaves identically.
+        fun selectedPassage(): ReaderSelectedPassage? {
+            val selected = latestValue.selection
+            val start = selected.min.coerceIn(0, text.length)
+            val end = selected.max.coerceIn(start, text.length)
+            return if (end > start) ReaderSelectedPassage(chapter, page, pageStart + start, pageStart + end,
+                text.text.substring(start, end), anchor = anchor) else null
+        }
+        ReaderSelectionSheet(
+            request = ReaderSelectionRequest(
+                text = text.text.substring(latestValue.selection.min.coerceIn(0, text.length),
+                    latestValue.selection.max.coerceIn(0, text.length)),
+                quote = null,
+                rect = anchor,
+                anchorReady = true,
+            ),
+            onDismiss = { toolbarVisible = false; contextMenuSession?.complete(Unit) },
+            onNote = {
+                selectedPassage()?.let { passage ->
+                    toolbarHandedOff = true; toolbarVisible = false
+                    contextMenuSession?.complete(Unit)
+                    latestAction(passage, AnnotationKind.NOTE)
                 }
-                fun action(kind: AnnotationKind) {
-                    val passage = selectedPassage() ?: return
-                    toolbarHandedOff = true
-                    toolbarVisible = false
-                    latestAction(passage, kind)
+            },
+            onMark = { color ->
+                selectedPassage()?.let { passage ->
+                    toolbarHandedOff = true; toolbarVisible = false
+                    contextMenuSession?.complete(Unit)
+                    val styled = latestActionStyled
+                    if (styled != null) styled(passage, AnnotationKind.HIGHLIGHT, color, UnderlineStyle.STRAIGHT)
+                    else latestAction(passage, AnnotationKind.HIGHLIGHT)
                 }
-                val actions = listOf(
-                    ReaderCompactAction("note", "笔记") { action(AnnotationKind.NOTE) },
-                    ReaderCompactAction("highlight", "标记") { action(AnnotationKind.HIGHLIGHT) },
-                    ReaderCompactAction("underline", "划线") { action(AnnotationKind.UNDERLINE) }
-                ) + listOfNotNull(if (onRole != null) ReaderCompactAction("role", "角色") {
+            },
+            onUnderline = { style, color ->
+                selectedPassage()?.let { passage ->
+                    toolbarHandedOff = true; toolbarVisible = false
+                    contextMenuSession?.complete(Unit)
+                    val styled = latestActionStyled
+                    if (styled != null) styled(passage, AnnotationKind.UNDERLINE, color, style)
+                    else latestAction(passage, AnnotationKind.UNDERLINE)
+                }
+            },
+            onCopy = {
+                copyAction?.invoke() ?: clipboard.setText(AnnotatedString(
+                    value.annotatedString.text.substring(value.selection.min, value.selection.max)))
+                toolbarVisible = false
+                contextMenuSession?.complete(Unit)
+                value = value.copy(selection = TextRange(value.selection.max))
+                focus.clearFocus()
+            },
+            onEdit = onEdit?.let { edit ->
+                {
                     selectedPassage()?.let { passage ->
                         toolbarHandedOff = true; toolbarVisible = false
-                        latestRole?.invoke(passage)
+                        contextMenuSession?.complete(Unit)
+                        edit(passage)
                     }
-                } else null) + listOfNotNull(if (onEdit != null) ReaderCompactAction("edit", "编辑") {
-                    val passage = selectedPassage()
-                    if (passage != null) {
-                        toolbarHandedOff = true; toolbarVisible = false
-                        latestEdit?.invoke(passage)
-                    }
-                } else null) + ReaderCompactAction("copy", "复制") {
-                    copyAction?.invoke() ?: clipboard.setText(AnnotatedString(value.annotatedString.text.substring(value.selection.min, value.selection.max)))
-                    toolbarVisible = false
-                    value = value.copy(selection = TextRange(value.selection.max))
-                    focus.clearFocus()
                 }
-                ReaderCompactActionMenu(actions, Modifier.testTag("reader_selection_menu"), moreTag = "reader_selection_more")
-        }
+            },
+            onRole = onRole?.let { role ->
+                {
+                    selectedPassage()?.let { passage ->
+                        toolbarHandedOff = true; toolbarVisible = false
+                        contextMenuSession?.complete(Unit)
+                        role(passage)
+                    }
+                }
+            },
+        )
     }
 }

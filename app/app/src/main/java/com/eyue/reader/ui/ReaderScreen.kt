@@ -682,14 +682,16 @@ internal fun ReaderScreen(
             scope.launch { snackbar.showSnackbar("已添加书签") }
         }
     }
-    fun openSelection(selection: ReaderSelectedPassage, kind: AnnotationKind) {
+    fun openSelection(selection: ReaderSelectedPassage, kind: AnnotationKind,
+        color: Long = ReaderMarkColors.first().second, style: UnderlineStyle = UnderlineStyle.STRAIGHT) {
         tappedNoteIds = emptyList()
         tappedSourceFootnote = null
         selectedPassage = selection.copy(anchor = selection.anchor ?: pointerAnchor)
         editorKind = kind
         noteDraft = ""
-        markColor = ReaderMarkColors.first().second
-        underlineStyle = UnderlineStyle.STRAIGHT
+        // The sheet already collected these, so keep them instead of resetting to defaults.
+        markColor = color
+        underlineStyle = style
         chromeVisible = false
     }
     fun openTxtEditor(selection: ReaderSelectedPassage) {
@@ -1403,7 +1405,9 @@ internal fun ReaderScreen(
                             } else ReaderSelectableText(rememberReaderAnnotatedPage(renderDocument.text.getOrNull(sourceChapter).orEmpty(), page, book.id, sourceChapter, annotations, highlightQuery,
                                 colors.primaryContainer, settings.nightMode, renderDocument.sourceStyles.getOrNull(sourceChapter), textStyle, spokenRange(sourceChapter),
                                 renderChapters.getOrNull(sourceChapter)?.sourceFootnotes.orEmpty(), highlightMatch), textStyle, sourceChapter, index, page.start, selectionReset,
-                                onAction = { selection, kind -> openSelection(selection, kind) }, modifier = Modifier.fillMaxWidth()
+                                onAction = { selection, kind -> openSelection(selection, kind) },
+                                onActionStyled = { selection, kind, color, style -> openSelection(selection, kind, color, style) },
+                                modifier = Modifier.fillMaxWidth()
                                     .onSizeChanged { scrollBlockHeights[sourceChapter to index] = it.height }.padding(bottom =
                                     if (readerParagraphGapAfter(renderDocument.text.getOrNull(sourceChapter).orEmpty(), page.end))
                                         with(density) { (textStyle.fontSize.value * (renderDocument.sourceStyles.getOrNull(sourceChapter)
@@ -1470,7 +1474,9 @@ internal fun ReaderScreen(
                             } else ReaderSelectableText(rememberReaderAnnotatedPage(sourceText, page, book.id, sourceChapter, annotations, highlightQuery,
                                 colors.primaryContainer, settings.nightMode, content.styles, textStyle, spokenRange(sourceChapter),
                                 content.chapter.sourceFootnotes, highlightMatch), textStyle, sourceChapter, sourcePage, page.start, selectionReset,
-                                onAction = { selection, kind -> if (interactive) openSelection(selection, kind) }, modifier = Modifier.fillMaxSize().padding(readerContentPadding(settings)),
+                                onAction = { selection, kind -> if (interactive) openSelection(selection, kind) },
+                                onActionStyled = { selection, kind, color, style -> if (interactive) openSelection(selection, kind, color, style) },
+                                modifier = Modifier.fillMaxSize().padding(readerContentPadding(settings)),
                                 onTextLayout = { if (interactive && current != null)
                                     rememberLayout(sourceChapter, sourcePage, it, renderDocument, renderPages, renderGeneration, renderStore) },
                                 onTextTap = { offset, anchor -> if (interactive) tapText(sourceChapter, offset, anchor) },
