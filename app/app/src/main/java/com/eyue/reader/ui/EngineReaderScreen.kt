@@ -811,10 +811,14 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         dismissButton = { TextButton(onClick = { passwordDraft = ""; passwordNeeded = false }) { Text("取消") } })
     editingAnchor?.let { target -> onSavePublication?.let { save ->
         PublicationEditor(book, target, editingMatch, onSave = { id, override ->
-            save(id, override)
+            // The chapter is already on screen from onPreview; persistence runs in the background so
+            // the dialog can close immediately instead of holding the user hostage for a rewrite.
             editingAnchor = null; editingMatch = null; panel = null; chrome = true
             searchHit = null; searchOrigin = null
-        }, onDismiss = { editingAnchor = null; editingMatch = null }, initialReplacement = editingReplacement, paper = background, ink = foreground)
+            save(id, override)
+        }, onDismiss = { editingAnchor = null; editingMatch = null },
+            onPreview = { href, text -> operation { sessionRef?.applyResourcePreview(href, text) } },
+            initialReplacement = editingReplacement, paper = background, ink = foreground)
     } }
 
     if (reloadPrompt && sourceChange != null && editingAnchor == null) AlertDialog(

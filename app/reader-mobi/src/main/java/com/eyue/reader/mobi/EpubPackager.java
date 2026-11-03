@@ -544,7 +544,8 @@ final class EpubPackager {
             if (target.equals(source)) throw error(
                 MobiConversionException.Reason.IO, "Split target collides with source resource");
             String normalized = normalizeChapter(chunks.get(i), anchorOwners, fileposOwners, localFilepos.get(i));
-            Files.writeString(target, normalized, StandardCharsets.UTF_8);
+            // Files.writeString is Java 11 / API 33+; minSdk here is 28, so write bytes.
+            Files.write(target, normalized.getBytes(StandardCharsets.UTF_8));
             // Registered here rather than after the manifest splice: the orphan-resource check runs
             // before the splice and would otherwise flag every generated chapter as unreferenced.
             generatedResources.add(target);

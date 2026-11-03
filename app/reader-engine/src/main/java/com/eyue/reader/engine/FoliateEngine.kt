@@ -324,6 +324,12 @@ object FoliateEngine {
         @Volatile private var lastSelection: ReaderSelection? = null
         /** Latest live selection rectangle; the debounced anchor pass attaches it to the selection. */
         @Volatile private var lastSelectionRect: RectF? = null
+        /**
+         * In-memory replacements for package resources, keyed by href. Edited chapters are served
+         * from here so a preview edit takes effect on the next resource load instead of rewriting
+         * the whole EPUB; nothing is written to disk until the user saves for real.
+         */
+        private val overrides = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
         private var decorations: List<ReaderDecoration> = emptyList()
 
         private val webView: ReaderWebView = ReaderWebView(application).apply {
@@ -413,7 +419,10 @@ object FoliateEngine {
                     path == "$resourceBase/entry" -> {
                         val name = url.getQueryParameter("name") ?: return missing()
                         if (!archive.entrySizes.containsKey(name)) return missing()
-                        archive.read(name)?.let { bytes("application/octet-stream", it) } ?: missing()
+                        // Overrides win: they are the live edit preview for this session.
+                        overrides[name]?.let { bytes("application/octet-stream", it) }
+                            ?: archive.read(name)?.let { bytes("application/octet-stream", it) }
+                            ?: missing()
                     }
                     path.startsWith("/opencc/") -> dictionary(path.removePrefix("/opencc/"))
                     path.startsWith("/font/") -> font(path.removePrefix("/font/")) ?: missing()
@@ -818,6 +827,15 @@ object FoliateEngine {
                 .put("after", source.substring(end, minOf(source.length, end + 40))))
             sourceHighlight?.let { locator.getJSONObject("text").put("sourceHighlight", it) }
             return ReaderAnchor.Publication(locator.toString(), originalSha256)
+        }
+
+        override suspend fun applyResourcePreview(href: String, text: String) {
+            // Replace the resource and re-ask the renderer for the current page. Rebuilding only the
+            // affected document is the renderer's job; we just invalidate the cached bytes.
+            overrides[href.substringBefore('#')] = text.toByteArray(Charsets.UTF_8)
+            withContext(Dispatchers.Main.immediate) {
+                webView.evaluateJavascript("window.eread?.reloadResource(${JSONObject.quote(href)})") { }
+            }
         }
 
         override suspend fun selection(): ReaderSelection? = lastSelection

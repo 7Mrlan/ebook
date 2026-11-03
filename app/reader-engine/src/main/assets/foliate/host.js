@@ -974,6 +974,34 @@ window.eread = {
   clearSelection() {
     for (const content of view.renderer?.getContents?.() ?? []) content.doc.getSelection?.()?.removeAllRanges()
   },
+
+  /**
+   * Re-fetch a resource that the host has just replaced (an unsaved edit preview). Only the
+   * documents already holding that href are reloaded, so the reader keeps its position and the
+   * rest of the book is untouched.
+   */
+  async reloadResource(href) {
+    const renderer = view.renderer
+    if (!renderer) return false
+    const target = String(href ?? '').split('#')[0]
+    if (!target) return false
+    const contents = renderer.getContents?.() ?? []
+    let reloaded = false
+    for (const { doc, index } of contents) {
+      try {
+        if (doc?.documentURI && new URL(doc.documentURI).pathname.split('/').pop() !== target.split('/').pop()) continue
+      } catch (_) { /* 无法解析的 documentURI 不值得中断重载 */ }
+      const reload = renderer.reloadDocument?.bind(renderer)
+      if (reload) { await reload(index); reloaded = true }
+    }
+    if (!reloaded && renderer.prepareVisible) {
+      // No live document matches yet (the edited chapter is not on screen). Just drop caches so the
+      // next navigation fetches the new bytes.
+      await renderer.prepareVisible()
+      reloaded = true
+    }
+    return reloaded
+  },
 }
 
 send('hostReady')

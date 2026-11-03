@@ -127,6 +127,11 @@ interface ReaderSession : AutoCloseable {
     /** Drop the live text selection, e.g. after the reader's own sheet committed or was dismissed. */
     suspend fun clearSelection() {}
     fun decorate(decorations: List<ReaderDecoration>)
+    /**
+     * Serves [text] in place of the package resource [href] for this session only. Used to show an
+     * edit immediately; the EPUB itself is untouched until an explicit save.
+     */
+    suspend fun applyResourcePreview(href: String, text: String) {}
     suspend fun search(query: String, limit: Int = 200): List<ReaderSearchMatch>
     suspend fun search(request: ReaderSearchRequest): ReaderSearchPage = collectReaderSearchPage(searchBatches(request))
     fun searchBatches(request: ReaderSearchRequest): Flow<ReaderSearchBatch>
