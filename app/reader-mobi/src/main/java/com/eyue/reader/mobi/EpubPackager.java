@@ -201,12 +201,22 @@ final class EpubPackager {
                 zip.finish(); zip.flush(); stream.getFD().sync();
             }
             checkActive.run();
-            // Both paths share a parent filesystem. Link+unlink publishes without replacing an
-            // existing cache, unlike ATOMIC_MOVE whose replacement semantics vary by provider.
-            Files.createLink(target, temporary);
+            publish(temporary, target, checkActive);
         } finally {
             Files.deleteIfExists(temporary);
         }
+    }
+
+    private static synchronized void publish(Path temporary, Path target, Runnable checkActive) throws Exception {
+        // Android's non-atomic Files.move checks the target before rename, so concurrent MOBI
+        // conversions must share this lock to keep that check and publication from racing. The
+        // staging file is in the target directory; default move keeps the complete ZIP together
+        // and, without REPLACE_EXISTING, leaves a prior cache untouched.
+        checkActive.run();
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            throw error(MobiConversionException.Reason.IO, "Destination already exists");
+        }
+        Files.move(temporary, target);
     }
 
     private static boolean appendNcx(Document document, Element list, Element source, Path base) throws Exception {

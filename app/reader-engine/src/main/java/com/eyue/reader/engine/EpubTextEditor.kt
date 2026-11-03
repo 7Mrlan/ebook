@@ -5,7 +5,6 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -16,9 +15,12 @@ import java.util.zip.ZipOutputStream
 /** Only a reflowable source resource is editable. Package paths never come from arbitrary UI text. */
 object EpubTextEditor {
     private const val MAX_RESOURCE_BYTES = 4 * 1024 * 1024
+    private const val MAX_BATCH_RESOURCES = 500
+    private const val MAX_BATCH_TEXT_BYTES = 64L * 1024 * 1024
     private const val COPY_BUFFER_BYTES = 64 * 1024
 
     data class Resource(val href: String, val text: String)
+    data class Change(val expected: String, val target: String)
 
     fun read(file: File, href: String): Resource {
         val item = EpubArchive(file).use { archive ->
@@ -41,36 +43,53 @@ object EpubTextEditor {
         expected: String,
         target: String,
         checkActive: () -> Unit = {}
+    ) = prepareMany(file, destination, mapOf(href to Change(expected, target)), checkActive)
+
+    /** Rewrites multiple reading-order resources in one ZIP pass, keeping unchanged bytes verifiable. */
+    fun prepareMany(
+        file: File,
+        destination: File,
+        changes: Map<String, Change>,
+        checkActive: () -> Unit = {}
     ) {
         require(file.canonicalFile != destination.canonicalFile) { "候选文件不能覆盖正在读取的原件" }
         val parent = destination.absoluteFile.parentFile ?: throw IOException("候选文件目录不存在")
         require(parent.isDirectory) { "候选文件目录不存在" }
-        checkActive()
-        val item = EpubArchive(file).use { archive ->
-            require(!archive.metadata(null).fixedLayout) { "固定版式暂不支持正文编辑" }
-            archive.spine.singleOrNull { it.href == href.substringBefore('#') } ?: error("编辑资源已失效")
+        val requested = LinkedHashMap<String, Change>()
+        var batchTextBytes = 0L
+        changes.forEach { (rawHref, change) ->
+            val href = rawHref.substringBefore('#')
+            require(href.isNotBlank() && requested.putIfAbsent(href, change) == null) { "同一 EPUB 资源被重复编辑" }
+            requireWellFormedUtf16(change.expected)
+            requireWellFormedUtf16(change.target)
+            batchTextBytes += utf8Bytes(change.expected) + utf8Bytes(change.target)
+            require(batchTextBytes <= MAX_BATCH_TEXT_BYTES) { "本次批量编辑文本超过 64 MiB" }
         }
+        require(requested.isNotEmpty() && requested.size <= MAX_BATCH_RESOURCES) { "本次编辑资源数必须在 1 到 500 之间" }
+        checkActive()
+        val entryByHref = EpubArchive(file).use { archive ->
+            require(!archive.metadata(null).fixedLayout) { "固定版式暂不支持正文编辑" }
+            requested.keys.associateWith { href ->
+                archive.spine.singleOrNull { it.href == href }?.path ?: error("编辑资源已失效：$href")
+            }
+        }
+        require(entryByHref.values.toSet().size == entryByHref.size) { "多个目录资源映射到了同一 EPUB 文件" }
 
         val temporary = File.createTempFile(".luoshu-epub-edit-", ".tmp", parent)
         try {
             val expectedHashes = HashMap<String, String>()
+            val allEntryNames = HashSet<String>()
+            val changesByPath = entryByHref.entries.associate { (href, path) -> path to (href to requested.getValue(href)) }
             ZipFile(file).use { zip ->
-                requireUniqueEntries(zip)
-                val entry = requireNotNull(zip.getEntry(item.path)) { "编辑资源不存在" }
-                require(entry.size < 0 || entry.size <= MAX_RESOURCE_BYTES) { "正文资源过大" }
-                val original = zip.getInputStream(entry).use { readBounded(it, checkActive) }
-                val updated = PublicationTextPatch.replace(decode(original), expected, target, checkActive)
-                    .let(::updateDeclaredEncoding)
-                val updatedBytes = updated.toByteArray(Charsets.UTF_8)
-                require(updatedBytes.size <= MAX_RESOURCE_BYTES) { "修改后的正文资源超过 4 MiB" }
-
+                requireUniqueEntries(zip, checkActive)
                 ZipOutputStream(temporary.outputStream().buffered()).use { output ->
                     zip.comment?.let(output::setComment)
                     val sourceEntries = zip.entries()
                     while (sourceEntries.hasMoreElements()) {
                         checkActive()
                         val old = sourceEntries.nextElement()
-                        val next = if (old.name == item.path) {
+                        allEntryNames += old.name
+                        val next = if (old.name in changesByPath) {
                             ZipEntry(old.name).apply {
                                 time = old.time
                                 comment = old.comment
@@ -81,7 +100,14 @@ object EpubTextEditor {
                             ZipEntry(old).apply { if (method == ZipEntry.DEFLATED) compressedSize = -1 }
                         }
                         output.putNextEntry(next)
-                        if (old.name == item.path) {
+                        val change = changesByPath[old.name]
+                        if (change != null) {
+                            require(old.size < 0 || old.size <= MAX_RESOURCE_BYTES) { "正文资源过大：${change.first}" }
+                            val original = zip.getInputStream(old).use { readBounded(it, checkActive) }
+                            val updated = PublicationTextPatch.replace(decode(original), change.second.expected, change.second.target, checkActive)
+                                .let(::updateDeclaredEncoding)
+                            val updatedBytes = updated.toByteArray(Charsets.UTF_8)
+                            require(updatedBytes.size <= MAX_RESOURCE_BYTES) { "修改后的正文资源超过 4 MiB：${change.first}" }
                             writeChecked(output, updatedBytes, checkActive)
                         } else {
                             val digest = MessageDigest.getInstance("SHA-256")
@@ -93,9 +119,8 @@ object EpubTextEditor {
                 }
             }
 
-            verifyUnchangedResources(temporary, expectedHashes, checkActive)
-            checkActive()
-            require(read(temporary, href).text == target) { "修改后的 EPUB 正文校验失败" }
+            require(changesByPath.keys.all { it in allEntryNames }) { "修改资源不在 EPUB ZIP 中" }
+            verifyOutputResources(temporary, allEntryNames, expectedHashes, changesByPath, checkActive)
             checkActive()
             try {
                 Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING,
@@ -108,10 +133,11 @@ object EpubTextEditor {
         }
     }
 
-    private fun requireUniqueEntries(zip: ZipFile) {
+    private fun requireUniqueEntries(zip: ZipFile, checkActive: () -> Unit = {}) {
         val names = HashSet<String>()
         val entries = zip.entries()
         while (entries.hasMoreElements()) {
+            checkActive()
             require(names.add(entries.nextElement().name)) { "EPUB资源名重复，无法安全编辑" }
         }
     }
@@ -155,10 +181,23 @@ object EpubTextEditor {
         }
     }
 
-    private fun verifyUnchangedResources(file: File, expected: Map<String, String>, checkActive: () -> Unit) {
+    private fun verifyOutputResources(
+        file: File,
+        expectedNames: Set<String>,
+        unchangedHashes: Map<String, String>,
+        changedResources: Map<String, Pair<String, Change>>,
+        checkActive: () -> Unit
+    ) {
         ZipFile(file).use { zip ->
-            requireUniqueEntries(zip)
-            expected.forEach { (name, expectedHash) ->
+            requireUniqueEntries(zip, checkActive)
+            val actualNames = HashSet<String>()
+            val outputEntries = zip.entries()
+            while (outputEntries.hasMoreElements()) {
+                checkActive()
+                actualNames += outputEntries.nextElement().name
+            }
+            require(actualNames == expectedNames) { "候选 EPUB 资源目录与原件不一致" }
+            unchangedHashes.forEach { (name, expectedHash) ->
                 checkActive()
                 val entry = requireNotNull(zip.getEntry(name)) { "候选 EPUB 缺少资源：$name" }
                 val actual = zip.getInputStream(entry).use { input ->
@@ -174,7 +213,45 @@ object EpubTextEditor {
                 }
                 require(actual == expectedHash) { "EPUB 未修改资源校验失败：$name" }
             }
+            changedResources.forEach { (path, change) ->
+                checkActive()
+                val entry = requireNotNull(zip.getEntry(path)) { "候选 EPUB 缺少修改资源：${change.first}" }
+                require(entry.size < 0 || entry.size <= MAX_RESOURCE_BYTES) { "修改后的正文资源超过 4 MiB：${change.first}" }
+                val actualText = zip.getInputStream(entry).use { input -> PublicationTextPatch.text(decode(readBounded(input, checkActive))) }
+                require(actualText == change.second.target) { "修改后的 EPUB 正文校验失败：${change.first}" }
+            }
         }
+    }
+
+    private fun requireWellFormedUtf16(value: String) {
+        var index = 0
+        while (index < value.length) {
+            val char = value[index]
+            when {
+                char.isHighSurrogate() -> {
+                    require(value.getOrNull(index + 1)?.isLowSurrogate() == true) { "替换文本包含无效 Unicode 字符" }
+                    index += 2
+                }
+                char.isLowSurrogate() -> throw IllegalArgumentException("替换文本包含无效 Unicode 字符")
+                else -> index++
+            }
+        }
+    }
+
+    private fun utf8Bytes(value: String): Long {
+        var bytes = 0L
+        var index = 0
+        while (index < value.length) {
+            val char = value[index]
+            when {
+                char.isHighSurrogate() -> { bytes += 4; index += 2 }
+                char.isLowSurrogate() -> throw IllegalArgumentException("替换文本包含无效 Unicode 字符")
+                char.code <= 0x7f -> { bytes++; index++ }
+                char.code <= 0x7ff -> { bytes += 2; index++ }
+                else -> { bytes += 3; index++ }
+            }
+        }
+        return bytes
     }
 
     private fun updateDeclaredEncoding(source: String): String {

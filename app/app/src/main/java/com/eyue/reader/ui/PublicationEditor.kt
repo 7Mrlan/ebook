@@ -1,13 +1,18 @@
 package com.eyue.reader.ui
 
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -22,10 +27,11 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** The field always contains original source text, never the reader's Chinese display conversion. */
-@OptIn(kotlinx.coroutines.FlowPreview::class)
+@OptIn(kotlinx.coroutines.FlowPreview::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publication, match: ReaderSearchMatch? = null,
-    onSave: suspend (String, String?) -> Unit, onDismiss: () -> Unit, initialReplacement: String? = null) {
+    onSave: suspend (String, String?) -> Unit, onDismiss: () -> Unit, initialReplacement: String? = null,
+    paper: Color = MaterialTheme.colorScheme.surface, ink: Color = MaterialTheme.colorScheme.onSurface) {
     val book = remember(currentBook.id, anchor) { currentBook }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -42,8 +48,7 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
     var autosaveJob by remember { mutableStateOf<Job?>(null) }
     var autosaveRevision by remember { mutableIntStateOf(0) }
     var recoverable by remember { mutableStateOf<ReaderEditDraft?>(null) }
-    var writePermissionRequired by remember { mutableStateOf(false) }
-    var sourceOverride by remember { mutableStateOf<String?>(null) }
+    val fieldFocus = remember { FocusRequester() }
     suspend fun persist() {
         if (recoverable != null) return
         val source = original ?: return
@@ -57,22 +62,12 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
     }
     fun save() { scope.launch {
         saving = true; error = null
-        try { autosaveJob?.cancelAndJoin(); persist(); onSave(draftId, sourceOverride); onDismiss() }
+        try { autosaveJob?.cancelAndJoin(); persist(); onSave(draftId, null); onDismiss() }
         catch (failure: Exception) {
             if (failure is CancellationException) throw failure
-            writePermissionRequired = failure is SourceWritePermissionRequiredException
             error = failure.message ?: "保存失败，草稿已保留"
         } finally { saving = false }
     } }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            try {
-                withContext(Dispatchers.IO) { context.contentResolver.takePersistableUriPermission(uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-                sourceOverride = uri.toString(); writePermissionRequired = false; save()
-            } catch (failure: Exception) { error = failure.message ?: "未获得原件写入权限" }
-        }
-    }
     LaunchedEffect(book.id, book.contentVersion, href) {
         try {
             val resource = withContext(Dispatchers.IO) { EpubTextEditor.read(prepareReaderSource(context, book), href) }
@@ -86,8 +81,9 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
             from = start
             until = if (selected.isEmpty()) resource.text.length else start + selected.length
             require(until - from <= 100_000) { "此章过长，请搜索或选择较短段落编辑" }
-            value = TextFieldValue(initialReplacement ?: resource.text.substring(from, until), TextRange(0))
-            recoverable = withContext(Dispatchers.IO) { store.load(book.id).lastOrNull { it.resourceHref == href } }
+            val initialText = initialReplacement ?: resource.text.substring(from, until)
+            value = TextFieldValue(initialText, if (selected.isNotEmpty()) TextRange(0, initialText.length) else TextRange(0))
+            recoverable = withContext(Dispatchers.IO) { store.load(book.id).filter { it.resourceHref == href }.maxByOrNull { it.createdAt } }
             ready = true
         } catch (failure: Exception) { if (failure is CancellationException) throw failure; error = failure.message }
     }
@@ -104,22 +100,22 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
             autosaveRevision++
         }
     } }
+    LaunchedEffect(ready, recoverable) {
+        if (ready && recoverable == null) { withFrameNanos { }; fieldFocus.requestFocus() }
+    }
     Dialog(onDismissRequest = ::closeKeepingDraft, properties = DialogProperties(usePlatformDefaultWidth = false,
         dismissOnBackPress = !saving, dismissOnClickOutside = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.fillMaxSize().imePadding().statusBarsPadding().navigationBarsPadding().padding(16.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = ::closeKeepingDraft, enabled = !saving) { Text("返回") }
-                    TextButton(onClick = ::save, enabled = ready && !saving && recoverable == null && original?.let { value.text != it.substring(from, until) } == true) { Text("保存原件") }
-                }
+        Surface(Modifier.padding(horizontal = 20.dp).widthIn(max = 560.dp).fillMaxWidth(),
+            color = paper, contentColor = ink, shape = RoundedCornerShape(24.dp), shadowElevation = 12.dp) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("编辑原文", style = MaterialTheme.typography.titleLarge)
-                Text("输入只保存草稿；保存原件后更新阅读与同步。", style = MaterialTheme.typography.bodySmall)
+                Text("应用后继续阅读，点击阅读页的“保存”写回原件。", style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = .65f))
                 recoverable?.let { pending ->
                     Text("发现本资源的未完成草稿")
                     Row {
                         TextButton(onClick = {
-                            if (pending.baseSha256 != book.sourceSha256 || pending.contentVersion != book.contentVersion.toLong() || pending.expectedText != original)
-                                error = "草稿属于旧版本，已保留，请核对后编辑"
+                            if (pending.expectedText != original)
+                                error = "这段原文已经变化，旧草稿已保留，请先核对"
                             else scope.launch { try {
                                 val range = withContext(Dispatchers.Default) {
                                     val savedRange = JSONObject(pending.anchorJson).optJSONObject("editorRange")
@@ -151,12 +147,17 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
                         } }) { Text("丢弃此草稿") }
                     }
                 }
-                if (saving) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("正在验证并保存，请稍候") }
+                if (saving) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("正在应用修改…", style = MaterialTheme.typography.bodySmall) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (writePermissionRequired) TextButton(onClick = { permission.launch(arrayOf("application/epub+zip", "application/zip")) }) { Text("选择同一本原件并授权写入") }
-                if (ready) OutlinedTextField(value, { value = it }, Modifier.weight(1f).fillMaxWidth(),
-                    enabled = !saving && recoverable == null, label = { Text("原文内容") })
+                if (ready) OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth().heightIn(min = 88.dp, max = 248.dp).focusRequester(fieldFocus),
+                    enabled = !saving && recoverable == null, textStyle = TextStyle(color = ink, fontSize = 18.sp, lineHeight = 28.sp),
+                    shape = RoundedCornerShape(14.dp), maxLines = 8)
                 else if (error == null) CircularProgressIndicator()
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { original?.let { value = TextFieldValue(it.substring(from, until)) } }, enabled = ready && !saving && recoverable == null) { Text("还原") }
+                    TextButton(onClick = ::closeKeepingDraft, enabled = !saving) { Text("返回") }
+                    Button(onClick = ::save, enabled = ready && !saving && recoverable == null && original?.let { value.text != it.substring(from, until) } == true) { Text("应用修改") }
+                }
             }
         }
     }

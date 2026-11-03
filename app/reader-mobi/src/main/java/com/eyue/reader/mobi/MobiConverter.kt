@@ -30,7 +30,10 @@ object MobiConverter {
         } catch (failure: MobiConversionException) {
             throw failure
         } catch (failure: java.io.IOException) {
-            throw MobiConversionException(MobiConversionException.Reason.IO, failure.message ?: "Conversion I/O failed").apply { initCause(failure) }
+            val message = if (failure.message?.contains("ENOSPC", ignoreCase = true) == true || failure.message?.contains("No space left", ignoreCase = true) == true)
+                "存储空间不足，无法保存转换后的书籍。原书未修改。"
+            else "无法保存转换后的书籍，原书未修改，请重试。"
+            throw MobiConversionException(MobiConversionException.Reason.IO, message).apply { initCause(failure) }
         } catch (failure: Exception) {
             throw MobiConversionException(MobiConversionException.Reason.CORRUPT, failure.message ?: "Reconstructed EPUB is invalid").apply { initCause(failure) }
         } finally {

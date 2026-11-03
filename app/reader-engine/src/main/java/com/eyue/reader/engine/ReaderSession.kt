@@ -38,6 +38,7 @@ data class ReaderStyle(
 )
 enum class ReaderPageAxis { HORIZONTAL, VERTICAL }
 enum class ReaderPageEffect { DIRECT, PARALLAX, FOLD }
+enum class ReaderSelectionAction { NOTE, HIGHLIGHT, UNDERLINE, EDIT, ROLE }
 enum class ReaderChineseConversion { ORIGINAL, SIMPLIFIED, TRADITIONAL }
 sealed interface ReaderInteraction {
     data class Tap(val xFraction: Float, val yFraction: Float) : ReaderInteraction
@@ -47,7 +48,7 @@ sealed interface ReaderInteraction {
     data class Image(val resource: String, val description: String = "") : ReaderInteraction
     data class ExternalLink(val url: String) : ReaderInteraction
     data class DecorationActivated(val id: String) : ReaderInteraction
-    data class Selection(val selection: ReaderSelection) : ReaderInteraction
+    data class Selection(val selection: ReaderSelection, val action: ReaderSelectionAction = ReaderSelectionAction.NOTE) : ReaderInteraction
     data class Error(val message: String) : ReaderInteraction
 }
 /** A bundled font stays in the APK until that family is actually requested by a document. */
@@ -101,6 +102,7 @@ interface ReaderSession : AutoCloseable {
     /** Capture exact original text at a live CFI only on an explicit edit/bookmark action. */
     suspend fun sourceAnchor(anchor: ReaderAnchor): ReaderAnchor = anchor
     suspend fun isIdle(): Boolean = rendering?.value?.phase == ReaderRenderState.Phase.READY
+    fun configureSelectionActions(editable: Boolean, role: Boolean) {}
     suspend fun selection(): ReaderSelection?
     fun decorate(decorations: List<ReaderDecoration>)
     suspend fun search(query: String, limit: Int = 200): List<ReaderSearchMatch>

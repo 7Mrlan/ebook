@@ -188,11 +188,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
         fun openFromLibrary(target: Book) {
             if (target.cloudOnly) { vm.open(target); return }
-            if (vm.activeBookId == target.id && !nativePageReady && readinessGeneration == libraryOpenGeneration) return
             libraryOpenGeneration++
-            if (vm.activeBookId == target.id && !nativePageReady) {
-                // A newer linked-source check may have failed while this live reader finished.
-                // Re-selecting it reclaims presentation; it must not restart the ready session.
+            if (vm.activeBookId == target.id) {
+                // A second tap can arrive while the ready reader is still under its library frame.
+                // Renew the presentation acknowledgement without reopening or stranding that session.
                 readinessGeneration = libraryOpenGeneration
                 return
             }
@@ -263,7 +262,8 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                     onContentReady = contentReady,
                     preparingBehindLibrary = !nativePageReady,
                     onReaderAnchor = { if (vm.activeReaderBook?.contentVersion == book.contentVersion) vm.engineProgress(book.id, it) },
-                    onSavePublication = { draftId, sourceOverride -> vm.savePublicationDraft(book.id, draftId, sourceOverride) },
+                    onSavePublication = { draftId, _ -> vm.previewPublicationDraft(book.id, draftId) },
+                    onPreviewPublicationBatch = { draftIds -> vm.previewPublicationBatch(book.id, draftIds) },
                     onReloadPublication = { sha, approximate, idle -> vm.reloadExternalPublication(book.id, book.contentVersion, sha, approximate, idle) },
                     onProgress = { chapter, page, offset, progress, imagePath -> vm.progress(chapter, page, offset, progress, book.id, imagePath) },
                     onSettings = changeReaderSettings,

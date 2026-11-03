@@ -54,6 +54,7 @@ internal class ReaderSessionLease(
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) guarded()
         else android.os.Handler(android.os.Looper.getMainLooper()).post { guarded() }
     }
+    override fun configureSelectionActions(editable: Boolean, role: Boolean) = update { session.configureSelectionActions(editable, role) }
     override fun applyStyle(style: ReaderStyle) = update { session.applyStyle(style) }
     override fun decorate(decorations: List<ReaderDecoration>) = update { session.decorate(decorations) }
     override fun close() {

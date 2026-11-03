@@ -59,6 +59,24 @@ internal class ReaderEditDraftStore(context: Context) {
         write(draft.bookId, drafts)
     }
 
+    /**
+     * Validates and replaces a whole multi-resource edit batch in one AtomicFile write. Search
+     * replacement must not leave a subset of resource drafts if the per-book cap is reached.
+     */
+    fun saveBatch(bookId: String, batch: List<ReaderEditDraft>) = synchronized(bookLock(bookId)) {
+        requireBookId(bookId)
+        require(batch.isNotEmpty() && batch.all { it.bookId == bookId }) { "批量编辑草稿书籍标识无效" }
+        batch.forEach(::validate)
+        require(batch.map { it.id }.distinct().size == batch.size) { "批量编辑草稿标识重复" }
+        val drafts = load(bookId).toMutableList()
+        batch.forEach { draft ->
+            val index = drafts.indexOfFirst { it.id == draft.id }
+            if (index >= 0) drafts[index] = draft else drafts += draft
+        }
+        require(drafts.size <= MAX_DRAFTS_PER_BOOK) { "每本书最多保存 $MAX_DRAFTS_PER_BOOK 条编辑草稿" }
+        write(bookId, drafts)
+    }
+
     /** Returns false when the id was not present. */
     fun delete(bookId: String, draftId: String): Boolean = synchronized(bookLock(bookId)) {
         requireBookId(bookId)
@@ -180,7 +198,7 @@ internal class ReaderEditDraftStore(context: Context) {
         private const val MAX_HREF_LENGTH = 4096
         private const val MAX_ANCHOR_BYTES = 64 * 1024
         private const val MAX_RESOURCE_TEXT_BYTES = 10 * 1024 * 1024
-        private const val MAX_DRAFTS_PER_BOOK = 256
+        private const val MAX_DRAFTS_PER_BOOK = 500
         private const val MAX_BOOK_BYTES = 32 * 1024 * 1024
         // All store instances in this process use the same bounded striped locks. AtomicFile
         // protects crash recovery but does not serialize concurrent writers from distinct instances.

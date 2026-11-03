@@ -33,6 +33,7 @@ internal fun BoxScope.EngineReaderChrome(
     // While the slider is being dragged, the chrome shows where it WOULD land, not where the
     // reader currently is: previewLabel/previewChapter come from the engine's position index.
     previewChapter: String? = null, previewLabel: String? = null, onPreview: (Float) -> Unit = {},
+    hasUnsavedText: Boolean = false, saveProgress: com.eyue.reader.data.BookSaveProgress? = null, onSaveText: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
@@ -48,6 +49,12 @@ internal fun BoxScope.EngineReaderChrome(
                     IconButton(onClick = onBookmark) { Icon(if (bookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder, "添加或移除书签") }
                     IconButton(onClick = onTheme) { Icon(if (settings.nightMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, "切换夜间模式") }
                     IconButton(onClick = onSearch) { Icon(Icons.Outlined.Search, "搜索正文") }
+                    if (hasUnsavedText) TextButton(onClick = onSaveText, enabled = saveProgress == null) { Text(if (saveProgress == null) "保存" else "保存中") }
+                }
+                if (hasUnsavedText) {
+                    Text(saveProgress?.stage ?: "有待保存的修改", Modifier.padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
+                        color = colors.onSurfaceVariant, fontSize = 11.sp)
+                    if (saveProgress != null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 HorizontalDivider(color = colors.outlineVariant, thickness = .5.dp)
             }

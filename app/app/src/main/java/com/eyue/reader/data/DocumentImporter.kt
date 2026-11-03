@@ -92,6 +92,11 @@ class DocumentImporter(private val context: Context) {
                     val hint = kind(item)
                     StagedDocumentImport.begin(context).use { transaction ->
                         val format = transaction.copy(context, item.uri, hint) { work.ensureActive() }
+                        // The private source keeps reading durable; retain an already granted original
+                        // document lease as well, so a later explicit Save need not ask again.
+                        retainDocumentReadPermission(context, item.permissionUri)
+                        if (format == BookFormat.TXT || format == BookFormat.EPUB)
+                            retainGrantedDocumentWritePermission(context, item.permissionUri)
                         val existing = (LibraryRepository(context).load().books + books).firstOrNull {
                             it.sourceSha256 == transaction.sha256 && !it.cloudOnly
                         }

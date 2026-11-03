@@ -97,6 +97,21 @@ fun retainDocumentReadPermission(context: Context, uri: Uri): Boolean {
     }
 }
 
+/** Retain only a write grant already supplied by the system picker; this never requests or bypasses access. */
+internal fun retainGrantedDocumentWritePermission(context: Context, uri: Uri): Boolean {
+    documentFile(uri.toString())?.let { return it.isFile && it.canWrite() }
+    if (uri.scheme != "content") return false
+    val permissionUri = if (DocumentsContract.isTreeUri(uri)) {
+        DocumentsContract.buildTreeDocumentUri(requireNotNull(uri.authority), DocumentsContract.getTreeDocumentId(uri))
+    } else uri
+    try {
+        context.contentResolver.takePersistableUriPermission(permissionUri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    } catch (_: SecurityException) { return false }
+      catch (_: IllegalArgumentException) { return false }
+    return context.contentResolver.persistedUriPermissions.any { it.uri == permissionUri && it.isReadPermission && it.isWritePermission }
+}
+
 fun requireDocumentAvailable(context: Context, pathOrUri: String) {
     sourceRead {
         documentFile(pathOrUri)?.let { file ->

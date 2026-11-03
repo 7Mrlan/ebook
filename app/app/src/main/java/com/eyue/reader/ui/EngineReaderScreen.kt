@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -46,6 +48,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     onContentReady: () -> Unit = {}, preparingBehindLibrary: Boolean = false,
     onSavePublication: (suspend (String, String?) -> Unit)? = null,
     onReloadPublication: (suspend (String, Boolean, suspend () -> Boolean) -> Unit)? = null,
+    hasUnsavedText: Boolean = false, saveProgress: BookSaveProgress? = null, onSaveText: () -> Unit = {},
+    onPreviewPublicationBatch: (suspend (List<String>) -> Unit)? = null,
 ) {
     ReaderWindowPolicy(settings)
     val context = LocalContext.current
@@ -185,6 +189,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val editablePublication = book.format == BookFormat.EPUB && book.mode == LibraryMode.NOVEL && !book.cloudOnly &&
         sessionRef?.metadata?.fixedLayout == false && onSavePublication != null && book.sourceSha256 != null &&
         (sessionRef?.location?.value as? ReaderAnchor.Publication)?.originalSha256 == book.sourceSha256
+    val latestEditablePublication by rememberUpdatedState(editablePublication)
     fun openEditor(target: ReaderAnchor.Publication, hit: ReaderSearchMatch? = null, replacement: String? = null) {
         stopSpeech()
         operation {
@@ -205,6 +210,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     var externalLink by remember(identity) { mutableStateOf<String?>(null) }
     // Cache badges are only visible in the contents panel. Do not enumerate speech chapters
     // during book opening, where that IO competes with the live page and font preparation.
+    val latestOpenEditor by rememberUpdatedState<(ReaderAnchor.Publication) -> Unit>({ openEditor(it) })
     val cache = if (panel == "contents") rememberSpeechCacheStatus(book, speechCacheConfig, speechCacheRevision, commonVoiceRoles)
         else ReaderSpeechCacheStatus()
     val session = sessionRef
@@ -286,7 +292,46 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         selected = sessionRef?.selection()
         if (selected == null) snack.showSnackbar("长按正文选择内容后，可以高亮、批注或设置角色")
     } }
-    val sourceReload = rememberReaderSourceReloadDetection(book)
+    var applyingSearchEdit by remember(book.id) { mutableStateOf(false) }
+    fun applySearchChanges(matches: List<ReaderSearchMatch>, replacement: String, keywordOnly: Boolean) {
+        val apply = onPreviewPublicationBatch ?: return
+        val current = sessionRef ?: return
+        if (applyingSearchEdit || textEditBusy || matches.isEmpty()) return
+        operation {
+            applyingSearchEdit = true
+            try {
+                val reading = current.location.value?.let { current.sourceAnchor(it) }
+                val drafts = withContext(Dispatchers.IO) {
+                    val source = prepareReaderSource(context, book)
+                    val groups = matches.groupBy { hit ->
+                        val locator = hit.anchor as? ReaderAnchor.Publication ?: error("此结果不是可编辑正文")
+                        require(locator.originalSha256 == book.sourceSha256) { "搜索结果版本已变化，请重新搜索" }
+                        locator.publicationHref()?.substringBefore('#') ?: error("搜索资源已失效")
+                    }
+                    require(groups.size <= 500) { "涉及资源过多，请缩小范围" }
+                    groups.map { (href, hits) ->
+                        val original = EpubTextEditor.read(source, href).text
+                        val changes = hits.flatMap { hit ->
+                            require(hit.excerptStart >= 0 && hit.excerptStart <= original.length - hit.text.length && original.startsWith(hit.text, hit.excerptStart)) {
+                                "搜索片段已变化，请重新搜索"
+                            }
+                            if (keywordOnly) requireNotNull(readerKeywordReplacementPlan(hit, replacement)) { "关键词范围无效，请重新搜索" }.changes
+                            else listOf(TextReplacement(hit.excerptStart, hit.excerptStart + hit.text.length, replacement))
+                        }
+                        val target = TextReplacementPlan(original, changes).text
+                        val template = hits.first().anchor as ReaderAnchor.Publication
+                        val locator = JSONObject(template.locator)
+                        reading?.let { locator.put("editingReadingAnchor", JSONObject(it.encode())) }
+                        ReaderEditDraft(java.util.UUID.randomUUID().toString(), book.id, requireNotNull(book.sourceSha256), book.contentVersion.toLong(),
+                            href, original, target, ReaderAnchor.Publication(locator.toString(), template.originalSha256).encode(), System.currentTimeMillis())
+                    }.also { pending -> ReaderEditDraftStore(context).saveBatch(book.id, pending) }
+                }
+                apply(drafts.map { it.id })
+                panel = null; chrome = true; searchHit = null; searchOrigin = null
+            } finally { applyingSearchEdit = false }
+        }
+    }
+    val sourceReload = rememberReaderSourceReloadDetection(if (hasUnsavedText) book.copy(sourceUri = null) else book)
     val sourceChange = sourceReload.result as? ReaderSourceReloadCheck.Changed
     var reloadPrompt by remember(book.id) { mutableStateOf(false) }
     var reloadDismissedSha by remember(book.id) { mutableStateOf<String?>(null) }
@@ -394,7 +439,23 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                                 interaction.forward?.let(::turnPage)
                             }
                             is ReaderInteraction.Error -> snack.showSnackbar(interaction.message)
-                            is ReaderInteraction.Selection -> { selected = interaction.selection; chrome = false }
+                            is ReaderInteraction.Selection -> {
+                                chrome = false
+                                val chosen = interaction.selection
+                                val chosenPublication = chosen.anchor as? ReaderAnchor.Publication
+                                if (chosenPublication != null && chosenPublication.originalSha256 != latestSourceSha) return@collect
+                                when (interaction.action) {
+                                    ReaderSelectionAction.EDIT -> (chosen.anchor as? ReaderAnchor.Publication)?.let { if (latestEditablePublication) latestOpenEditor(it) }
+                                    ReaderSelectionAction.ROLE -> onRoleSelection?.invoke(chosen.text)
+                                    ReaderSelectionAction.HIGHLIGHT, ReaderSelectionAction.UNDERLINE -> {
+                                        val (chapterIndex, pageIndex) = book.compatibleCoordinates(current, chosen.anchor)
+                                        onAddAnnotation(Annotation(bookId = book.id, chapterIndex = chapterIndex, pageIndex = pageIndex,
+                                            quote = chosen.text, kind = if (interaction.action == ReaderSelectionAction.UNDERLINE) AnnotationKind.UNDERLINE else AnnotationKind.HIGHLIGHT,
+                                            color = markColor, readerAnchor = chosen.anchor.encode()))
+                                    }
+                                    ReaderSelectionAction.NOTE -> { annotationKind = AnnotationKind.NOTE; selected = chosen }
+                                }
+                            }
                             is ReaderInteraction.Image -> { preview = interaction; chrome = false }
                             is ReaderInteraction.Footnote -> { footnote = interaction.html; chrome = false }
                             is ReaderInteraction.ExternalLink -> {
@@ -408,6 +469,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             }
                         }
                     } }
+                    SideEffect { current.configureSelectionActions(editablePublication, onRoleSelection != null) }
                     current.Content(Modifier.fillMaxSize())
                 }
                 // The loading animation stays up until the live page truly exists: the session must
@@ -448,9 +510,13 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 }
             }
             if (!chrome && panel == null) {
+                // EPUB text uses its own reader size rather than the system UI scale. Keep its
+                // non-interactive HUD in that same scale, while menus/edit controls remain accessible.
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f)) {
                 ReaderStatus(settings, chapter, palette.secondary, currentBookmarks.isNotEmpty())
                 Text("${(progress * 100).toInt()}%", Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 6.dp),
                     color = palette.secondary, style = MaterialTheme.typography.labelSmall)
+                }
             }
             EngineReaderChrome(book.title, progressChapter, progress, pageLabel, chrome, settings, currentBookmarks.isNotEmpty(), speechActive, playing,
                 ::closeReader, ::toggleBookmark, { onSettings(settings.copy(nightMode = !settings.nightMode)) }, { openPanel("search") },
@@ -461,7 +527,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 }, onSettings,
                 previewChapter = previewEntry?.let { progressOutline?.labelAtReadingOrder(it) ?: session?.metadata?.readingOrder?.getOrNull(it)?.title },
                 previewLabel = previewEntry?.let { "第 ${it + 1} 章" },
-                onPreview = { fraction -> previewEntry = sessionRef?.progressEntry(fraction.toDouble()) })
+                onPreview = { fraction -> previewEntry = sessionRef?.progressEntry(fraction.toDouble()) },
+                hasUnsavedText = hasUnsavedText, saveProgress = saveProgress, onSaveText = onSaveText)
             ReaderNavVeil(if (rendering != null) rendering.phase == ReaderRenderState.Phase.UPDATING &&
                 rendering.operation != "next" && rendering.operation != "previous" && !rendering.contentPreserved else navVeil, background, foreground)
             if (openFailed && sessionRef != null && rendering?.phase != ReaderRenderState.Phase.FAILED) {
@@ -508,11 +575,12 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     searchOriginLabel = chapter.ifBlank { "阅读位置" }
                 }
                 searchHit = match; navigate(match.anchor)
-            }, busy = textEditBusy,
-            onEdit = if (editablePublication) { hit, replacement -> (hit.anchor as? ReaderAnchor.Publication)?.let { openEditor(it, hit, replacement) } } else null,
-            onReplace = if (editablePublication) { hit, replacement ->
-                // The shared editor restores the exact original excerpt and keeps a durable preview.
-                (hit.anchor as? ReaderAnchor.Publication)?.let { openEditor(it, hit, replacement) }
+            }, busy = textEditBusy || applyingSearchEdit,
+            onEdit = if (editablePublication) { hit, replacement -> applySearchChanges(listOf(hit), replacement, false) } else null,
+            onReplaceKeyword = if (editablePublication) { hit, replacement -> applySearchChanges(listOf(hit), replacement, true) } else null,
+            onReplaceAllMatches = if (editablePublication) { batch, replacement ->
+                if (batch.canReplaceAllMatches && batch.matchCount <= 500) applySearchChanges(batch.matches, replacement, true)
+                else operation { snack.showSnackbar("搜索尚未完整完成，请缩小范围或完成搜索后替换") }
             } else null,
             editingUnavailableReason = if (editablePublication) null else if (book.format == BookFormat.PDF) "PDF 仅支持定位" else "此格式暂不支持正文编辑")
     }
@@ -614,9 +682,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     editingAnchor?.let { target -> onSavePublication?.let { save ->
         PublicationEditor(book, target, editingMatch, onSave = { id, override ->
             save(id, override)
-            editingAnchor = null; editingMatch = null; panel = null; chrome = false
+            editingAnchor = null; editingMatch = null; panel = null; chrome = true
             searchHit = null; searchOrigin = null
-        }, onDismiss = { editingAnchor = null; editingMatch = null }, initialReplacement = editingReplacement)
+        }, onDismiss = { editingAnchor = null; editingMatch = null }, initialReplacement = editingReplacement, paper = background, ink = foreground)
     } }
 
     if (reloadPrompt && sourceChange != null && editingAnchor == null) AlertDialog(

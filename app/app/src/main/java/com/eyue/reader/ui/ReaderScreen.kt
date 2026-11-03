@@ -145,7 +145,8 @@ internal fun ReaderScreen(
     onContentReady: () -> Unit = {},
     preparingBehindLibrary: Boolean = false,
     onSavePublication: (suspend (String, String?) -> Unit)? = null,
-    onReloadPublication: (suspend (String, Boolean, suspend () -> Boolean) -> Unit)? = null
+    onReloadPublication: (suspend (String, Boolean, suspend () -> Boolean) -> Unit)? = null,
+    onPreviewPublicationBatch: (suspend (List<String>) -> Unit)? = null
 ) {
     if (book.format !in setOf(BookFormat.EPUB, BookFormat.MOBI) || book.hasTextEdits) {
         LaunchedEffect(book.id, book.contentVersion) { com.eyue.reader.engine.FoliateEngine.discardRecent() }
@@ -156,7 +157,8 @@ internal fun ReaderScreen(
             onAddAnnotation, onDeleteAnnotation, onImportFont, onImportBackground, onSpeechSettings, volumeEvents,
             onResetDefaults, onGenerateSpeech, speechGenerationBusy, speechCacheConfig, speechCacheRevision,
             speechGeneration, onCancelSpeech, commonVoiceRoles, onRoleSelection, einkMode, onReplaceMatch, textEditBusy, resumeSearch, onSearchClosed,
-            onContentReady, preparingBehindLibrary, onSavePublication, onReloadPublication)
+            onContentReady, preparingBehindLibrary, onSavePublication, onReloadPublication,
+            hasUnsavedText, saveProgress, onSaveText, onPreviewPublicationBatch)
         return
     }
     ReaderWindowPolicy(settings)

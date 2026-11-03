@@ -333,7 +333,7 @@ object FoliateEngine {
             settings.displayZoomControls = false
             settings.textZoom = 100
             setBackgroundColor(initialStyle.backgroundColor)
-            onHighlight = { emitSelection() }
+            onSelectionAction = { action -> emitSelection(action) }
             onSized = { sized = true; start(); if (resumeAnchor != null) resumeAfterAttachment() }
             onAttached = { resumeAfterAttachment() }
             addJavascriptInterface(Bridge(), "EreadBridge")
@@ -794,8 +794,12 @@ object FoliateEngine {
 
         override suspend fun selection(): ReaderSelection? = lastSelection
 
-        private fun emitSelection() {
-            lastSelection?.let { events.tryEmit(ReaderInteraction.Selection(it)) }
+        override fun configureSelectionActions(editable: Boolean, role: Boolean) {
+            webView.enableEditing = editable && !metadata.fixedLayout
+            webView.enableRoleSelection = role
+        }
+        private fun emitSelection(action: ReaderSelectionAction) {
+            lastSelection?.let { events.tryEmit(ReaderInteraction.Selection(it, action)) }
         }
 
         override fun decorate(decorations: List<ReaderDecoration>) {

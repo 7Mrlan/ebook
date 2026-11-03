@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -89,6 +91,7 @@ internal class ReaderSearchUiState(
 
 internal data class SearchScreenKey(val source: Any, val request: ReaderSearchRequest, val revision: Int)
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun ReaderSearchScreen(
     state: ReaderSearchUiState,
@@ -100,6 +103,10 @@ internal fun ReaderSearchScreen(
     onDismiss: () -> Unit,
     onNavigate: (ReaderSearchMatch) -> Unit,
     onEdit: ((ReaderSearchMatch, String) -> Unit)? = null,
+    /** Receives only replacement text; original UTF-16 hit spans remain on the match. */
+    onReplaceKeyword: ((ReaderSearchMatch, String) -> Unit)? = null,
+    onReplaceAllMatches: ((ReaderSearchReplaceAllRequest, String) -> Unit)? = null,
+    /** Transitional whole-excerpt callback used by the native text reader. */
     onReplace: ((ReaderSearchMatch, String) -> Unit)? = null,
     busy: Boolean = false,
     editingUnavailableReason: String? = null,
@@ -116,6 +123,11 @@ internal fun ReaderSearchScreen(
         limit = 500)
     val key = SearchScreenKey(sourceKey, request, state.revision)
     val sourceCurrent = state.cacheKey == key
+    val replaceAllRequest = remember(key, state.results, state.complete, state.loading, state.truncated, state.stopped, state.error) {
+        if (!state.loading && state.complete && !state.truncated && !state.stopped && state.error == null)
+            readerSearchReplacementBatch(request, state.results, state.complete, state.truncated, state.stopped, state.error)
+        else null
+    }
     var edit by remember { mutableStateOf<SearchScreenEdit?>(null) }
     var menu by remember { mutableStateOf(false) }
     // A hit usually lands within a frame or two, so a placeholder drawn immediately would only
@@ -271,6 +283,16 @@ internal fun ReaderSearchScreen(
                         else if (sourceCurrent && state.stopped) TextButton(onClick = { state.retry() },
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                             modifier = Modifier.heightIn(min = 44.dp)) { Text("继续搜索", fontSize = 10.5.sp) }
+                        else if (sourceCurrent && !busy && onReplaceAllMatches != null && replaceAllRequest?.canReplaceAllMatches == true)
+                            TextButton(onClick = { replaceAllRequest?.let { edit = SearchScreenEdit.ReplaceAll(it) } },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 44.dp)) {
+                                Text(if (request.options.scope == ReaderSearchScope.BOOK)
+                                    "全书替换 ${replaceAllRequest?.replacementCount ?: 0} 处" else "本章替换 ${replaceAllRequest?.replacementCount ?: 0} 处", fontSize = 10.sp)
+                            }
+                        else if (sourceCurrent && !busy && onReplaceAllMatches != null && request.options.scope == ReaderSearchScope.BOOK &&
+                            (state.truncated || state.stopped || state.error != null))
+                            Text("全书替换不可用：搜索结果不完整", color = palette.muted, fontSize = 9.5.sp)
                     }
                     LazyColumn(state = state.listState, modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -299,10 +321,11 @@ internal fun ReaderSearchScreen(
                                 }
                                 if (!collapsed) items(matches, key = { it.searchIdentity() }) { match ->
                                     SearchResultCard(match, dark, palette, editingUnavailableReason, enabled = !busy,
-                                        editable = !state.loading && !busy && state.error == null,
+                                        editable = !state.loading && !state.stopped && !busy && state.error == null,
                                         onNavigate = { focus.clearFocus(); keyboard?.hide(); onNavigate(match) },
-                                        onEdit = onEdit?.let { { edit = SearchScreenEdit(match, false) } },
-                                        onReplace = onReplace?.let { { edit = SearchScreenEdit(match, true) } })
+                                        onEdit = onEdit?.let { { edit = SearchScreenEdit.Edit(match) } },
+                                        onReplace = if (onReplaceKeyword != null || onReplace != null)
+                                            ({ edit = SearchScreenEdit.ReplaceKeyword(match) }) else null)
                                 }
                             }
                         }
@@ -321,17 +344,32 @@ internal fun ReaderSearchScreen(
                                 color = palette.muted, fontSize = 12.sp)
                         }
                         if (sourceCurrent && state.truncated && !state.loading) item(key = "cap") {
-                            Text("仅显示前 ${state.results.size} 处匹配，可缩小搜索条件继续查找。",
+                            Text("仅显示前 ${state.results.size} 处匹配；搜索已截断，全部替换不可用。请缩小搜索条件后重新查找。",
+                                modifier = Modifier.padding(8.dp), color = palette.muted, fontSize = 11.sp, lineHeight = 19.sp)
+                        }
+                        if (sourceCurrent && state.stopped && !state.loading) item(key = "stopped-replace") {
+                            Text("搜索未完成，全部替换不可用。继续搜索到完整结果后再替换。",
                                 modifier = Modifier.padding(8.dp), color = palette.muted, fontSize = 11.sp, lineHeight = 19.sp)
                         }
                     }
                 }
             }
             edit?.let { target ->
-                SearchEditDialog(target, palette, enabled = sourceCurrent && !state.loading && !busy && state.error == null,
+                SearchEditDialog(target, palette, enabled = sourceCurrent && !state.loading && !state.stopped && !busy && state.error == null,
                     onDismiss = { edit = null }, onConfirm = { replacement ->
-                        if (sourceCurrent && !state.loading && !busy) {
-                            if (target.replace) onReplace?.invoke(target.match, replacement) else onEdit?.invoke(target.match, replacement)
+                        if (sourceCurrent && !state.loading && !state.stopped && !busy && state.error == null) {
+                            when (target) {
+                                is SearchScreenEdit.Edit -> onEdit?.invoke(target.match, replacement)
+                                is SearchScreenEdit.ReplaceKeyword -> {
+                                    val keyword = onReplaceKeyword
+                                    if (keyword != null) keyword.invoke(target.match, replacement)
+                                    else {
+                                        val excerpt = readerKeywordReplacementPlan(target.match, replacement)?.replacementExcerpt
+                                        if (excerpt != null) onReplace?.invoke(target.match, excerpt)
+                                    }
+                                }
+                                is SearchScreenEdit.ReplaceAll -> onReplaceAllMatches?.invoke(target.batch, replacement)
+                            }
                             edit = null
                         }
                     })
@@ -340,7 +378,8 @@ internal fun ReaderSearchScreen(
     }
 }
 
-private fun ReaderSearchMatch.searchIdentity() = "$entryIndex:$sourceStart:$sourceEnd"
+private fun ReaderSearchMatch.searchIdentity() = "$entryIndex:$sourceStart:$sourceEnd:" +
+    spans.joinToString(";") { "${it.start}-${it.endExclusive}" }
 
 private class SearchScreenPalette(dark: Boolean) {
     val background = Color(if (dark) 0xFF111C2A else 0xFFEAF3EE)
@@ -458,44 +497,66 @@ private fun SearchMenuChoice(label: String, glyph: String, selected: Boolean, da
         onClick = action, enabled = enabled)
 }
 
-private data class SearchScreenEdit(val match: ReaderSearchMatch, val replace: Boolean)
+private sealed interface SearchScreenEdit {
+    data class Edit(val match: ReaderSearchMatch) : SearchScreenEdit
+    data class ReplaceKeyword(val match: ReaderSearchMatch) : SearchScreenEdit
+    data class ReplaceAll(val batch: ReaderSearchReplaceAllRequest) : SearchScreenEdit
+}
 
 @Composable
 private fun SearchEditDialog(target: SearchScreenEdit, palette: SearchScreenPalette, enabled: Boolean,
     onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var value by remember(target) { mutableStateOf(if (target.replace) "" else target.match.text) }
-    val replacement = remember(target, value) { if (target.replace) replaceSearchSpans(target.match, value) else value }
+    val keywordTarget = target as? SearchScreenEdit.ReplaceKeyword
+    val editTarget = target as? SearchScreenEdit.Edit
+    var value by remember(target) { mutableStateOf(editTarget?.match?.text.orEmpty()) }
+    val plan = remember(keywordTarget, value) { keywordTarget?.let { readerKeywordReplacementPlan(it.match, value) } }
+    val canConfirm = when (target) {
+        is SearchScreenEdit.Edit -> value != target.match.text
+        is SearchScreenEdit.ReplaceKeyword -> plan != null && plan.replacementExcerpt != target.match.text
+        is SearchScreenEdit.ReplaceAll -> target.batch.canReplaceAllMatches
+    }
     AlertDialog(onDismissRequest = onDismiss, containerColor = palette.card[0],
-        title = { Text(if (target.replace) "替换匹配内容" else "编辑这一段", fontSize = 16.sp) },
+        title = { Text(when (target) {
+            is SearchScreenEdit.Edit -> "编辑这一段"
+            is SearchScreenEdit.ReplaceKeyword -> "替换命中词语"
+            is SearchScreenEdit.ReplaceAll -> if (target.batch.request.options.scope == ReaderSearchScope.BOOK) "全书替换" else "本章全部替换"
+        }, fontSize = 16.sp) },
         text = {
-            Column {
-                OutlinedTextField(value, { value = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 230.dp),
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                when (target) {
+                    is SearchScreenEdit.ReplaceKeyword -> {
+                        val terms = matchedSearchTerms(target.match)
+                        Text("命中词：${terms?.joinToString(" · ") ?: "匹配位置已失效"}",
+                            color = palette.jade, fontSize = 12.sp, lineHeight = 19.sp)
+                    }
+                    is SearchScreenEdit.ReplaceAll -> Text(
+                        "将${if (target.batch.request.options.scope == ReaderSearchScope.BOOK) "全书" else "本章"} ${target.batch.replacementCount} 处匹配替换为新内容。查找内容：${target.batch.request.query}",
+                        color = palette.muted, fontSize = 11.sp, lineHeight = 18.sp)
+                    is SearchScreenEdit.Edit -> Unit
+                }
+                OutlinedTextField(value, { value = it }, modifier = Modifier.fillMaxWidth().heightIn(
+                    min = if (target is SearchScreenEdit.Edit) 110.dp else 58.dp,
+                    max = if (target is SearchScreenEdit.Edit) 230.dp else 100.dp),
                     textStyle = TextStyle(fontSize = 14.sp, lineHeight = 23.sp),
-                    label = { Text(if (target.replace) "替换为" else "段落内容", fontSize = 12.sp) })
-                if (target.replace) {
-                    Text("仅替换本条结果标出的匹配。", modifier = Modifier.padding(top = 12.dp), color = palette.muted, fontSize = 11.sp)
-                    Text(replacement ?: "匹配位置已失效，请重新搜索。", modifier = Modifier.padding(top = 8.dp),
-                        color = palette.ink, fontSize = 12.sp, lineHeight = 21.sp, maxLines = 7, overflow = TextOverflow.Ellipsis)
+                    label = { Text(when (target) {
+                        is SearchScreenEdit.Edit -> "这一段的新内容"
+                        is SearchScreenEdit.ReplaceKeyword -> "替换为"
+                        is SearchScreenEdit.ReplaceAll -> "替换为"
+                    }, fontSize = 12.sp) })
+                when (target) {
+                    is SearchScreenEdit.ReplaceKeyword -> {
+                        Text("只替换命中词语；词语之间的原文、标点和空白会保留。", modifier = Modifier.padding(top = 10.dp),
+                            color = palette.muted, fontSize = 11.sp)
+                        Text("上下文预览", modifier = Modifier.padding(top = 8.dp), color = palette.jade, fontSize = 11.sp)
+                        Text(plan?.replacementExcerpt ?: "匹配位置已失效，请重新搜索。", modifier = Modifier.padding(top = 4.dp),
+                            color = palette.ink, fontSize = 12.sp, lineHeight = 21.sp, maxLines = 7, overflow = TextOverflow.Ellipsis)
+                    }
+                    is SearchScreenEdit.ReplaceAll -> Text("只改匹配内容，其余正文保留；应用后可在阅读页保存。",
+                        modifier = Modifier.padding(top = 10.dp), color = palette.muted, fontSize = 11.sp)
+                    is SearchScreenEdit.Edit -> Unit
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { replacement?.let(onConfirm) }, enabled = enabled && replacement != null && replacement != target.match.text) { Text("保存") } },
+        confirmButton = { TextButton(onClick = { onConfirm(value) }, enabled = enabled && canConfirm) { Text(if (target is SearchScreenEdit.Edit) "应用修改" else "应用替换") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
-}
-
-/** Merge intersecting proximity spans before applying replacements, preserving original offsets. */
-private fun replaceSearchSpans(match: ReaderSearchMatch, value: String): String? {
-    val ordered = match.spans.sortedBy { it.start }
-    if (ordered.isEmpty() || ordered.any { it.start < 0 || it.endExclusive > match.text.length || it.start >= it.endExclusive }) return null
-    val ranges = mutableListOf<Pair<Int, Int>>()
-    ordered.forEach { span ->
-        val previous = ranges.lastOrNull()
-        if (previous != null && span.start < previous.second) ranges[ranges.lastIndex] = previous.first to maxOf(previous.second, span.endExclusive)
-        else ranges += span.start to span.endExclusive
-    }
-    return buildString {
-        var offset = 0
-        ranges.forEach { (start, end) -> append(match.text, offset, start); append(value); offset = end }
-        append(match.text, offset, match.text.length)
-    }
 }
