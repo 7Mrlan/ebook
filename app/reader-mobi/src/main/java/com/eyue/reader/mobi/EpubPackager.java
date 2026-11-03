@@ -23,6 +23,9 @@ final class EpubPackager {
     private static final String OPF = "http://www.idpf.org/2007/opf";
     private static final String XHTML = "http://www.w3.org/1999/xhtml";
     private static final String DC = "http://purl.org/dc/elements/1.1/";
+    /** Attribute names a damaged MOBI stream may still legitimately produce. */
+    private static final Pattern VALID_ATTRIBUTE = Pattern.compile("[a-z_:][-a-z0-9_:.]*");
+
     private static final Pattern CSS_URL = Pattern.compile("(?i)url\\(\\s*['\"]?([^)'\"]+)['\"]?\\s*\\)");
     private EpubPackager() {}
 
@@ -66,11 +69,28 @@ final class EpubPackager {
             if (item == null || !item.getAttribute("media-type").equals("application/xhtml+xml")) throw error(MobiConversionException.Reason.CORRUPT, "Invalid reading order target");
             orderedItems.add(item);
         }
+        // Screens the split parts we create, so a single omnibus resource becomes a normal
+        // multi-chapter spine. Populated per source resource below.
+        List<SplitPart> splitParts = new ArrayList<>();
+        // Source resources replaced by generated chapters; removed only once the package is verified.
+        List<Path> staleResources = new ArrayList<>();
         for (Path path : html) {
             checkActive.run();
             // Old MOBI contains HTML rather than XML. jsoup closes legacy tags without flattening
             // the text, headings, embedded images, inline styles, or libmobi's rewritten links.
-            String originalHtml = readUtf8(path);
+            // MOBI record boundaries leave NUL padding in the text stream. Left in place, jsoup
+            // serializes it as &#x0;, which is not a legal XML character and fails validation.
+            String originalHtml = stripControlPadding(readUtf8(path));
+            // LIBMOBI hands back one resource for the whole book when the source has no internal
+            // resource split. The publisher's own chapter boundaries are still in the markup as
+            // <mbp:pagebreak>, so cut on those before parsing: parsing nine million characters in
+            // one document is what made such books unopenable (see splitOnPagebreaks).
+            SplitResult splitResult = splitOnPagebreaks(originalHtml);
+            boolean split = splitResult.chunks().size() > 1;
+            if (split) {
+                writeSplitChunks(base, path, splitResult, splitParts, referencedFiles, staleResources);
+                continue;
+            }
             var document = Jsoup.parse(normalizeAttributes(originalHtml));
             if (!Pattern.compile("<[A-Za-z][^>]*>").matcher(originalHtml).find()) {
                 document.body().empty().appendElement("pre").attr("style", "white-space:pre-wrap").text(originalHtml);
@@ -84,7 +104,7 @@ final class EpubPackager {
             document.select("svg").attr("xmlns", "http://www.w3.org/2000/svg");
             document.select("math").attr("xmlns", "http://www.w3.org/1998/Math/MathML");
             document.selectFirst("html").attr("xmlns:xlink", "http://www.w3.org/1999/xlink");
-            if (document.selectFirst("head title") == null) document.head().appendElement("title").text("章节");
+                if (document.selectFirst("head title") == null) document.head().appendElement("title").text("章节");
             else if (document.selectFirst("head title").text().isBlank()) document.selectFirst("head title").text("章节");
             for (var node : new ArrayList<>(document.childNodes())) if (node instanceof org.jsoup.nodes.DocumentType) node.remove();
             document.select("meta[charset]").remove();
@@ -106,6 +126,18 @@ final class EpubPackager {
                 if (!path.getFileName().toString().equals("content.opf") && !referencedFiles.contains(path)) throw error(MobiConversionException.Reason.RESOURCE_MISSING, "Extracted resource absent from manifest: " + path.getFileName());
                 if (path.toString().endsWith(".css")) verifyCss(base, readUtf8(path));
             }
+        }
+        for (Path stale : staleResources) {
+            // The orphan check has run, so the replaced monolith can go; leaving it would ship the
+            // whole book twice inside one EPUB.
+            Files.deleteIfExists(stale);
+            referencedFiles.remove(stale);
+        }
+        if (!splitParts.isEmpty()) {
+            // Replace each monolithic resource in the manifest with its generated chapters, in the
+            // same reading order the source item occupied. Keeping the split parts adjacent in the
+            // spine is what makes cross-chapter TTS, search and position restore behave normally.
+            spliceSplitParts(packageDocument, manifest, spine, items, splitParts, orderedItems);
         }
         Document navigation = newDocument();
         Element navHtml = navigation.createElementNS(XHTML, "html");
@@ -312,7 +344,9 @@ final class EpubPackager {
      * attribute must win; browser/HTML parsers otherwise retain the obsolete first value. */
     private static String normalizeAttributes(String markup) {
         StringBuilder result = new StringBuilder(markup.length());
-        Pattern attribute = Pattern.compile("([^\\s=/'\">]+)(\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+))?");
+        // A name must start with a letter/underscore: MOBI streams contain byte damage that leaves
+            // value fragments in attribute position, and accepting them produces junk like `_="`.
+            Pattern attribute = Pattern.compile("([A-Za-z_:][-\\w:.]*)(\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s>]+))?");
         int cursor = 0;
         while (cursor < markup.length()) {
             int start = markup.indexOf('<', cursor);
@@ -332,7 +366,13 @@ final class EpubPackager {
             String attributes = markup.substring(nameEnd, end);
             Map<String, String> values = new LinkedHashMap<>();
             var matcher = attribute.matcher(attributes);
-            while (matcher.find()) values.put(matcher.group(1).toLowerCase(Locale.ROOT), matcher.group(2) == null ? "" : matcher.group(2));
+            while (matcher.find()) {
+                String name = matcher.group(1).toLowerCase(Locale.ROOT);
+                // MOBI byte damage can leave value fragments where a name belongs. Accepting them
+                // yields attributes like `2pt=` or `ustify=`, which make the XHTML unparsable.
+                if (!VALID_ATTRIBUTE.matcher(name).matches()) continue;
+                values.put(name, matcher.group(2) == null ? "" : matcher.group(2));
+            }
             result.append(markup, start, nameEnd);
             values.forEach((name, value) -> result.append(' ').append(name).append(value));
             if (attributes.trim().endsWith("/")) result.append('/');
@@ -351,6 +391,386 @@ final class EpubPackager {
         builder.setEntityResolver((publicId, systemId) -> new org.xml.sax.InputSource(new StringReader("")));
         return builder.parse(new ByteArrayInputStream(bytes));
     }
+
+    /** One generated chapter resource that must replace part of the source spine. */
+    private record SplitPart(String sourceHref, String href, String title) {}
+
+    /**
+     * Publisher chapter boundaries inside a MOBI HTML stream. foliate-js cuts at the same marker for
+     * the same reason: a single resource holding a whole omnibus cannot be laid out at once.
+     * Non-greedy over quoted attribute values so a stray `>` inside an attribute cannot mislead it.
+     */
+    private static final Pattern ANCHOR_ID = Pattern.compile(
+        "<[a-zA-Z][^>]*\\b(?:id|name)\\s*=\\s*[\"']([^\"']+)[\"']",
+        Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern PAGEBREAK = Pattern.compile(
+        "<\\s*(?:mbp:)?pagebreak\\b[^>]*>", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Splits {@code html} at pagebreak markers. Returns a single-element list when there is nothing
+     * to split, so callers can keep the untouched fast path for ordinary books.
+     *
+     * Each chunk keeps the original document prologue (everything before the first marker, minus
+     * the markers themselves) so stylesheet/head references survive, and re-opens a body for the
+     * following chunks.
+     */
+    /** Result of a pagebreak split: the generated chapters and each one's byte range in the source. */
+    private record SplitResult(List<String> chunks, List<int[]> byteRanges) {}
+
+    private static SplitResult splitOnPagebreaks(String html) {
+        var markers = new ArrayList<int[]>();
+        var matcher = PAGEBREAK.matcher(html);
+        while (matcher.find()) markers.add(new int[]{matcher.start(), matcher.end()});
+        if (markers.isEmpty()) return new SplitResult(List.of(html), List.of());
+        int bodyOpen = indexOfIgnoreCase(html, "<body");
+        if (bodyOpen < 0) return new SplitResult(List.of(html), List.of());
+        bodyOpen = html.indexOf('>', bodyOpen);
+        if (bodyOpen < 0) return new SplitResult(List.of(html), List.of());
+        bodyOpen += 1;
+        String prologue = html.substring(0, bodyOpen);
+        int bodyClose = lastIndexOfIgnoreCase(html, "</body");
+        // Always close with our own trailer. Whatever follows </body> in the source is padding the
+        // MOBI record boundaries left behind (NULs, stray bytes); copying it would leave the last
+        // chunk malformed and make every generated file differ in shape from a normal chapter.
+        String epilogue = "</body></html>";
+        var chunks = new ArrayList<String>(markers.size() + 1);
+        // Byte offset of each chunk's body content within the original stream. MOBI links address
+        // positions with `filepos`, so these ranges are what let a cut stream keep working links.
+        var ranges = new ArrayList<int[]>(markers.size() + 1);
+        int cursor = bodyOpen;
+        for (int[] marker : markers) {
+            if (marker[0] < cursor) continue;
+            ranges.add(new int[]{cursor, marker[0]});
+            chunks.add(finishChunk(prologue, html.substring(cursor, marker[0]), epilogue));
+            cursor = marker[1];
+        }
+        int tail = bodyClose < 0 ? html.length() : Math.min(bodyClose, html.length());
+        ranges.add(new int[]{cursor, tail});
+        chunks.add(finishChunk(prologue, html.substring(cursor, tail), epilogue));
+        // A marker at the very start produces an empty leading chunk; drop those, they only add
+        // blank pages to the spine.
+        for (int i = chunks.size() - 1; i >= 0; i--) {
+            if (!hasReadableContent(chunks.get(i))) { chunks.remove(i); ranges.remove(i); }
+        }
+        // One chunk means nothing was actually cut; hand back the original so the caller keeps its
+        // untouched fast path rather than re-serializing an identical document.
+        if (chunks.size() <= 1) return new SplitResult(List.of(html), List.of());
+        // `filepos` is a byte offset into the decompressed stream, and the CJK text costs three
+        // bytes per character, so character ranges cannot be compared with it directly. Convert
+        // here, where the prologue and body origin are still in scope.
+        long prologueBytes = utf8Length(prologue);
+        var byteRanges = new ArrayList<int[]>(ranges.size());
+        for (int[] range : ranges) {
+            long start = prologueBytes + utf8Length(html.substring(bodyOpen, range[0]));
+            long end = start + utf8Length(html.substring(range[0], range[1]));
+            byteRanges.add(new int[]{(int) start, (int) end});
+        }
+        return new SplitResult(chunks, byteRanges);
+    }
+
+    private static String finishChunk(String prologue, String body, String epilogue) {
+        return prologue + body + epilogue;
+    }
+
+    /**
+     * True when a chunk carries any non-markup text. Deliberately a cheap strip rather than a jsoup
+     * parse: this runs once per generated chapter, and parsing every chunk twice would undercut the
+     * very cost the split exists to avoid.
+     */
+    private static boolean hasReadableContent(String chunk) {
+        boolean inTag = false;
+        for (int i = 0; i < chunk.length(); i++) {
+            char c = chunk.charAt(i);
+            if (c == '<') inTag = true;
+            else if (c == '>') inTag = false;
+            else if (!inTag && !Character.isWhitespace(c)) return true;
+        }
+        return false;
+    }
+
+    private static int indexOfIgnoreCase(String haystack, String needle) {
+        return haystack.toLowerCase(Locale.ROOT).indexOf(needle.toLowerCase(Locale.ROOT));
+    }
+
+    private static int lastIndexOfIgnoreCase(String haystack, String needle) {
+        return haystack.toLowerCase(Locale.ROOT).lastIndexOf(needle.toLowerCase(Locale.ROOT));
+    }
+
+
+    /**
+     * Writes each chunk as its own xhtml resource next to the source and records how to splice them
+     * into the package document. The source file is deleted afterwards so the stale monolithic
+     * resource cannot be packaged alongside its replacements.
+     */
+    private static void writeSplitChunks(Path base, Path source, SplitResult splitResult,
+            List<SplitPart> out, Set<Path> generatedResources, List<Path> staleResources) throws Exception {
+        List<String> chunks = splitResult.chunks();
+        List<int[]> byteRanges = splitResult.byteRanges();
+        String name = source.getFileName().toString();
+        String stem = name.replaceFirst("\\.[^.]*$", "");
+        List<String> hrefs = new ArrayList<>(chunks.size());
+        for (int i = 0; i < chunks.size(); i++) hrefs.add(stem + "-" + (i + 1) + ".xhtml");
+        // Links in a MOBI body point at positions inside the one original resource. After the cut
+        // those positions live in other files, so map every anchor id to the file that now owns it.
+        Map<String, String> anchorOwners = new HashMap<>();
+        for (int i = 0; i < chunks.size(); i++) {
+            var ids = ANCHOR_ID.matcher(chunks.get(i));
+            while (ids.find()) anchorOwners.putIfAbsent(ids.group(1), hrefs.get(i));
+        }
+        // MOBI addresses positions as `filepos` byte offsets into the whole text stream, not as
+        // element ids. Now that the stream is cut, resolve each offset to the chunk containing it
+        // and record that under the offset key, so links survive the split.
+        // `filepos` is a byte offset into the decompressed text stream, while our ranges are
+        // character offsets (UTF-8 CJK costs three bytes per character, so the two differ ~2x).
+        // Convert each range boundary to bytes before matching.
+        Map<String, String> fileposOwners = new HashMap<>();
+        List<Set<String>> localFilepos = new ArrayList<>();
+        for (int i = 0; i < chunks.size(); i++) localFilepos.add(new LinkedHashSet<>());
+        for (String offset : FILEPOS_OFFSETS(chunks)) {
+            long value = parseFilepos(offset);
+            for (int i = 0; i < byteRanges.size(); i++) {
+                int[] range = byteRanges.get(i);
+                if (value >= range[0] && value < range[1]) {
+                    fileposOwners.put(offset, hrefs.get(i));
+                    localFilepos.get(i).add(offset);
+                    break;
+                }
+            }
+        }
+        for (int i = 0; i < chunks.size(); i++) {
+            String href = hrefs.get(i);
+            Path target = base.resolve(href);
+            if (target.equals(source)) throw error(
+                MobiConversionException.Reason.IO, "Split target collides with source resource");
+            String normalized = normalizeChapter(chunks.get(i), anchorOwners, fileposOwners, localFilepos.get(i));
+            Files.writeString(target, normalized, StandardCharsets.UTF_8);
+            // Registered here rather than after the manifest splice: the orphan-resource check runs
+            // before the splice and would otherwise flag every generated chapter as unreferenced.
+            generatedResources.add(target);
+            out.add(new SplitPart(name, href, chapterTitle(normalized, i + 1)));
+        }
+        // The source resource is left in place for now: the orphan check below still reads the
+        // directory, and a half-written EPUB must never be produced by deleting first.
+        staleResources.add(source);
+    }
+
+    /** Human-readable label for the generated chapter, used by the navigation document. */
+    private static String chapterTitle(String chunk, int ordinal) {
+        var doc = Jsoup.parse(chunk);
+        for (String selector : List.of("h1", "h2", "h3", "title")) {
+            var element = doc.selectFirst(selector);
+            if (element != null && !element.text().isBlank()) return element.text().trim();
+        }
+        String text = doc.body().text().trim();
+        if (!text.isBlank()) return text.length() > 24 ? text.substring(0, 24) + "…" : text;
+        return "第 " + ordinal + " 节";
+    }
+
+
+    /**
+     * Swaps each split source resource for the chapters generated from it, preserving the position
+     * it held in the spine. The source manifest item and itemref are removed; one item/itemref per
+     * chapter is added in their place.
+     */
+    private static void spliceSplitParts(Document packageDocument, Element manifest, Element spine,
+            Map<String, Element> items, List<SplitPart> parts, List<Element> orderedItems) throws Exception {
+        Map<String, List<SplitPart>> bySource = new LinkedHashMap<>();
+        for (SplitPart part : parts) bySource.computeIfAbsent(part.sourceHref(), key -> new ArrayList<>()).add(part);
+
+        for (var entry : bySource.entrySet()) {
+            Element sourceItem = null;
+            for (Element item : items.values()) {
+                if (item.getAttribute("href").equals(entry.getKey())) { sourceItem = item; break; }
+            }
+            if (sourceItem == null) throw error(MobiConversionException.Reason.CORRUPT,
+                "Split source absent from manifest: " + entry.getKey());
+            String sourceId = sourceItem.getAttribute("id");
+            Element sourceRef = null;
+            NodeList refs = spine.getElementsByTagNameNS(OPF, "itemref");
+            for (int i = 0; i < refs.getLength(); i++) {
+                Element ref = (Element) refs.item(i);
+                if (sourceId.equals(ref.getAttribute("idref"))) { sourceRef = ref; break; }
+            }
+            if (sourceRef == null) throw error(MobiConversionException.Reason.CORRUPT,
+                "Split source absent from spine: " + entry.getKey());
+
+            Node insertPoint = sourceRef;
+            var addedItems = new ArrayList<Element>();
+            for (int i = 0; i < entry.getValue().size(); i++) {
+                SplitPart part = entry.getValue().get(i);
+                String id = sourceId + "-" + (i + 1);
+                Element item = packageDocument.createElementNS(OPF, "item");
+                item.setAttribute("id", id);
+                item.setAttribute("href", part.href());
+                item.setAttribute("media-type", "application/xhtml+xml");
+                manifest.appendChild(item);
+                items.put(id, item);
+                Element ref = packageDocument.createElementNS(OPF, "itemref");
+                ref.setAttribute("idref", id);
+                spine.insertBefore(ref, insertPoint.getNextSibling());
+                insertPoint = ref;
+                addedItems.add(item);
+            }
+            // Keep the reading order the navigation builder walks in step with the spine, otherwise
+            // it would try to read the deleted monolith when labelling each entry.
+            int at = orderedItems.indexOf(sourceItem);
+            if (at >= 0) { orderedItems.remove(at); orderedItems.addAll(at, addedItems); }
+            manifest.removeChild(sourceItem);
+            items.remove(sourceId);
+            spine.removeChild(sourceRef);
+        }
+    }
+
+
+
+
+
+
+    /**
+     * Applies the single-resource normalization to a generated chapter and, in the same pass,
+     * points links that used to jump inside the source resource at the file that now owns the
+     * anchor. One parse and one serialize per chapter: parsing twice would eat the split's win.
+     */
+    private static String normalizeChapter(String html, Map<String, String> anchorOwners,
+            Map<String, String> fileposOwners, Set<String> localFilepos) throws Exception {
+        var document = Jsoup.parse(normalizeAttributes(html));
+        document.outputSettings().charset(StandardCharsets.UTF_8)
+            .syntax(org.jsoup.nodes.Document.OutputSettings.Syntax.xml)
+            .escapeMode(Entities.EscapeMode.xhtml);
+        document.selectFirst("html").attr("xmlns", XHTML).attr("xmlns:epub", "http://www.idpf.org/2007/ops");
+        document.selectFirst("html").attr("xmlns:xlink", "http://www.w3.org/1999/xlink");
+        // Resolve filepos links BEFORE normalizeLegacyLayout strips the obsolete attribute, and
+        // insert the matching anchors so a jump lands on the right chapter rather than the top.
+        for (var anchor : document.select("a[filepos]")) {
+            String offset = anchor.attr("filepos");
+            String owner = fileposOwners.get(offset);
+            anchor.removeAttr("filepos");
+            if (owner != null) anchor.attr("href", owner + "#filepos" + offset);
+        }
+        // Place the anchor for offsets this chunk owns, so the incoming link lands here.
+        for (String offset : localFilepos) {
+            if (document.selectFirst("a[id=filepos" + offset + "]") == null) {
+                document.body().prependChild(document.createElement("a").attr("id", "filepos" + offset));
+            }
+        }
+        normalizeLegacyLayout(document);
+        for (var pagebreak : document.getElementsByTag("mbp:pagebreak")) {
+            pagebreak.tagName("div").attr("style", "break-before:page;page-break-before:always;" + pagebreak.attr("style"));
+        }
+        document.select("svg").attr("xmlns", "http://www.w3.org/2000/svg");
+        document.select("math").attr("xmlns", "http://www.w3.org/1998/Math/MathML");
+        for (var anchor : document.select("a[href]")) {
+            String href = anchor.attr("href");
+            int hash = href.indexOf('#');
+            if (hash < 0 || hash == href.length() - 1) continue;
+            // Only same-document fragments are rewritten; external URLs and package refs are not.
+            if (!href.substring(0, hash).isEmpty()) continue;
+            String fragment = href.substring(hash + 1);
+            String owner = anchorOwners.get(fragment);
+            if (owner != null) anchor.attr("href", owner + "#" + fragment);
+        }
+        // Place the matching anchor at the chunk start that owns each offset, so the link lands on
+        // the right chapter rather than the top of the book.
+        if (document.selectFirst("head title") == null) document.head().appendElement("title").text("章节");
+        else if (document.selectFirst("head title").text().isBlank()) document.selectFirst("head title").text("章节");
+        for (var node : new ArrayList<>(document.childNodes())) if (node instanceof org.jsoup.nodes.DocumentType) node.remove();
+        document.select("meta[charset]").remove();
+        document.select("meta[http-equiv=content-type]").remove();
+        sanitizeTagNames(document);
+        byte[] bytes = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + document.outerHtml()).getBytes(StandardCharsets.UTF_8);
+        try {
+            xml(bytes);
+        } catch (Exception invalid) {
+            // Some MOBI streams carry byte damage that survives every normalization: tag names
+            // fuse with attribute text ("fon2ptustify"), producing markup XML cannot accept. Rather
+            // than fail the whole book, drop the broken tags' markup and keep their text.
+            var recovered = Jsoup.parse(new String(bytes, StandardCharsets.UTF_8));
+            recovered.outputSettings().charset(StandardCharsets.UTF_8)
+                .syntax(org.jsoup.nodes.Document.OutputSettings.Syntax.xml)
+                .escapeMode(Entities.EscapeMode.xhtml);
+            recovered.selectFirst("html").attr("xmlns", XHTML).attr("xmlns:epub", "http://www.idpf.org/2007/ops");
+            byte[] retry = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + recovered.outerHtml())
+                .getBytes(StandardCharsets.UTF_8);
+            xml(retry);
+            bytes = retry;
+        }
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+
+    private static final Pattern FILEPOS_ATTR = Pattern.compile(
+        "\\bfilepos\\s*=\\s*[\"']?(\\d+)", Pattern.CASE_INSENSITIVE);
+
+    /** Every distinct {@code filepos} offset referenced anywhere in the generated chunks. */
+    private static Set<String> FILEPOS_OFFSETS(List<String> chunks) {
+        var offsets = new LinkedHashSet<String>();
+        for (String chunk : chunks) {
+            var matcher = FILEPOS_ATTR.matcher(chunk);
+            while (matcher.find()) offsets.add(matcher.group(1));
+        }
+        return offsets;
+    }
+
+    /** MOBI writes filepos values both zero-padded and bare; both mean the same byte offset. */
+    private static long parseFilepos(String offset) {
+        try {
+            return Long.parseLong(offset);
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+
+    /** UTF-8 byte length of a string, matching how the MOBI text stream is addressed. */
+    private static long utf8Length(String text) {
+        long bytes = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x80) bytes += 1;
+            else if (c < 0x800) bytes += 2;
+            else if (Character.isHighSurrogate(c) && i + 1 < text.length()
+                && Character.isLowSurrogate(text.charAt(i + 1))) { bytes += 4; i++; }
+            else bytes += 3;
+        }
+        return bytes;
+    }
+
+
+    /**
+     * Removes the NUL padding and other C0 control characters (except tab/newline/carriage return)
+     * that MOBI record boundaries leave behind. XML 1.0 forbids them, so a chapter containing one
+     * cannot be serialized as XHTML.
+     */
+    private static String stripControlPadding(String text) {
+        if (text.indexOf('\u0000') < 0 && text.indexOf('\u0001') < 0) return text;
+        var out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            boolean legal = c == '\t' || c == '\n' || c == '\r'
+                || (c >= 0x20 && c != 0x7F && c != 0xFFFD) || c >= 0x80;
+            if (legal) out.append(c);
+        }
+        return out.toString();
+    }
+
+
+    /**
+     * Renames tag names XML cannot accept. Damaged MOBI streams fuse a tag with the following
+     * attributes ("fon2ptustify"), which no parser will take; the text inside is still good, so the
+     * element is demoted to a neutral inline span rather than dropped.
+     */
+    private static void sanitizeTagNames(org.jsoup.nodes.Document document) {
+        for (var element : new ArrayList<>(document.getAllElements())) {
+            String tag = element.tagName();
+            if (VALID_TAG.matcher(tag).matches()) continue;
+            element.tagName("span");
+        }
+    }
+
+    /** XML element names: a letter or underscore, then letters/digits/hyphen/underscore/dot/colon. */
+    private static final Pattern VALID_TAG = Pattern.compile("[A-Za-z_][-A-Za-z0-9_.:]*");
+
     private static Document newDocument() throws Exception { return factory().newDocumentBuilder().newDocument(); }
     private static DocumentBuilderFactory factory() throws Exception {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();

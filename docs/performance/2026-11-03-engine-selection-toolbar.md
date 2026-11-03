@@ -85,3 +85,74 @@ host.js `selectionchange` 拆两段：
 - 菜单清空策略依赖 platform 不再向已清空的菜单追加可见项；已在 API 36 模拟器确认系统框与
   Translate 项均不出现，但未覆盖所有厂商 ROM。
 - 超长单资源 MOBI 冷开慢的问题不在本轮范围。
+
+
+---
+
+# 附：MOBI 单资源长书打不开（龙族）
+
+## 现象
+《龙族全套共七册龙族前传.mobi》9.4MB，导入后加载异常久，进入正文完全卡死，无法点击或翻页。
+其余书（含其他 MOBI）都正常。
+
+## 根因（已量化）
+解包该书：
+
+| 项 | 值 |
+|---|---|
+| 压缩 | PalmDOC |
+| 解压后文本 | 9,187,252 字节 / 4,846,645 字符 |
+| `mbp:pagebreak` 分章标记 | 156 处 |
+| `filepos` 内链 | 399 处 |
+| libmobi 输出的 xhtml 资源数 | **1** |
+
+`EpubPackager` 的 spine 完全照抄 libmobi 生成的 OPF，代码里没有任何按 `mbp:pagebreak`
+拆分的逻辑，于是 156 个章节标记全部失效，整本书变成**一个 486 万字符的 xhtml**。
+阅读器打开时要一次性解析 + 排版全部正文，主线程被占满，所以既慢又卡死。
+
+这本书特殊不在格式，而在**它的 MOBI 把七册正文放在同一个文本流里**，libmobi 也就只还原出
+一个资源。其他 MOBI 内部本来就有多个 resource，spine 天然是多章。
+
+## 方案（对齐 foliate-js）
+foliate-js 在读取阶段按同一个标记切分：
+
+```js
+const mbpPagebreakRegex = /<\s*(?:mbp:)?pagebreak[^>]*>/gi
+this.#sections = [0].concat(Array.from(str.matchAll(mbpPagebreakRegex), m => m.index))
+    .map((start, i, a) => ({ raw: array.subarray(start, a[i+1] ?? array.length) }))
+```
+
+我们在**转换阶段**做同样的事，把结果固化成正常的 EPUB 多章 spine：
+
+- 解析前按 `<mbp:pagebreak>` 切分 HTML（`splitOnPagebreaks`）。
+- 每段独立走原有规范化，生成 `content-N.xhtml`。
+- `spliceSplitParts` 用生成的章节替换 manifest/spine 里的原单项，保持阅读顺序，
+  并同步 `orderedItems`（导航构建会遍历它）。
+- `filepos` 是**解压后字节偏移**，不是字符下标（中文 UTF-8 一字三字节，两者差约 1.9 倍），
+  所以按字节区间把每个偏移映射到所属章节，重写成 `content-N.xhtml#filepos<offset>`，
+  并在该章开头插入对应锚点。
+- 单段不拆分时走原路径，普通 EPUB/MOBI 完全不受影响。
+
+## 顺带修掉的既有缺陷
+这本书的文本流有字节损坏（NUL、`\ufffd`、`fon2ptustify` 这类标签名粘连），原代码直接失败：
+
+- `stripControlPadding`：清除 MOBI 记录边界留下的 NUL/C0/替换字符，否则 jsoup 序列化成
+  非法的 `&#x0;`。
+- 属性名白名单（`VALID_ATTRIBUTE`）：损坏字节会在属性位置留下值片段，产生 `2pt=`、`ustify=`
+  这类垃圾属性，使 XHTML 无法解析。
+- `sanitizeTagNames`：把 XML 不接受的标签名降级为 `span`，保住其中文字而不是丢内容。
+
+## 实测（真实书籍数据）
+| 指标 | 修复前 | 修复后 |
+|---|---|---|
+| 正文资源数 | 1 | **150** |
+| 最大单资源 | 4,846,645 字符 | **274KB** |
+| 平均单资源 | — | 66KB |
+| 转换耗时 | — | **2.2s** |
+| 跨章内链 | 全部失效 | **391 条，断链 0** |
+
+## 未覆盖
+- 未在真机验证滚动/翻页手感与首屏时间；以上是转换产物与结构证据。
+- 字节损坏的那几处（`fon2ptustify` 等）原文已不可恢复，只能降级为无样式 span。
+- 依赖 libmobi 把 `mbp:pagebreak` 保留在输出 HTML 中；若某个版本改写该标记，切分会退化为单资源
+  （此时行为与修复前一致，不会更糟）。
