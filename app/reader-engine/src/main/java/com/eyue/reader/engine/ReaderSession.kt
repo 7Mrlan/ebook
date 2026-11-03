@@ -1,5 +1,6 @@
 package com.eyue.reader.engine
 
+import android.graphics.RectF
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +50,16 @@ sealed interface ReaderInteraction {
     data class ExternalLink(val url: String) : ReaderInteraction
     data class DecorationActivated(val id: String) : ReaderInteraction
     data class Selection(val selection: ReaderSelection, val action: ReaderSelectionAction = ReaderSelectionAction.NOTE) : ReaderInteraction
+    /**
+     * A live selection whose anchor has not been resolved yet. [rect] is already what the bubble
+     * needs; [text] null (or a null [rect]) means the selection collapsed and the bubble must close.
+     */
+    data class SelectionPreview(val text: String?, val rect: RectF?) : ReaderInteraction
+    /**
+     * The debounced pass finished: [selection] now carries a real anchor. Emitted separately from
+     * [Selection] because that one is an ActionMode action, which this reader no longer starts.
+     */
+    data class SelectionResolved(val selection: ReaderSelection) : ReaderInteraction
     data class Error(val message: String) : ReaderInteraction
 }
 /** A bundled font stays in the APK until that family is actually requested by a document. */
@@ -60,8 +71,17 @@ sealed interface ReaderFontSource {
 data class ReaderFontResource(val name: String, val source: ReaderFontSource)
 
 data class ReaderEntry(val title: String, val anchor: ReaderAnchor, val children: List<ReaderEntry> = emptyList())
-data class ReaderSelection(val text: String, val anchor: ReaderAnchor)
-data class ReaderDecoration(val id: String, val anchor: ReaderAnchor, val color: Int, val underline: Boolean = false)
+/**
+ * [rect] is the selected line in WebView pixels, captured before the heavy anchor work, so the
+ * selection bubble can paint immediately instead of waiting for CFI/document-text traversal.
+ */
+data class ReaderSelection(val text: String, val anchor: ReaderAnchor, val rect: RectF? = null)
+/**
+ * [underline] selects the 划线 presentation instead of 标记; [wave] only applies to the former.
+ * The engine module cannot see the app's `UnderlineStyle` enum, so the style travels as a boolean.
+ */
+data class ReaderDecoration(val id: String, val anchor: ReaderAnchor, val color: Int,
+    val underline: Boolean = false, val wave: Boolean = false)
 data class ReaderSearchMatch(
     val text: String,
     val anchor: ReaderAnchor,
@@ -104,6 +124,8 @@ interface ReaderSession : AutoCloseable {
     suspend fun isIdle(): Boolean = rendering?.value?.phase == ReaderRenderState.Phase.READY
     fun configureSelectionActions(editable: Boolean, role: Boolean) {}
     suspend fun selection(): ReaderSelection?
+    /** Drop the live text selection, e.g. after the reader's own sheet committed or was dismissed. */
+    suspend fun clearSelection() {}
     fun decorate(decorations: List<ReaderDecoration>)
     suspend fun search(query: String, limit: Int = 200): List<ReaderSearchMatch>
     suspend fun search(request: ReaderSearchRequest): ReaderSearchPage = collectReaderSearchPage(searchBatches(request))

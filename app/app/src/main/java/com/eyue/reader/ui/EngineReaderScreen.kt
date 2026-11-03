@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -192,19 +193,36 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val latestEditablePublication by rememberUpdatedState(editablePublication)
     fun openEditor(target: ReaderAnchor.Publication, hit: ReaderSearchMatch? = null, replacement: String? = null) {
         stopSpeech()
+        editingMatch = hit; editingReplacement = replacement
         operation {
-            val current = sessionRef ?: return@operation
-            current.location.value?.let { latestOnAnchor(current.sourceAnchor(it).encode()) }
-            editingMatch = hit; editingReplacement = replacement
-            val enriched = current.sourceAnchor(target) as? ReaderAnchor.Publication ?: target
-            val location = current.location.value?.let { current.sourceAnchor(it) }
+            val session = sessionRef ?: return@operation
+            val started = System.nanoTime()
+            // The reading position and the tapped locator are different anchors, so they cannot share
+            // a result — but each is resolved exactly once and both run concurrently. Resolving the
+            // position three times serially (as this used to) tripled the ZIP+Jsoup cost.
+            val position = session.location.value
+            val (location, enriched) = coroutineScope {
+                val reading = async { position?.let { session.sourceAnchor(it) } }
+                val tapped = async { session.sourceAnchor(target) }
+                reading.await() to (tapped.await() as? ReaderAnchor.Publication ?: target)
+            }
+            location?.let { latestOnAnchor(it.encode()) }
             val locator = JSONObject(enriched.locator)
             location?.let { locator.put("editingReadingAnchor", JSONObject(it.encode())) }
             editingAnchor = ReaderAnchor.Publication(locator.toString(), enriched.originalSha256)
+            android.util.Log.i("EreadPerf", "editorAnchor ${(System.nanoTime() - started) / 1_000_000}ms")
         }
     }
     var annotationKind by remember { mutableStateOf(AnnotationKind.HIGHLIGHT) }
     var markColor by remember { mutableLongStateOf(ReaderMarkColors.first().second) }
+    // Selection sheet state. [selectionPreview] paints from the rect alone; [selectionAnchor] is the
+    // resolved selection that saving/editing needs, and is null until the detail pass lands.
+    var selectionPreview by remember(book.id) { mutableStateOf<ReaderSelectionRequest?>(null) }
+    var selectionAnchor by remember(book.id) { mutableStateOf<ReaderSelection?>(null) }
+    var selectionQuote by remember(book.id) { mutableStateOf<String?>(null) }
+    // Tapping a platform-toolbar item makes Chromium collapse the selection first, so a blank
+    // selectionLive lands right after the action and would close the sheet that action just opened.
+    var selectionOpenedAt by remember(book.id) { mutableLongStateOf(0L) }
     var preview by remember(identity) { mutableStateOf<ReaderInteraction.Image?>(null) }
     var footnote by remember(identity) { mutableStateOf<String?>(null) }
     var externalLink by remember(identity) { mutableStateOf<String?>(null) }
@@ -289,8 +307,15 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         navigate(anchor, keepChrome = true)
     }
     fun selectedPassage() { operation {
-        selected = sessionRef?.selection()
-        if (selected == null) snack.showSnackbar("长按正文选择内容后，可以高亮、批注或设置角色")
+        // Route through the same sheet as the live selection so kind/colour/style behave identically.
+        val chosen = sessionRef?.selection()
+        if (chosen == null) snack.showSnackbar("长按正文选择内容后，可以标记、划线或写笔记")
+        else {
+            selectionQuote = chosen.text
+            selectionAnchor = chosen
+            selectionPreview = ReaderSelectionRequest(chosen.text, chosen.text,
+                chosen.rect?.let { Rect(it.left, it.top, it.right, it.bottom) }, true)
+        }
     } }
     var applyingSearchEdit by remember(book.id) { mutableStateOf(false) }
     fun applySearchChanges(matches: List<ReaderSearchMatch>, replacement: String, keywordOnly: Boolean) {
@@ -417,7 +442,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     LaunchedEffect(current, annotations, searchHit) {
                         current.decorate(annotations.filter { it.bookId == book.id && it.kind != AnnotationKind.BOOKMARK }.mapNotNull { annotation ->
                             annotation.readerAnchor?.let { ReaderDecoration(annotation.id, ReaderAnchor.decode(it),
-                                (annotation.color ?: ReaderMarkColors.first().second).toInt(), annotation.kind == AnnotationKind.UNDERLINE) }
+                                (annotation.color ?: ReaderMarkColors.first().second).toInt(),
+                                annotation.kind == AnnotationKind.UNDERLINE,
+                                annotation.underlineStyle == UnderlineStyle.WAVY) }
                         } + listOfNotNull(searchHit?.let { ReaderDecoration("reader-search-hit", it.anchor, 0x66F16F85) }))
                     }
                     LaunchedEffect(current, settings.volumePaging) {
@@ -425,6 +452,15 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     }
                     val latestTap by rememberUpdatedState { _: ReaderInteraction.Tap ->
                         when {
+                            // A tap on the page while the sheet is up means "dismiss it", not "open the
+                            // toolbar". The popup itself consumes taps aimed at it. The time window
+                            // covers the stray click that follows finishing the action mode.
+                            selectionPreview != null -> {
+                                if (System.currentTimeMillis() - selectionOpenedAt > 400) {
+                                    scope.launch { sessionRef?.clearSelection() }
+                                    selectionPreview = null; selectionAnchor = null; selectionQuote = null
+                                }
+                            }
                             panel != null -> { panel = null; chrome = false }
                             chrome -> chrome = false
                             else -> chrome = true
@@ -439,21 +475,60 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                                 interaction.forward?.let(::turnPage)
                             }
                             is ReaderInteraction.Error -> snack.showSnackbar(interaction.message)
+                            // Rect-only payload: the sheet can paint before the anchor exists.
+                            is ReaderInteraction.SelectionPreview -> {
+                                val liveText = interaction.text
+                                val liveRect = interaction.rect
+                                if (liveText.isNullOrBlank() || liveRect == null) {
+                                    // Collapsing right after an action (see selectionOpenedAt) must
+                                    // not dismiss the sheet that action opened.
+                                    if (System.currentTimeMillis() - selectionOpenedAt > 400) selectionPreview = null
+                                } else {
+                                    // A new live selection invalidates whatever anchor the previous
+                                    // one had; keeping it would let a stale anchor be committed.
+                                    selectionAnchor = null
+                                    selectionQuote = liveText
+                                    selectionPreview = ReaderSelectionRequest(liveText, liveText,
+                                        Rect(liveRect.left, liveRect.top, liveRect.right, liveRect.bottom), false)
+                                }
+                            }
+                            is ReaderInteraction.SelectionResolved -> {
+                                val chosen = interaction.selection
+                                chrome = false
+                                val chosenPublication = chosen.anchor as? ReaderAnchor.Publication
+                                if (chosenPublication != null && chosenPublication.originalSha256 != latestSourceSha) return@collect
+                                // A resolution that outlives a dismissed sheet must not resurrect it.
+                                // The live pass always precedes it, so a matching on-screen sheet is
+                                // the expected state; anything else is a late straggler.
+                                val onScreen = selectionPreview
+                                if (onScreen == null || onScreen.text != chosen.text) return@collect
+                                selectionQuote = chosen.text
+                                selectionAnchor = chosen
+                                // The debounced detail pass arrived: upgrade the already-visible sheet
+                                // in place rather than replacing it, so it never blinks. The quote row
+                                // was empty during the live pass and is filled in here.
+                                selectionPreview = selectionPreview?.copy(quote = chosen.text, anchorReady = true)
+                            }
+                            // A tap in the platform toolbar (the reader owns its items). 标记/划线
+                            // open the themed sheet so colour and underline style are still chosen,
+                            // instead of silently reusing the previous colour.
                             is ReaderInteraction.Selection -> {
                                 chrome = false
                                 val chosen = interaction.selection
                                 val chosenPublication = chosen.anchor as? ReaderAnchor.Publication
                                 if (chosenPublication != null && chosenPublication.originalSha256 != latestSourceSha) return@collect
+                                selectionQuote = chosen.text
+                                selectionAnchor = chosen
                                 when (interaction.action) {
                                     ReaderSelectionAction.EDIT -> (chosen.anchor as? ReaderAnchor.Publication)?.let { if (latestEditablePublication) latestOpenEditor(it) }
                                     ReaderSelectionAction.ROLE -> onRoleSelection?.invoke(chosen.text)
-                                    ReaderSelectionAction.HIGHLIGHT, ReaderSelectionAction.UNDERLINE -> {
-                                        val (chapterIndex, pageIndex) = book.compatibleCoordinates(current, chosen.anchor)
-                                        onAddAnnotation(Annotation(bookId = book.id, chapterIndex = chapterIndex, pageIndex = pageIndex,
-                                            quote = chosen.text, kind = if (interaction.action == ReaderSelectionAction.UNDERLINE) AnnotationKind.UNDERLINE else AnnotationKind.HIGHLIGHT,
-                                            color = markColor, readerAnchor = chosen.anchor.encode()))
-                                    }
                                     ReaderSelectionAction.NOTE -> { annotationKind = AnnotationKind.NOTE; selected = chosen }
+                                    else -> {
+                                        selectionOpenedAt = System.currentTimeMillis()
+                                        selectionPreview = ReaderSelectionRequest(
+                                            chosen.text, chosen.text,
+                                            chosen.rect?.let { Rect(it.left, it.top, it.right, it.bottom) }, true)
+                                    }
                                 }
                             }
                             is ReaderInteraction.Image -> { preview = interaction; chrome = false }
@@ -641,30 +716,85 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         }
     }
     if (panel == "fonts") ReaderFontSettings(settings, onSettings, onImportFont, { panel = "interface" }, fontSelection)
+    // The 标记/划线 entry point of the platform toolbar opens this themed sheet, so the colour
+    // palette and underline style live one tap away (see ReaderWebView for why the toolbar stays).
+    selectionPreview?.takeIf { panel == null && editingAnchor == null && selected == null }?.let { request ->
+        // Closing the sheet must also drop the WebView's live selection: Chromium keeps the handles
+        // and the highlight up otherwise, which reads as "the sheet vanished but the text is stuck".
+        fun close() {
+            selectionPreview = null; selectionAnchor = null; selectionQuote = null
+            scope.launch { sessionRef?.clearSelection() }
+        }
+        // Any action can land before the debounced anchor pass (120ms) finishes. Waiting briefly beats
+        // dropping the tap on the floor — but it must never hang, so it gives up and says so.
+        fun withAnchor(onReady: suspend (ReaderSelection) -> Unit) {
+            scope.launch {
+                val chosen = selectionAnchor ?: withTimeoutOrNull(1_500) {
+                    while (selectionAnchor == null) delay(16)
+                    selectionAnchor
+                }
+                if (chosen == null) { snack.showSnackbar("选区定位超时，请重新选择这段文字"); close() }
+                else onReady(chosen)
+            }
+        }
+        fun commit(kind: AnnotationKind, color: Long, style: UnderlineStyle = UnderlineStyle.STRAIGHT) {
+            val current = sessionRef ?: run { close(); return }
+            withAnchor { chosen ->
+                val (chapterIndex, pageIndex) = book.compatibleCoordinates(current, chosen.anchor)
+                onAddAnnotation(Annotation(bookId = book.id, chapterIndex = chapterIndex, pageIndex = pageIndex,
+                    quote = chosen.text, kind = kind, color = color, underlineStyle = style,
+                    readerAnchor = chosen.anchor.encode()))
+                close()
+            }
+        }
+        ReaderSelectionSheet(request, onDismiss = ::close,
+            // Note editing hands the resolved anchor to the note dialog, so it must NOT run close() —
+            // that would clear selectionAnchor before the dialog reads it.
+            onNote = {
+                withAnchor { chosen ->
+                    annotationKind = AnnotationKind.NOTE; selected = chosen; selectionPreview = null
+                }
+            },
+            onMark = { color -> markColor = color; commit(AnnotationKind.HIGHLIGHT, color) },
+            onUnderline = { style, color -> markColor = color; commit(AnnotationKind.UNDERLINE, color, style) },
+            onCopy = {
+                withAnchor { chosen ->
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("摘录", chosen.text))
+                    snack.showSnackbar("已复制")
+                    close()
+                }
+            },
+            onEdit = if (editablePublication) {
+                {
+                    val current = sessionRef
+                    val editable = latestEditablePublication
+                    if (current != null && editable) withAnchor { chosen ->
+                        (chosen.anchor as? ReaderAnchor.Publication)?.let(::openEditor); close()
+                    } else close()
+                }
+            } else null,
+            onRole = onRoleSelection?.let { role ->
+                { withAnchor { chosen -> role(chosen.text); close() } }
+            })
+    }
+    // Only the note body needs a dialog now: kind and colour are already decided in the sheet.
     selected?.let { selection ->
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text("摘录与批注") }, text = {
+        AlertDialog(onDismissRequest = { selected = null }, title = { Text("写下想法") }, text = {
             Column {
                 SelectionContainer { Text(selection.text.take(300)) }
-                Row {
-                    FilterChip(annotationKind == AnnotationKind.HIGHLIGHT, { annotationKind = AnnotationKind.HIGHLIGHT }, { Text("高亮") })
-                    if (book.format != BookFormat.PDF) FilterChip(annotationKind == AnnotationKind.UNDERLINE, { annotationKind = AnnotationKind.UNDERLINE }, { Text("划线") })
-                    FilterChip(annotationKind == AnnotationKind.NOTE, { annotationKind = AnnotationKind.NOTE }, { Text("笔记") })
-                }
-                ReaderColorPicker(markColor) { markColor = it }
-                if (annotationKind == AnnotationKind.NOTE) OutlinedTextField(note, { note = it }, label = { Text("笔记") })
-                if (editablePublication) TextButton(onClick = {
-                    (selection.anchor as? ReaderAnchor.Publication)?.let { openEditor(it) }; selected = null
-                }) { Text("编辑原文") }
-                if (onRoleSelection != null) TextButton(onClick = { selected = null; onRoleSelection(selection.text) }) { Text("设置朗读角色") }
+                OutlinedTextField(note, { note = it }, label = { Text("笔记") },
+                    modifier = Modifier.testTag("reader_note_input"))
             }
         }, confirmButton = { TextButton(onClick = {
             val current = sessionRef ?: return@TextButton
             val (chapterIndex, pageIndex) = book.compatibleCoordinates(current, selection.anchor)
             onAddAnnotation(Annotation(bookId = book.id, chapterIndex = chapterIndex, pageIndex = pageIndex,
-                quote = selection.text, note = if (annotationKind == AnnotationKind.NOTE) note else "", kind = annotationKind,
+                quote = selection.text, note = note, kind = AnnotationKind.NOTE,
                 color = markColor, readerAnchor = selection.anchor.encode()))
             selected = null; note = ""
-        }) { Text("保存") } }, dismissButton = { TextButton(onClick = { selected = null; note = "" }) { Text("取消") } })
+        }, enabled = note.isNotBlank()) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { selected = null; note = "" }) { Text("取消") } })
     }
     preview?.let { image -> session?.let { current -> EngineImagePreview(current, image) { preview = null } } }
     footnote?.let { html -> AlertDialog(onDismissRequest = { footnote = null }, title = { Text("注释") },

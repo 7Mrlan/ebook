@@ -217,7 +217,7 @@ internal fun ReaderSelectionEditor(
         ) + listOfNotNull(if (!selection.raster) ReaderCompactAction("underline", "划线", kind == AnnotationKind.UNDERLINE) {
             onKind(AnnotationKind.UNDERLINE)
         } else null), moreTag = "reader_annotation_kind_more")
-        if (kind == AnnotationKind.UNDERLINE) ReaderUnderlineStylePicker(underlineStyle, onUnderlineStyle)
+        if (kind == AnnotationKind.UNDERLINE) ReaderUnderlineStylePicker(underlineStyle, onUnderlineStyle, onDark = false)
         if (kind != AnnotationKind.UNDERLINE) ReaderColorPicker(color, onColor)
         if (kind == AnnotationKind.NOTE) OutlinedTextField(note, onNote, Modifier.fillMaxWidth().testTag("reader_note_input"),
             label = { Text("写下想法") }, minLines = 2, maxLines = 4)

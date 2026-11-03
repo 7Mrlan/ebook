@@ -34,3 +34,4 @@ artifacts/
 # Local tooling state and macOS noise
 .workbuddy/
 .DS_Store
+.alma-snapshots

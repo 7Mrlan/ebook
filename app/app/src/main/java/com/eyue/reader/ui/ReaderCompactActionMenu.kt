@@ -50,7 +50,10 @@ internal fun ReaderCompactActionMenu(actions: List<ReaderCompactAction>, modifie
                 with(density) { 16.dp.roundToPx() }
         }.map { it.coerceAtLeast(with(density) { 32.dp.roundToPx() }) }
         val moreWidth = with(density) { 32.dp.roundToPx() }
-        val available = constraints.maxWidth
+        // Inside a Column (e.g. the selection sheet) the incoming width constraint can be the
+        // unbounded max, which would make every label zero width. Fall back to the natural width.
+        val available = if (constraints.hasBoundedWidth) constraints.maxWidth
+            else widths.sum() + moreWidth
         val visibleCount = readerVisibleMenuCount(widths, available, moreWidth)
         val rowWidth = (widths.take(visibleCount).sum() + if (visibleCount < actions.size) moreWidth else 0)
             .coerceAtMost(available)

@@ -1,5 +1,21 @@
 # 性能与交互修复台账
 
+## 引擎阅读器选区工具条重构
+
+2026-11-03 按用户授权实施。引擎路径（EPUB/MOBI/PDF）原先用 Android 原生 ActionMode 浮动工具栏，
+导致弹出慢、标记无选色、划线无样式选择、外观丑陋、点编辑要等数秒。根因是"选区即时反馈"与
+"选区转持久锚点"两条链路串在一起。改动：host.js 把选区拆成即时矩形回传 + 120ms 去抖的锚点解析；
+自绘深色胶囊弹层（图标+文字、弹簧入场、动作错峰、Crossfade 二级面板）承载标记色盘与划线直线/波浪；
+`ReaderDecoration` 增加 `wave`，host.js 用 `text-decoration-style` 真正渲染波浪；`openEditor` 的 3 次
+串行 `sourceAnchor` 降为 2 次并行，`EpubArchive.text`/`EpubTextEditor.read` 加有界缓存。
+
+设备实测（Pixel_9a / API 36）否定了原方案"拒绝 ActionMode"：`startActionMode` 返回 null 与
+`onCreateActionMode` 返回 false 都会让 Chromium 连带撤销整个选区与手柄。改为接受 ActionMode、
+清空其菜单项，且必须同时覆盖 `startActionModeForChild`（Chromium 选区在 iframe 子视图中）。
+逐帧复核已改为条件式，无厂商条目时只花 1 次 16ms 回调且不触发重排。
+编辑耗时 173–241ms（`editorAnchor`）+ 164ms（`editorReady`），均低于 500ms 目标。
+细节与未覆盖边界见[本轮选区记录](2026-11-03-engine-selection-toolbar.md)。未在真机验证手感与帧率。
+
 ## 选区编辑、关键词替换与MOBI导入打磨
 
 2026-11-02启动、11-03按用户授权完成独立API36模拟器验证：修复Callback2丢失导致菜单离选区很远，首行编辑与紧凑面板；应用本地持久预览与写回原件拆分，关键词单处/完整全书批次精确替换。桌面龙族原书Android导入/打开成功。模拟器额外发现并修复恢复后路径别名GC误删当前版本，重启/保存/复开再次验证。最终构建、审查、截图和单超长MOBI冷开仍慢的独立限制见[本轮打磨记录](2026-11-02-editing-polish.md)。本轮只本地提交，不自动发布。

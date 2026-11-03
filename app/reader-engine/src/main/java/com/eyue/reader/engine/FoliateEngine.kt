@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -321,6 +322,8 @@ object FoliateEngine {
         private var resumeAnchor: ReaderAnchor.Publication? = null
         @Volatile private var style = initialStyle
         @Volatile private var lastSelection: ReaderSelection? = null
+        /** Latest live selection rectangle; the debounced anchor pass attaches it to the selection. */
+        @Volatile private var lastSelectionRect: RectF? = null
         private var decorations: List<ReaderDecoration> = emptyList()
 
         private val webView: ReaderWebView = ReaderWebView(application).apply {
@@ -361,9 +364,35 @@ object FoliateEngine {
                         json.optDouble("x", 0.5).toFloat().coerceIn(0f, 1f),
                         json.optDouble("y", 0.5).toFloat().coerceIn(0f, 1f)))
                     "image" -> events.tryEmit(ReaderInteraction.Image(json.optString("src"), json.optString("alt")))
+                    // The live payload carries only what the bubble needs to appear; the anchor is
+                    // still being resolved by the debounced detail pass.
+                    "selectionLive" -> {
+                        val text = json.optString("text")
+                        // JS reports WebView-local CSS pixels; ReaderAnnotationPopup anchors in window
+                        // pixels, so scale by density AND shift by the WebView's window offset.
+                        val rect = json.optJSONObject("rect")?.let {
+                            val density = webView.resources.displayMetrics.density
+                            val origin = IntArray(2).also(webView::getLocationInWindow)
+                            RectF((origin[0] + it.optDouble("left", 0.0) * density).toFloat(),
+                                (origin[1] + it.optDouble("top", 0.0) * density).toFloat(),
+                                (origin[0] + it.optDouble("right", 0.0) * density).toFloat(),
+                                (origin[1] + it.optDouble("bottom", 0.0) * density).toFloat())
+                        }
+                        lastSelectionRect = rect
+                        // Deliberately NOT clearing lastSelection on collapse: tapping a toolbar
+                        // item clears the DOM selection *before* onActionItemClicked runs, so
+                        // clearing here would leave emitSelection with nothing to report.
+                        events.tryEmit(ReaderInteraction.SelectionPreview(text.ifBlank { null }, rect))
+                    }
                     "selection" -> {
                         val text = json.optString("text")
-                        if (text.isNotBlank()) lastSelection = ReaderSelection(text, selectionAnchor(json, text))
+                        if (text.isNotBlank()) {
+                            val resolved = ReaderSelection(text, selectionAnchor(json, text), lastSelectionRect)
+                            lastSelection = resolved
+                            // The reader's own sheet is already on screen; this only upgrades it with
+                            // a usable anchor. ActionMode is declined, so no Selection event will come.
+                            events.tryEmit(ReaderInteraction.SelectionResolved(resolved))
+                        }
                     }
                     "error" -> failCurrent(json.optString("message").ifBlank { "排版失败" })
                     }
@@ -794,6 +823,12 @@ object FoliateEngine {
 
         override suspend fun selection(): ReaderSelection? = lastSelection
 
+        override suspend fun clearSelection() {
+            lastSelection = null
+            lastSelectionRect = null
+            withContext(Dispatchers.Main.immediate) { webView.evaluateJavascript("window.eread?.clearSelection()") { } }
+        }
+
         override fun configureSelectionActions(editable: Boolean, role: Boolean) {
             webView.enableEditing = editable && !metadata.fixedLayout
             webView.enableRoleSelection = role
@@ -817,6 +852,7 @@ object FoliateEngine {
                     .put("cfi", locator.optString("cfi"))
                     .put("color", decoration.color)
                     .put("underline", decoration.underline)
+                    .put("wave", decoration.wave)
                     .put("highlight", text.optString("highlight"))
                     .put("before", text.optString("before"))
                     .put("after", text.optString("after"))
