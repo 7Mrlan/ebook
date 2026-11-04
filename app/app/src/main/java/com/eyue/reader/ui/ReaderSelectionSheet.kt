@@ -61,7 +61,7 @@ import com.eyue.reader.data.UnderlineStyle
  * palette and the underline style are reachable in one tap, instead of only existing inside the
  * note dialog.
  */
-internal enum class ReaderSelectionStep { ACTIONS, MARK_COLORS, UNDERLINE }
+internal enum class ReaderSelectionStep { ACTIONS, MARK_COLORS }
 
 internal data class ReaderSelectionRequest(
     val text: String,
@@ -103,7 +103,8 @@ internal fun ReaderSelectionSheet(
     val fallback = Rect(size.width / 2f, size.height / 2f, size.width / 2f + 1, size.height / 2f + 1)
     var step by remember(request.text, request.rect) { mutableStateOf(ReaderSelectionStep.ACTIONS) }
     var color by remember { mutableStateOf(ReaderMarkColors.first().second) }
-    var style by remember { mutableStateOf(UnderlineStyle.STRAIGHT) }
+    // 划线 commits immediately with this style; the annotations panel changes it afterwards.
+    val style = UnderlineStyle.STRAIGHT
     val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
 
     // Entrance: the capsule grows out of the selection line instead of snapping into place.
@@ -116,8 +117,11 @@ internal fun ReaderSelectionSheet(
         add(ReaderSheetAction("note", "笔记", Icons.Outlined.StickyNote2) { onNote() })
         add(ReaderSheetAction("highlight", "标记", Icons.Outlined.FormatColorFill,
             ReaderMarkColors.first().second.let { Color(it) }) { step = ReaderSelectionStep.MARK_COLORS })
+        // 划线 commits immediately: it is a single visual mark, not a colour choice. It uses the
+        // reader's default ink rather than whatever colour was last picked for 标记, so tapping
+        // 划线 never produces a surprise hue.
         add(ReaderSheetAction("underline", "划线", Icons.Outlined.FormatUnderlined) {
-            step = ReaderSelectionStep.UNDERLINE
+            onUnderline(style, ReaderMarkColors.first().second)
         })
         if (onEdit != null) add(ReaderSheetAction("edit", "编辑", Icons.Outlined.Edit) { onEdit() })
         if (onRole != null) add(ReaderSheetAction("role", "角色", Icons.Outlined.RecordVoiceOver) { onRole() })
@@ -160,14 +164,6 @@ internal fun ReaderSelectionSheet(
                                 ReaderSheetBackButton { step = ReaderSelectionStep.ACTIONS }
                                 ReaderMarkColorSwatches(color, "标记颜色") { picked ->
                                     color = picked; onMark(picked)
-                                }
-                            }
-                            ReaderSelectionStep.UNDERLINE -> {
-                                ReaderSheetBackButton { step = ReaderSelectionStep.ACTIONS }
-                                ReaderUnderlineStylePicker(style, onSelect = { style = it })
-                                Spacer(Modifier.width(6.dp))
-                                ReaderMarkColorSwatches(color, "划线颜色") { picked ->
-                                    color = picked; onUnderline(style, picked)
                                 }
                             }
                         }

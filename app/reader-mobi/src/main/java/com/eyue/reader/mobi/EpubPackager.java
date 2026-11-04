@@ -543,7 +543,8 @@ final class EpubPackager {
             Path target = base.resolve(href);
             if (target.equals(source)) throw error(
                 MobiConversionException.Reason.IO, "Split target collides with source resource");
-            String normalized = normalizeChapter(chunks.get(i), anchorOwners, fileposOwners, localFilepos.get(i));
+            String normalized = normalizeChapter(chunks.get(i), anchorOwners, fileposOwners,
+                localFilepos.get(i), name);
             // Files.writeString is Java 11 / API 33+; minSdk here is 28, so write bytes.
             Files.write(target, normalized.getBytes(StandardCharsets.UTF_8));
             // Registered here rather than after the manifest splice: the orphan-resource check runs
@@ -634,7 +635,8 @@ final class EpubPackager {
      * anchor. One parse and one serialize per chapter: parsing twice would eat the split's win.
      */
     private static String normalizeChapter(String html, Map<String, String> anchorOwners,
-            Map<String, String> fileposOwners, Set<String> localFilepos) throws Exception {
+            Map<String, String> fileposOwners, Set<String> localFilepos,
+            String sourceResource) throws Exception {
         var document = Jsoup.parse(normalizeAttributes(html));
         document.outputSettings().charset(StandardCharsets.UTF_8)
             .syntax(org.jsoup.nodes.Document.OutputSettings.Syntax.xml)
@@ -665,8 +667,11 @@ final class EpubPackager {
             String href = anchor.attr("href");
             int hash = href.indexOf('#');
             if (hash < 0 || hash == href.length() - 1) continue;
-            // Only same-document fragments are rewritten; external URLs and package refs are not.
-            if (!href.substring(0, hash).isEmpty()) continue;
+            String file = href.substring(0, hash);
+            // libmobi rewrites MOBI filepos links into `source.html#offset` before we split, so a
+            // link can name the source resource explicitly. Both forms must be retargeted; only
+            // genuinely external URLs and package references are left alone.
+            if (!file.isEmpty() && !file.equalsIgnoreCase(sourceResource)) continue;
             String fragment = href.substring(hash + 1);
             String owner = anchorOwners.get(fragment);
             if (owner != null) anchor.attr("href", owner + "#" + fragment);

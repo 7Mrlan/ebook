@@ -270,7 +270,8 @@ internal fun ReaderAnnotationsPanel(
     query: String, onQuery: (String) -> Unit, onJump: (Annotation) -> Unit, onDelete: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) = Column(modifier.fillMaxWidth()) {
-    ReaderPanelTitle("书签与笔记", "彩色摘录随阅读位置保存")
+    val own = annotations.filter { it.bookId == book.id }
+    ReaderPanelTitle("书签与笔记", if (own.isEmpty()) "阅读时可以添加书签、笔记或标记" else "共 ${own.size} 条标注")
     OutlinedTextField(query, onQuery, Modifier.fillMaxWidth().padding(horizontal = 24.dp), singleLine = true,
         placeholder = { Text("搜索摘录、笔记或章节") }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
     AnnotationFilterRow(kind, onKind, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), tagPrefix = "reader_annotation_filter")
@@ -294,7 +295,13 @@ internal fun ReaderAnnotationsPanel(
                         if (item.note.isNotBlank()) Text(item.note, fontSize = 14.sp)
                         if (item.quote.isBlank() && item.note.isBlank()) Text(if (item.kind == AnnotationKind.BOOKMARK) "页面书签" else "页面彩色标记", fontSize = 14.sp)
                     }
-                    IconButton(onClick = { onDelete(item.id) }) { Icon(Icons.Outlined.DeleteOutline, "删除记录", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    // Fixed-size hit target: without it the icon competes with the quote for the
+                    // row's remaining width and the ripple stretches into a coloured block.
+                    IconButton(onClick = { onDelete(item.id) },
+                        modifier = Modifier.size(40.dp).testTag("reader_annotation_delete")) {
+                        Icon(Icons.Outlined.DeleteOutline, "删除记录", Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
