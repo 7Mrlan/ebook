@@ -1511,11 +1511,11 @@ internal fun ReaderScreen(
                 Image(frame, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
             }
         }
-        if (!chromeVisible && !showTextSave) ReaderStatus(settings, chapterTitle, muted, currentBookmarks.isNotEmpty())
+        if (!chromeVisible) ReaderStatus(settings, chapterTitle, muted, currentBookmarks.isNotEmpty())
         if (!chromeVisible) Text("${(progress * 100).toInt()}%  ·  " + if (directScroll) scrollPageProgress!!.label else
             "本章 $visiblePageEnd / $chapterPageCount 页",
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 8.dp).testTag("reader_page_progress"), fontSize = 11.sp, color = muted)
-        if (chromeVisible || showTextSave) {
+        if (chromeVisible) {
             Surface(color = colors.surface.copy(alpha = 0.97f), contentColor = colors.onSurface,
                 modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
                 Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1724,7 +1724,7 @@ internal fun ReaderScreen(
                         }.first { it }
                         withFrameNanos { }
                     }
-                    chromeVisible = true
+                    chromeVisible = false
                     true
                 }
             } finally { txtEditFrame = null }

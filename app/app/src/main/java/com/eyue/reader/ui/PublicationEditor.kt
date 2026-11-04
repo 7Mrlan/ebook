@@ -124,7 +124,7 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
             color = paper, contentColor = ink, shape = RoundedCornerShape(24.dp), shadowElevation = 12.dp) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("编辑原文", style = MaterialTheme.typography.titleLarge)
-                Text("应用后继续阅读，点击阅读页的“保存”写回原件。", style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = .65f))
+                Text("应用后继续阅读。轻点正文打开菜单，再点“保存”写回原件。", style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = .65f))
                 recoverable?.let { pending ->
                     Text("发现本资源的未完成草稿")
                     Row {

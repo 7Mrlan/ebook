@@ -154,8 +154,8 @@ internal fun ReaderTxtEditor(settings: ReaderSettings, selection: ReaderSelected
                 readOnly = applying, isError = error, supportingText = {
                     Text(when {
                         error -> "修改未应用，输入已保留"
-                        localExample -> "应用后可在阅读页保存到这本示例书。"
-                        else -> "点击阅读页的“保存”写回原件。"
+                        localExample -> "应用后轻点正文，在菜单中保存到这本示例书。"
+                        else -> "应用后轻点正文，在菜单中点“保存”写回原件。"
                     })
                 })
         }, confirmButton = {

@@ -852,7 +852,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         snapshotFlow { openFailed || sessionRef != null && sessionRef !== current }.first { it }
                     }
                 }
-                editingAnchor = null; editingMatch = null; panel = null; chrome = true
+                editingAnchor = null; editingMatch = null; panel = null; chrome = false
                 searchHit = null; searchOrigin = null
             } finally {
                 if (!buildingInBackground) {
