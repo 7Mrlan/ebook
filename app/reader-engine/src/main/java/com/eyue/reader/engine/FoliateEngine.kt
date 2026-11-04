@@ -510,8 +510,13 @@ object FoliateEngine {
 
         private fun publish(json: JSONObject): Boolean {
             if (closed) return false
+            position.value = locationAnchor(json) ?: return false
+            return true
+        }
+
+        private fun locationAnchor(json: JSONObject): ReaderAnchor.Publication? {
             val index = json.optInt("index", -1)
-            if (index !in archive.spine.indices || json.optString("href") != archive.spine[index].href) return false
+            if (index !in archive.spine.indices || json.optString("href") != archive.spine[index].href) return null
             val locator = JSONObject()
                 .put("href", json.optString("href"))
                 .put("type", "application/xhtml+xml")
@@ -522,8 +527,8 @@ object FoliateEngine {
                 .put("locations", JSONObject()
                     .put("progression", json.optDouble("sectionFraction", 0.0).coerceIn(0.0, 1.0))
                     .put("totalProgression", json.optDouble("fraction", 0.0).coerceIn(0.0, 1.0)))
-            position.value = ReaderAnchor.Publication(locator.toString(), originalSha256)
-            return true
+            json.optJSONObject("editViewport")?.let { locator.put("editViewport", it) }
+            return ReaderAnchor.Publication(locator.toString(), originalSha256)
         }
 
         private fun selectionAnchor(json: JSONObject, text: String): ReaderAnchor.Publication {
@@ -629,6 +634,7 @@ object FoliateEngine {
                 locator.optInt("epubPathVersion") >= 2, locator.optInt("index", -1)).orEmpty())
                 .put("index", locator.optInt("index", -1)).put("cfi", locator.optString("cfi"))
             locator.optJSONObject("text")?.let { target.put("text", it) }
+            locator.optJSONObject("editViewport")?.let { target.put("editViewport", it) }
             if (locations?.has("progression") == true) target.put("fraction", locations.optDouble("progression", 0.0))
             // Old Foliate wrote total progression into both fields. Keep its CFI first, but when
             // it fails use the original total instead of interpreting it as a section fraction.
@@ -794,6 +800,20 @@ object FoliateEngine {
                 }
             }
         } ?: false
+
+        override suspend fun captureEditPosition(): ReaderAnchor.Publication? = withTimeoutOrNull(250) {
+            withContext(Dispatchers.Main.immediate) {
+                suspendCancellableCoroutine { continuation ->
+                    if (closed || !active) { continuation.resume(null) { _, _, _ -> }; return@suspendCancellableCoroutine }
+                    webView.evaluateJavascript("window.eread?.captureEditPosition()") { value ->
+                        if (continuation.isActive) {
+                            val captured = runCatching { locationAnchor(JSONObject(value)) }.getOrNull()
+                            continuation.resume(captured) { _, _, _ -> }
+                        }
+                    }
+                }
+            }
+        }
 
         override suspend fun sourceAnchor(anchor: ReaderAnchor): ReaderAnchor {
             val publication = anchor as? ReaderAnchor.Publication ?: return anchor

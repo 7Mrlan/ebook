@@ -40,6 +40,7 @@ internal class ReaderSessionLease(
     override suspend fun previewTextEdit(edit: ReaderTextPreview) = access { session.previewTextEdit(edit) }
     override suspend fun rollbackTextPreview() = access { session.rollbackTextPreview() }
     override suspend fun sourceAnchor(anchor: ReaderAnchor) = access { session.sourceAnchor(anchor) }
+    override suspend fun captureEditPosition() = access { session.captureEditPosition() }
     override suspend fun isIdle() = access { session.isIdle() }
     override suspend fun selection() = access { session.selection() }
     override suspend fun resource(resource: String) = access { session.resource(resource) }

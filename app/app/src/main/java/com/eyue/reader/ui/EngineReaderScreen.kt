@@ -208,7 +208,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             // position three times serially (as this used to) tripled the ZIP+Jsoup cost.
             val position = session.location.value
             val (location, enriched) = coroutineScope {
-                val reading = async { position?.let { session.sourceAnchor(it) } }
+                val reading = async { session.captureEditPosition() ?: position?.let { session.sourceAnchor(it) } }
                 val tapped = async { session.sourceAnchor(target) }
                 reading.await() to (tapped.await() as? ReaderAnchor.Publication ?: target)
             }
@@ -414,6 +414,24 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         PdfEngine.open(context, local, initial, password)
                     } else FoliateEngine.open(context.applicationContext as Application, local, saved as? ReaderAnchor.Publication,
                         initialStyle, book.sourceSha256, readerWebFonts(context, settings))
+                }, beforeSwap = { old, next ->
+                    if (old === previewedSession && book.sourceSha256 != null) {
+                        val current = old.captureEditPosition()
+                        val candidate = next.captureEditPosition()
+                        if (current != null && candidate != null) {
+                            val from = JSONObject(current.locator)
+                            val to = JSONObject(candidate.locator)
+                            val previousViewport = from.getJSONObject("editViewport")
+                            val candidateViewport = to.getJSONObject("editViewport")
+                            if (from.optString("href") != to.optString("href") ||
+                                kotlin.math.abs(previousViewport.getDouble("offset") - candidateViewport.getDouble("offset")) > 1) {
+                                // CFI offsets describe the old revision. The viewport anchor uses
+                                // its stable spine href and section-relative pixel offset instead.
+                                from.remove("cfi")
+                                next.navigate(ReaderAnchor.Publication(from.toString(), book.sourceSha256))
+                            }
+                        }
+                    }
                 }, onFailure = {
                     if (it is ReaderEngineException && it.kind == ReaderEngineException.Kind.PASSWORD) passwordNeeded = true
                     else { openFailed = true; report(it) }
@@ -436,7 +454,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             if (position != null) {
                                 if (navVeil && current.rendering == null) { delay(180); navVeil = false }
                                 delay(120)
-                                if (current !== previewedSession) latestOnAnchor(position.encode())
+                                if (current !== previewedSession && editingAnchor == null) latestOnAnchor(position.encode())
                             }
                         }
                     }
@@ -559,7 +577,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         }
                     } }
                     SideEffect { current.configureSelectionActions(editablePublication, onRoleSelection != null) }
-                    current.Content(Modifier.fillMaxSize())
                 }
                 // The loading animation stays up until the live page truly exists: the session must
                 // have reported a position AND had frames to paint it. Session-open alone is not
@@ -829,8 +846,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             applyingPublicationEdit = true
             var buildingInBackground = false
             try {
+                previewedSession = current
                 if (current != null && edit != null) {
-                    previewedSession = current
                     buildingInBackground = current.previewTextEdit(edit)
                 }
                 if (buildingInBackground) {
@@ -844,7 +861,6 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                         } finally { applyingPublicationEdit = false }
                     }
                 } else {
-                    previewedSession = null
                     save(id)
                     // A complex edit may require a new document. Keep the dialog in place
                     // until the host mounts that revision or exposes its existing retry UI.

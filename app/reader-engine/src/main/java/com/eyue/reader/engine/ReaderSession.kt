@@ -124,6 +124,7 @@ interface ReaderSession : AutoCloseable {
     fun progressEntry(progression: Double): Int? = null
     /** Capture exact original text at a live CFI only on an explicit edit/bookmark action. */
     suspend fun sourceAnchor(anchor: ReaderAnchor): ReaderAnchor = anchor
+    suspend fun captureEditPosition(): ReaderAnchor.Publication? = null
     suspend fun isIdle(): Boolean = rendering?.value?.phase == ReaderRenderState.Phase.READY
     fun configureSelectionActions(editable: Boolean, role: Boolean) {}
     suspend fun selection(): ReaderSelection?

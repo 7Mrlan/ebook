@@ -84,6 +84,25 @@ export class Continuous extends HTMLElement {
     #setStart(value) { if (this.#vertical) this.#viewport.scrollLeft = this.#reverse ? -value : value; else this.#viewport.scrollTop = value }
     #ordered() { return [...this.#slots.values()].filter(slot => slot.mounted).sort((a, b) => a.index - b.index) }
     #offset(slot) { let n = 0; for (const item of this.#ordered()) { if (item === slot) break; n += item.frame.extent } return n }
+    isSectionInViewport(index) {
+        const slot = this.#slots.get(index)
+        if (!slot?.ready || !slot.mounted) return false
+        const start = this.#start(), offset = this.#offset(slot)
+        return offset < start + this.#size() && offset + slot.frame.extent > start
+    }
+    captureEditViewport() {
+        const slot = this.#primary()
+        if (!slot?.ready || this.#closed || this.#seeking) return null
+        const offset = Math.max(0, this.#start() - this.#offset(slot))
+        return { index: slot.index, offset, fraction: offset / Math.max(1, slot.frame.extent),
+            width: this.#viewport.clientWidth, height: this.#viewport.clientHeight,
+            vertical: this.#vertical, reverse: this.#reverse }
+    }
+    matchesEditViewport(viewport) {
+        return Number.isFinite(viewport?.offset) && viewport.offset >= 0 &&
+            Math.abs(viewport.width - this.#viewport.clientWidth) <= 1 &&
+            Math.abs(viewport.height - this.#viewport.clientHeight) <= 1
+    }
     #captureExpected() {
         const pending = this.#compensation
         const ref = pending?.ref ?? this.#reference
@@ -91,6 +110,7 @@ export class Continuous extends HTMLElement {
         return ref && !ref.slot.frame.disposed ? { ...ref, coordinate: ref.coordinate - (this.#start() - baseline), scroll: this.#start() } : null
     }
     #coordinate(ref) {
+        if (!ref.range) return this.#offset(ref.slot) + ref.local - this.#start()
         const rect = ref.range.getBoundingClientRect(), frame = ref.slot.frame.element.getBoundingClientRect()
         const viewport = this.#viewport.getBoundingClientRect()
         return this.#vertical ? (this.#reverse ? viewport.right - frame.left - rect.right : frame.left + rect.left - viewport.left)
@@ -147,8 +167,9 @@ export class Continuous extends HTMLElement {
         return this.#fillDone
     }
     #rememberReference(slot, range) {
-        if (!range) return
-        const ref = { slot, range: range.cloneRange(), scroll: this.#start() }
+        const scroll = this.#start()
+        // Image-only pages still need a reference when warm-up prepends another section.
+        const ref = { slot, range: range?.cloneRange() ?? null, scroll, local: scroll - this.#offset(slot) }
         ref.coordinate = this.#coordinate(ref); this.#reference = ref
     }
     #create(index) {
@@ -238,7 +259,10 @@ export class Continuous extends HTMLElement {
                 await this.#styleReady
                 const doc = slot.frame.doc
                 const anchor = typeof resolved.anchor === 'function' ? resolved.anchor(doc) : resolved.anchor ?? 0
-                await this.#scrollAnchor(slot, anchor)
+                const viewport = resolved.editViewport
+                if (this.matchesEditViewport(viewport) && viewport.vertical === this.#vertical && viewport.reverse === this.#reverse)
+                    await this.#restoreEditViewport(slot, viewport.offset, cancelled)
+                else await this.#scrollAnchor(slot, anchor)
                 this.flushLocation()
             } catch (error) {
                 if (far && slot && !slot.mounted) { this.#slots.delete(slot.index); slot.frame.destroy() }
@@ -248,6 +272,24 @@ export class Continuous extends HTMLElement {
                 this.#seeking = false; this.#scheduleWarm()
             }
         })
+    }
+    async #restoreEditViewport(slot, savedOffset, cancelled) {
+        const offset = Math.min(savedOffset, Math.max(0, slot.frame.extent - 1))
+        // A fresh renderer has only the top section. Mount enough following content before
+        // setting scrollTop, otherwise the browser clamps the offset back toward the cover.
+        let room = slot.frame.extent - offset
+        let index = slot.index
+        for (let loaded = 0; room < this.#size() && loaded < 32; loaded++) {
+            index = adjacentIndex(this.sections, index, 1)
+            if (index == null) break
+            const next = await Promise.race([this.#create(index).readyPromise, cancelled])
+            if (!next || this.#closed) throw abortError()
+            if (next.frame.vertical !== this.#vertical || next.frame.reverse !== this.#reverse) break
+            await this.#mount(next, false)
+            room += next.frame.extent
+        }
+        this.#setStart(this.#offset(slot) + offset)
+        await nextFrame()
     }
     async #scrollAnchor(slot, anchor) {
         if (anchor?.getBoundingClientRect) {
@@ -388,7 +430,7 @@ export class Continuous extends HTMLElement {
         clearTimeout(this.#resizeTimer)
         this.#resizeTimer = setTimeout(() => {
             if (this.#closed || !this.#active) return
-            const range = this.#reference?.range.cloneRange()
+            const range = this.#reference?.range?.cloneRange()
             this.#width = bounds.width; this.#height = bounds.height
             this.#clear(this.#active)
             this.#styleReady = this.#active.frame.resize(bounds.width, bounds.height).then(async () => {

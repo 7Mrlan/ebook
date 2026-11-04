@@ -19,11 +19,14 @@ import kotlinx.coroutines.withTimeout
 /** At most one visible and one candidate rendition. A failed replacement never unmounts the live page. */
 @Composable
 internal fun ReaderSessionHost(identity: String, style: ReaderStyle,
-    open: suspend (ReaderStyle) -> ReaderSession, onFailure: (Exception) -> Unit = {},
+    open: suspend (ReaderStyle) -> ReaderSession,
+    beforeSwap: suspend (ReaderSession, ReaderSession) -> Unit = { _, _ -> },
+    onFailure: (Exception) -> Unit = {},
     placeholder: @Composable () -> Unit = { CircularProgressIndicator() },
     content: @Composable (ReaderSession) -> Unit) {
     val latestOpen by rememberUpdatedState(open)
     val latestFailure by rememberUpdatedState(onFailure)
+    val latestBeforeSwap by rememberUpdatedState(beforeSwap)
     var visible by remember { mutableStateOf<ReaderSession?>(null) }
     var candidate by remember { mutableStateOf<ReaderSession?>(null) }
     var error by remember(identity) { mutableStateOf<String?>(null) }
@@ -45,6 +48,7 @@ internal fun ReaderSessionHost(identity: String, style: ReaderStyle,
                     } }
                     check(ready.phase == ReaderRenderState.Phase.READY) { ready.message ?: "新版本排版失败，当前页面保留" }
                 }
+                latestBeforeSwap(old, next)
                 withFrameNanos { }
                 withFrameNanos { }
             }
@@ -68,10 +72,15 @@ internal fun ReaderSessionHost(identity: String, style: ReaderStyle,
     LaunchedEffect(visible, candidate, style) { visible?.applyStyle(style); candidate?.applyStyle(style) }
     Box(Modifier.fillMaxSize()) {
         val current = visible
+        // Keep each AndroidView at the same keyed composition site when it becomes visible.
+        // Reparenting the candidate WebView can expose a frame before Chromium restores scroll.
+        listOfNotNull(current, candidate?.takeIf { it !== current }).forEach { session ->
+            key(session) {
+                val modifier = Modifier.fillMaxSize()
+                session.Content(if (session === current) modifier else modifier.zIndex(-1f).alpha(0f))
+            }
+        }
         if (current != null) key(current) { content(current) }
         else if (error != null) Text(error!!) else placeholder()
-        candidate?.takeIf { it !== current }?.let { staged ->
-            key(staged) { staged.Content(Modifier.fillMaxSize().zIndex(-1f).alpha(0f)) }
-        }
     }
 }

@@ -761,6 +761,11 @@ async function displayResolved(resolved) {
   if (!view.lastLocation || view.lastLocation.section?.current !== resolved.index) throw new Error('目标章节加载失败')
 }
 async function navigateTo(target) {
+  if (target?.editViewport && view.renderer?.matchesEditViewport?.(target.editViewport)) {
+    const index = view.book.sections.findIndex(section => section.id === target.href?.split('#')[0])
+    await displayResolved({ index, anchor: target.fraction ?? 0, editViewport: target.editViewport })
+    return
+  }
   if (target?.cfi) {
     try { await displayResolved(view.resolveCFI(target.cfi)); return } catch (_) { /* explicit fallback below */ }
   }
@@ -913,6 +918,14 @@ window.eread = {
   isIdle() {
     return !closed && !parked && !pendingOperation && !manualContact && performance.now() - lastManualMotion > 1200 && view.renderer?.canRetain === true
   },
+  captureEditPosition() {
+    const viewport = view.renderer?.captureEditViewport?.()
+    if (!viewport || !view.lastLocation) return null
+    const location = locationPayload()
+    return { ...location, index: viewport.index, href: view.book.sections[viewport.index].id,
+      sectionFraction: viewport.fraction, cfi: viewport.index === location.index ? location.cfi : '',
+      editViewport: viewport }
+  },
   sourceAnchor(locator) {
     if (!locator.cfi) return null
     const resolved = view.resolveCFI(locator.cfi)
@@ -1004,8 +1017,10 @@ window.eread = {
   previewTextEdit(edit) {
     if (liveTextPreview || closed || parked || working || manualContact || pendingOperation || latestId !== committedId ||
         !edit?.highlight || /[\r\n]/.test(edit.replacement)) return false
-    const content = view.renderer?.getContents?.().find(item => item.visible &&
-        view.book?.sections?.[item.index]?.id === edit.href)
+    const renderer = view.renderer
+    const content = renderer?.getContents?.().find(item =>
+        view.book?.sections?.[item.index]?.id === edit.href &&
+        (renderer.isSectionInViewport?.(item.index) ?? item.visible))
     const doc = content?.doc
     if (!doc) return false
     const range = searchRange(doc, edit, true)

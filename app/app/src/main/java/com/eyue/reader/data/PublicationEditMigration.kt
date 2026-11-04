@@ -54,7 +54,7 @@ internal object PublicationEditMigration {
         }
         // An old CFI with no verifiable source point cannot be silently authorized for new text.
         locator.remove("cfi"); locator.remove("text"); locator.remove("editingReadingAnchor")
-        return ReaderAnchor.Publication(locator.toString(), sha).encode() to true
+        return ReaderAnchor.Publication(locator.toString(), sha).encode() to !locator.has("editViewport")
     }
 
     fun migrate(raw: String?, href: String, original: String, target: String, sha: String,
