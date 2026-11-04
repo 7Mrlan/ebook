@@ -53,6 +53,35 @@ internal data class ReaderSelectedPassage(
     val anchor: Rect? = null
 )
 
+
+/**
+ * Word bounds around [offset] for the reader's text: CJK characters stand alone, Latin letters and
+ * digits form runs. Mirrors what a native text view does on long-press, without the platform's
+ * paragraph-level expansion.
+ */
+internal fun readerWordBounds(text: String, offset: Int): Pair<Int, Int> {
+    if (text.isEmpty()) return 0 to 0
+    val index = offset.coerceIn(0, text.length - 1)
+    val isWordChar = { c: Char -> c.isLetterOrDigit() || c == '\'' || c == '-' }
+    if (!isWordChar(text[index])) {
+        // Long-pressing punctuation should still grab a word: walk to the nearest letter/digit on
+        // either side, preferring the one after the caret.
+        val forward = (index until text.length).firstOrNull { isWordChar(text[it]) }
+        val backward = (index downTo 0).firstOrNull { isWordChar(text[it]) }
+        val target = forward ?: backward ?: return index to (index + 1)
+        return readerWordBounds(text, target)
+    }
+    val cjk = text[index].code in 0x3400..0x9FFF || text[index].code in 0xF900..0xFAFF
+    if (cjk) return index to (index + 1)
+    var start = index
+    while (start > 0 && isWordChar(text[start - 1]) && !isCjk(text[start - 1])) start--
+    var end = index + 1
+    while (end < text.length && isWordChar(text[end]) && !isCjk(text[end])) end++
+    return start to end
+}
+
+private fun isCjk(c: Char): Boolean = c.code in 0x3400..0x9FFF || c.code in 0xF900..0xFAFF
+
 /** Read-only text retains Compose's real selection handles and shares the pagination text engine. */
 @Composable
 internal fun ReaderSelectableText(
@@ -81,10 +110,11 @@ internal fun ReaderSelectableText(
     var toolbarHandedOff by remember(chapter, pageStart, text.text) { mutableStateOf(false) }
     var toolbarRect by remember { mutableStateOf(Rect.Zero) }
     var copyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Guards the one-shot long-press narrowing (see onValueChange).
+    var narrowed by remember(chapter, pageStart) { mutableStateOf(false) }
     // Newer Compose routes text selection through the context-menu providers rather than
     // LocalTextToolbar; without these the platform's own menu is shown (verified on device: the
     // custom toolbar's showMenu was never called). Mirrors the upstream reader's approach.
-    var contextMenuData by remember(chapter, pageStart) { mutableStateOf<TextContextMenuDataProvider?>(null) }
     var contextMenuSession by remember(chapter, pageStart) { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Unit>?>(null) }
     val latestValue by rememberUpdatedState(value)
     val latestAction by rememberUpdatedState(onAction)
@@ -147,15 +177,28 @@ internal fun ReaderSelectableText(
     val contextMenu = remember(chapter, pageStart) {
         object : TextContextMenuProvider {
             override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+                // dataProvider is unused on purpose: the sheet reads `value.selection`, which is the
+                // reader's own source of truth for what is selected.
                 if (toolbarHandedOff || !latestMenuEnabled) return
                 val session = kotlinx.coroutines.CompletableDeferred<Unit>()
                 contextMenuSession?.complete(Unit)
                 contextMenuSession = session
-                contextMenuData = dataProvider
                 copyAction = null
+                // Show the sheet FIRST, then trim the selection. Mutating the selection while the
+                // menu is being requested makes Compose cancel it, which used to close the sheet
+                // before it ever painted.
                 toolbarVisible = true
+                if (!narrowed) {
+                    val selection = latestValue.selection
+                    if (selection.length > 1) {
+                        val anchor = selection.min.coerceIn(0, text.text.length)
+                        val (wordStart, wordEnd) = readerWordBounds(text.text, anchor)
+                        narrowed = true
+                        value = latestValue.copy(selection = TextRange(wordStart, wordEnd))
+                    }
+                }
                 try { session.await() } finally {
-                    if (contextMenuSession === session) { toolbarVisible = false; contextMenuData = null }
+                    if (contextMenuSession === session) toolbarVisible = false
                 }
             }
         }
@@ -167,7 +210,13 @@ internal fun ReaderSelectableText(
     ) {
         BasicTextField(
             value = value.copy(annotatedString = text),
-            onValueChange = { newValue -> value = newValue.copy(annotatedString = text) },
+            onValueChange = { newValue ->
+                // Record the platform's own selection verbatim. Narrowing it here would make
+                // Compose cancel the context menu it just opened, so the sheet never appears; the
+                // long-press range is trimmed after the menu is requested instead (see below).
+                if (newValue.selection.collapsed) narrowed = false
+                value = newValue.copy(annotatedString = text)
+            },
             readOnly = true,
             textStyle = style,
             visualTransformation = paragraphTransformation,
@@ -243,7 +292,16 @@ internal fun ReaderSelectableText(
                 rect = anchor,
                 anchorReady = true,
             ),
-            onDismiss = { toolbarVisible = false; contextMenuSession?.complete(Unit) },
+            onDismiss = {
+                // Dismissing must also drop the selection, otherwise the handles and highlight stay
+                // on screen with no way to act on them.
+                toolbarVisible = false
+                toolbarHandedOff = true
+                contextMenuSession?.complete(Unit)
+                value = value.copy(selection = TextRange(value.selection.max))
+                focus.clearFocus()
+                narrowed = false
+            },
             onNote = {
                 selectedPassage()?.let { passage ->
                     toolbarHandedOff = true; toolbarVisible = false
