@@ -25,11 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -330,6 +332,7 @@ internal fun ReaderScreen(
     val loadingMotion = LocalAppMotionEnabled.current && !einkMode
     var hasPresentedContent by remember(book.id) { mutableStateOf(false) }
     var paintedTextRevision by remember(book.id) { mutableIntStateOf(-1) }
+    var txtEditFrame by remember(book.id) { mutableStateOf<ImageBitmap?>(null) }
     val muted = palette.secondary
     val textStyle = layoutSpec.textStyle.copy(color = foreground)
     val textWidth = layoutSpec.textWidth
@@ -1502,6 +1505,11 @@ internal fun ReaderScreen(
                     }
                 }
             }
+            // One frame of the old body covers the replacement document while its pages
+            // and scroll position settle. The real reader stays mounted and lays out below it.
+            txtEditFrame?.let { frame ->
+                Image(frame, contentDescription = null, modifier = Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
+            }
         }
         if (!chromeVisible && !showTextSave) ReaderStatus(settings, chapterTitle, muted, currentBookmarks.isNotEmpty())
         if (!chromeVisible) Text("${(progress * 100).toInt()}%  ·  " + if (directScroll) scrollPageProgress!!.label else
@@ -1703,17 +1711,23 @@ internal fun ReaderScreen(
     tappedSourceFootnote?.let { footnote -> ReaderSourceFootnotePreview(footnote, annotationAnchor) { tappedSourceFootnote = null } }
     txtSelection?.let { selected ->
         ReaderTxtEditor(settings, selected, localExample = importedBook.isDemo, onSave = { replacement ->
-            val revision = onEditTxt(selected.chapter, selected.start, selected.end, selected.quote, replacement)
-            if (revision == null) false
-            else {
-                // Keep the editor over the previous page until the committed TXT layout and
-                // restored reading position belong to the newly published revision.
-                withTimeoutOrNull(8_000) {
-                    snapshotFlow { paginationError != null || paintedTextRevision == revision }.first { it }
+            val bounds = bodyCoordinates?.takeIf { it.isAttached }?.boundsInWindow()
+            txtEditFrame = bounds?.let { withTimeoutOrNull(150) { captureAppFrame(view, it)?.asImageBitmap() } }
+            try {
+                val revision = onEditTxt(selected.chapter, selected.start, selected.end, selected.quote, replacement)
+                if (revision == null) false
+                else {
+                    withTimeoutOrNull(8_000) {
+                        snapshotFlow {
+                            paginationError != null || (paintedTextRevision == revision && !reflowing && !restoring &&
+                                preparedLayoutGeneration == layoutGeneration && restoredLayoutGeneration == layoutGeneration)
+                        }.first { it }
+                        withFrameNanos { }
+                    }
+                    chromeVisible = true
+                    true
                 }
-                chromeVisible = true
-                true
-            }
+            } finally { txtEditFrame = null }
         }, onDismiss = { txtSelection = null; selectionReset++ })
     }
     when (panel) {

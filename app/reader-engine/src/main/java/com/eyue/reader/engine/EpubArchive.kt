@@ -7,6 +7,7 @@ import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
 import org.json.JSONObject
 import java.io.Closeable
+import java.io.DataInputStream
 import java.io.File
 import java.net.URI
 import java.net.URLDecoder
@@ -96,9 +97,26 @@ internal class EpubArchive(file: File) : Closeable {
             val map = href?.let { readXml(zipPath(it)) }?.selectFirst("navMap")
             if (map != null) toc = ncxEntries(map, href)
         }
+        val navigationToc = toc
+        if (toc.isNotEmpty() && toc.all { it.children.isEmpty() }) {
+            val guide = opf.selectFirst("guide > reference[type=toc][href]")
+                ?.let { resolveHref(it.attr("href"), opfPath) }
+            val landmark = navDoc?.select("nav")?.firstOrNull { "landmarks" in it.attr("epub:type").split(Regex("\\s+")) }
+                ?.select("a[href]")?.firstOrNull { "toc" in it.attr("epub:type").split(Regex("\\s+")) }
+                ?.let { resolveHref(it.attr("href"), navHref!!) }
+            val declaredContents = guide ?: landmark?.takeUnless { zipPath(it) == navHref }
+            val convertedMobi = nav?.id() == "eread-nav"
+            if (declaredContents != null || convertedMobi) {
+                // The optional source page may be unavailable. Only verified hierarchy can
+                // replace the flat navigation, and a hint must never make the book fail to open.
+                toc = runCatching { restoreContentsDepth(declaredContents, convertedMobi, order.first(), toc) }.getOrNull() ?: toc
+            }
+        }
         val titles = mutableMapOf<String, String>()
         fun collect(items: List<TocItem>) { items.forEach { collect(it.children); titles.putIfAbsent(it.href.substringBefore('#'), it.title) } }
-        collect(toc)
+        // Indentation recovery changes the displayed outline only. Keep the established
+        // reading-order title when a parent and child target different anchors in one file.
+        collect(navigationToc)
         val cover = manifest.values.firstOrNull { "cover-image" in it.attr("properties").split(Regex("\\s+")) }
             ?: opf.selectFirst("metadata > meta[name=cover]")?.attr("content")?.let(manifest::get)
         return Structure(opfPath, local("title").firstOrNull()?.text().orEmpty(), local("creator").joinToString { it.text() },
@@ -106,6 +124,54 @@ internal class EpubArchive(file: File) : Closeable {
             order.map { it.copy(title = titles[it.href].orEmpty()) }, toc,
             cover?.attr("href")?.let { resolveHref(it, opfPath) }?.let(::zipPath),
             zip.entries().asSequence().filter { !it.isDirectory }.associate { it.name to it.size })
+    }
+
+    private fun restoreContentsDepth(declaredContents: String?, convertedMobi: Boolean, first: SpineItem,
+        flat: List<TocItem>): List<TocItem>? {
+        // The optional hint never reads arbitrary chapters. The converted guide is usually
+        // stored on the first spine item, and its link identifies exactly one contents page.
+        fun readContents(href: String): Element? {
+            val path = zipPath(href)
+            val entry = zip.getEntry(path) ?: return null
+            if (entry.size !in 1..TOC_HINT_READ_LIMIT) return null
+            val bytes = ByteArray(entry.size.toInt())
+            DataInputStream(zip.getInputStream(entry)).use { input ->
+                input.readFully(bytes)
+                if (input.read() != -1) return null
+            }
+            return Jsoup.parse(bytes.toString(Charsets.UTF_8), path, Parser.xmlParser())
+        }
+        val firstDocument by lazy(LazyThreadSafetyMode.NONE) { readContents(first.href) }
+        val contentsHref = declaredContents ?: (if (convertedMobi)
+            firstDocument?.selectFirst("a[data-mobi-reference-type=toc][href]")?.let { resolveHref(it.attr("href"), first.href) }
+            else null) ?: return null
+        val contents = if (zipPath(contentsHref) == first.path) firstDocument else readContents(contentsHref)
+        val body = contents?.selectFirst("body") ?: return null
+        val links = body.select("a[href]:not([data-mobi-reference-type])").filter { it.text().isNotBlank() }
+        // Match every target including its fragment and occurrence order. Use the source page
+        // only for depth; the verified navigation labels and targets remain authoritative.
+        if (links.size != flat.size || links.indices.any { resolveHref(links[it].attr("href"), contentsHref) != flat[it].href })
+            return null
+        val levels = links.map { link ->
+            val parents = link.parents()
+            val quotes = parents.count { it.tagName() == "blockquote" }
+            val lists = parents.count { it.tagName() == "ol" || it.tagName() == "ul" }
+            quotes + (lists - 1).coerceAtLeast(0)
+        }
+        val baseLevel = levels.first()
+        val depths = levels.map { it - baseLevel }
+        if (depths.any { it !in 0..12 } || depths.none { it > 0 } ||
+            depths.zipWithNext().any { (previous, next) -> next > previous + 1 }) return null
+
+        var cursor = 0
+        fun readLevel(depth: Int): List<TocItem> = buildList {
+            while (depths.getOrNull(cursor) == depth) {
+                val entry = flat[cursor++]
+                val children = if (depths.getOrNull(cursor) == depth + 1) readLevel(depth + 1) else emptyList()
+                add(entry.copy(children = children))
+            }
+        }
+        return readLevel(0)
     }
 
     fun metadata(sha256: String?): ReaderMetadata {
@@ -181,6 +247,7 @@ internal class EpubArchive(file: File) : Closeable {
     companion object {
         /** Chapters of derived text retained for repeated anchor/editor lookups. */
         private const val TEXT_CACHE_SIZE = 4
+        private const val TOC_HINT_READ_LIMIT = 512L * 1024
 
         private fun publicationAnchor(item: SpineItem, index: Int, orderSize: Int, progression: Double, sha256: String?) =
             ReaderAnchor.Publication(JSONObject().put("href", item.href).put("type", item.mediaType).put("index", index)

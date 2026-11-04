@@ -188,17 +188,21 @@ internal class AppThemeMotion(private val scope: CoroutineScope,
     }
 }
 
-private suspend fun captureThemeFrame(view: View): Bitmap? {
+private suspend fun captureThemeFrame(view: View): Bitmap? = captureAppFrame(view)
+
+internal suspend fun captureAppFrame(view: View, region: Rect? = null): Bitmap? {
     if (!view.isAttachedToWindow || !view.isHardwareAccelerated || view.width <= 0 || view.height <= 0) return null
     var context = view.context
     while (context is ContextWrapper && context !is Activity) context = context.baseContext
     val window = (context as? Activity)?.window ?: return null
-    val (width, height) = themeSnapshotSize(view.width, view.height)
-    if (width == 0 || height == 0) return null
-    val bitmap = try { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) } catch (_: OutOfMemoryError) { return null }
     val at = IntArray(2)
     view.getLocationInWindow(at)
     val source = AndroidRect(at[0], at[1], at[0] + view.width, at[1] + view.height)
+    if (region != null && !source.intersect(floor(region.left).toInt(), floor(region.top).toInt(),
+            ceil(region.right).toInt(), ceil(region.bottom).toInt())) return null
+    val (width, height) = themeSnapshotSize(source.width(), source.height())
+    if (width == 0 || height == 0) return null
+    val bitmap = try { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888) } catch (_: OutOfMemoryError) { return null }
     return suspendCancellableCoroutine { continuation ->
         try {
             PixelCopy.request(window, source, bitmap, { result ->
