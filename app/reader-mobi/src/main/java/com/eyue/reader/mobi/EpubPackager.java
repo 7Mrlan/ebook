@@ -72,6 +72,7 @@ final class EpubPackager {
         // Screens the split parts we create, so a single omnibus resource becomes a normal
         // multi-chapter spine. Populated per source resource below.
         List<SplitPart> splitParts = new ArrayList<>();
+        Map<Path, SplitTargets> splitTargets = new HashMap<>();
         // Source resources replaced by generated chapters; removed only once the package is verified.
         List<Path> staleResources = new ArrayList<>();
         for (Path path : html) {
@@ -88,7 +89,8 @@ final class EpubPackager {
             SplitResult splitResult = splitOnPagebreaks(originalHtml);
             boolean split = splitResult.chunks().size() > 1;
             if (split) {
-                writeSplitChunks(base, path, splitResult, splitParts, referencedFiles, staleResources);
+                splitTargets.put(path,
+                    writeSplitChunks(base, path, splitResult, splitParts, referencedFiles, staleResources));
                 continue;
             }
             var document = Jsoup.parse(normalizeAttributes(originalHtml));
@@ -137,7 +139,7 @@ final class EpubPackager {
             // Replace each monolithic resource in the manifest with its generated chapters, in the
             // same reading order the source item occupied. Keeping the split parts adjacent in the
             // spine is what makes cross-chapter TTS, search and position restore behave normally.
-            spliceSplitParts(packageDocument, manifest, spine, items, splitParts, orderedItems);
+            spliceSplitParts(base, packageDocument, manifest, spine, items, splitParts, orderedItems);
         }
         Document navigation = newDocument();
         Element navHtml = navigation.createElementNS(XHTML, "html");
@@ -152,6 +154,15 @@ final class EpubPackager {
         boolean hasNcx = false;
         if (ncx != null) {
             Document ncxDocument = xml(Files.readAllBytes(ncx));
+            if (!splitTargets.isEmpty()) {
+                // The same target mapping serves the TOC and optional page/landmark lists.
+                NodeList targets = ncxDocument.getDocumentElement().getElementsByTagNameNS("*", "content");
+                for (int i = 0; i < targets.getLength(); i++) {
+                    Element target = (Element) targets.item(i);
+                    target.setAttribute("src", retargetSplitReference(ncx.getParent(), target.getAttribute("src"), splitTargets));
+                }
+                Files.write(ncx, serialize(ncxDocument));
+            }
             Element navMap = first(ncxDocument.getDocumentElement(), "*", "navMap");
             if (navMap != null) hasNcx = appendNcx(navigation, list, navMap, base);
         }
@@ -182,6 +193,11 @@ final class EpubPackager {
                 child(fallback, point, ncxNs, "content").setAttribute("src", orderedItems.get(index).getAttribute("href"));
             }
             Files.write(ncx, serialize(fallback));
+        }
+        NodeList guide = packageElement.getElementsByTagNameNS(OPF, "reference");
+        for (int i = 0; i < guide.getLength(); i++) {
+            Element reference = (Element) guide.item(i);
+            reference.setAttribute("href", retargetSplitReference(base, reference.getAttribute("href"), splitTargets));
         }
         Files.write(base.resolve("nav.xhtml"), serialize(navigation));
         if (items.containsKey("eread-nav") || referencedFiles.contains(base.resolve("nav.xhtml"))) throw error(MobiConversionException.Reason.CORRUPT, "Navigation name collision");
@@ -451,7 +467,10 @@ final class EpubPackager {
         // A marker at the very start produces an empty leading chunk; drop those, they only add
         // blank pages to the spine.
         for (int i = chunks.size() - 1; i >= 0; i--) {
-            if (!hasReadableContent(chunks.get(i))) { chunks.remove(i); ranges.remove(i); }
+            int[] range = ranges.get(i);
+            String body = html.substring(range[0], range[1]);
+            if (!hasReadableContent(body) && !SPLIT_BODY_RESOURCE.matcher(body).find() &&
+                !ANCHOR_ID.matcher(body).find()) { chunks.remove(i); ranges.remove(i); }
         }
         // One chunk means nothing was actually cut; hand back the original so the caller keeps its
         // untouched fast path rather than re-serializing an identical document.
@@ -478,6 +497,9 @@ final class EpubPackager {
      * parse: this runs once per generated chapter, and parsing every chunk twice would undercut the
      * very cost the split exists to avoid.
      */
+    private static final Pattern SPLIT_BODY_RESOURCE = Pattern.compile(
+        "<(?:img|svg|image|video|audio|object|embed)\\b", Pattern.CASE_INSENSITIVE);
+
     private static boolean hasReadableContent(String chunk) {
         boolean inTag = false;
         for (int i = 0; i < chunk.length(); i++) {
@@ -503,7 +525,7 @@ final class EpubPackager {
      * into the package document. The source file is deleted afterwards so the stale monolithic
      * resource cannot be packaged alongside its replacements.
      */
-    private static void writeSplitChunks(Path base, Path source, SplitResult splitResult,
+    private static SplitTargets writeSplitChunks(Path base, Path source, SplitResult splitResult,
             List<SplitPart> out, Set<Path> generatedResources, List<Path> staleResources) throws Exception {
         List<String> chunks = splitResult.chunks();
         List<int[]> byteRanges = splitResult.byteRanges();
@@ -555,6 +577,25 @@ final class EpubPackager {
         // The source resource is left in place for now: the orphan check below still reads the
         // directory, and a half-written EPUB must never be produced by deleting first.
         staleResources.add(source);
+        return new SplitTargets(hrefs.get(0), anchorOwners);
+    }
+
+    private record SplitTargets(String first, Map<String, String> anchors) {}
+
+    private static String retargetSplitReference(Path parent, String reference, Map<Path, SplitTargets> targets) {
+        if (targets.isEmpty() || reference.isBlank()) return reference;
+        URI uri;
+        try { uri = URI.create(reference.replace(" ", "%20")); }
+        catch (IllegalArgumentException invalid) { return reference; }
+        if (uri.isAbsolute() || uri.getAuthority() != null || uri.getPath() == null || uri.getPath().isEmpty())
+            return reference;
+        SplitTargets target = targets.get(parent.resolve(uri.getPath()).normalize());
+        if (target == null) return reference;
+        String fragment = uri.getFragment();
+        String owner = fragment == null ? null : target.anchors().get(fragment);
+        // Keep a usable entry point for an original bookmark whose fragment never existed.
+        String query = uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery();
+        return owner == null ? target.first() + query : owner + query + "#" + uri.getRawFragment();
     }
 
     /** Human-readable label for the generated chapter, used by the navigation document. */
@@ -575,7 +616,7 @@ final class EpubPackager {
      * it held in the spine. The source manifest item and itemref are removed; one item/itemref per
      * chapter is added in their place.
      */
-    private static void spliceSplitParts(Document packageDocument, Element manifest, Element spine,
+    private static void spliceSplitParts(Path base, Document packageDocument, Element manifest, Element spine,
             Map<String, Element> items, List<SplitPart> parts, List<Element> orderedItems) throws Exception {
         Map<String, List<SplitPart>> bySource = new LinkedHashMap<>();
         for (SplitPart part : parts) bySource.computeIfAbsent(part.sourceHref(), key -> new ArrayList<>()).add(part);
@@ -583,7 +624,7 @@ final class EpubPackager {
         for (var entry : bySource.entrySet()) {
             Element sourceItem = null;
             for (Element item : items.values()) {
-                if (item.getAttribute("href").equals(entry.getKey())) { sourceItem = item; break; }
+                if (localFile(base, item.getAttribute("href")).equals(base.resolve(entry.getKey()))) { sourceItem = item; break; }
             }
             if (sourceItem == null) throw error(MobiConversionException.Reason.CORRUPT,
                 "Split source absent from manifest: " + entry.getKey());

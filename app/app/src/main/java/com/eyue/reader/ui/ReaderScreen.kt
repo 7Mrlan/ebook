@@ -84,6 +84,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,7 +119,8 @@ internal fun ReaderScreen(
     onDeleteAnnotation: (String) -> Unit,
     onImportFont: () -> Unit,
     volumeEvents: Flow<Int>,
-    onEditTxt: (chapterIndex: Int, start: Int, end: Int, replacement: String) -> Unit = { _, _, _, _ -> },
+    onEditTxt: suspend (chapterIndex: Int, start: Int, end: Int, expected: String, replacement: String) -> Int? =
+        { _, _, _, _, _ -> null },
     onChapterRules: () -> Unit = {},
     onImportBackground: () -> Unit = {},
     onSpeechSettings: () -> Unit = {},
@@ -144,7 +146,7 @@ internal fun ReaderScreen(
     onReaderAnchor: (String) -> Unit = {},
     onContentReady: () -> Unit = {},
     preparingBehindLibrary: Boolean = false,
-    onSavePublication: (suspend (String, String?) -> Unit)? = null,
+    onSavePublication: (suspend (String) -> Unit)? = null,
     onReloadPublication: (suspend (String, Boolean, suspend () -> Boolean) -> Unit)? = null,
     onPreviewPublicationBatch: (suspend (List<String>) -> Unit)? = null
 ) {
@@ -327,6 +329,7 @@ internal fun ReaderScreen(
     val foreground = palette.foreground
     val loadingMotion = LocalAppMotionEnabled.current && !einkMode
     var hasPresentedContent by remember(book.id) { mutableStateOf(false) }
+    var paintedTextRevision by remember(book.id) { mutableIntStateOf(-1) }
     val muted = palette.secondary
     val textStyle = layoutSpec.textStyle.copy(color = foreground)
     val textWidth = layoutSpec.textWidth
@@ -1289,13 +1292,13 @@ internal fun ReaderScreen(
     }
     LaunchedEffect(book.id, paginationError, reflowing, restoring, layoutGeneration, restoredLayoutGeneration,
         preparedLayoutGeneration, currentLayoutKey) {
-        if (hasPresentedContent) return@LaunchedEffect
         if (paginationError != null || book.chapters.isEmpty()) {
             hasPresentedContent = true
         } else if (document != null && !reflowing && !restoring && conversionReady &&
             preparedLayoutGeneration == layoutGeneration && restoredLayoutGeneration == layoutGeneration &&
             activeLayoutKey == currentLayoutKey) {
             withFrameNanos { }
+            paintedTextRevision = importedBook.contentVersion
             hasPresentedContent = true
         }
     }
@@ -1692,9 +1695,16 @@ internal fun ReaderScreen(
     tappedSourceFootnote?.let { footnote -> ReaderSourceFootnotePreview(footnote, annotationAnchor) { tappedSourceFootnote = null } }
     txtSelection?.let { selected ->
         ReaderTxtEditor(settings, selected, onSave = { replacement ->
-            txtSelection = null
-            selectionReset++
-            onEditTxt(selected.chapter, selected.start, selected.end, replacement)
+            val revision = onEditTxt(selected.chapter, selected.start, selected.end, selected.quote, replacement)
+            if (revision == null) false
+            else {
+                // Keep the editor over the previous page until the committed TXT layout and
+                // restored reading position belong to the newly published revision.
+                withTimeoutOrNull(8_000) {
+                    snapshotFlow { paginationError != null || paintedTextRevision == revision }.first { it }
+                }
+                true
+            }
         }, onDismiss = { txtSelection = null; selectionReset++ })
     }
     when (panel) {

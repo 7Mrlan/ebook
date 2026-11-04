@@ -47,7 +47,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     onReplaceMatch: ((ReaderSearchResult, String, String) -> Unit)? = null,
     textEditBusy: Boolean = false, resumeSearch: ReaderSearchDraft? = null, onSearchClosed: () -> Unit = {},
     onContentReady: () -> Unit = {}, preparingBehindLibrary: Boolean = false,
-    onSavePublication: (suspend (String, String?) -> Unit)? = null,
+    onSavePublication: (suspend (String) -> Unit)? = null,
     onReloadPublication: (suspend (String, Boolean, suspend () -> Boolean) -> Unit)? = null,
     hasUnsavedText: Boolean = false, saveProgress: BookSaveProgress? = null, onSaveText: () -> Unit = {},
     onPreviewPublicationBatch: (suspend (List<String>) -> Unit)? = null,
@@ -95,6 +95,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     val fontCatalogueKey = readerWebFontCatalogue(settings)
     val identity = "${book.id}:${book.contentVersion}:$source:${fontCatalogueKey.hashCode()}:$openRevision"
     var sessionRef by remember(book.id) { mutableStateOf<ReaderSession?>(null) }
+    var applyingPublicationEdit by remember(book.id) { mutableStateOf(false) }
+    // A locally painted revision has no durable source identity until the replacement session opens.
+    var previewedSession by remember(book.id) { mutableStateOf<ReaderSession?>(null) }
     val rendering = sessionRef?.rendering?.collectAsState()?.value
     var anchor by remember(book.id) { mutableStateOf<ReaderAnchor?>(null) }
     val fontSelection = rememberReaderFontSelection(settings, onSettings, book.id, prepareNative = false)
@@ -152,7 +155,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     }
     val latestTurnPage by rememberUpdatedState(::turnPage)
     fun closeReader() {
-        stopSpeech(); sessionRef?.location?.value?.let { onAnchor(it.encode()) }
+        stopSpeech(); sessionRef?.takeUnless { it === previewedSession }?.location?.value?.let { onAnchor(it.encode()) }
         onClose()
     }
     val searchState = remember(book.id, book.contentVersion) { ReaderSearchUiState(resumeSearch?.query.orEmpty(), resumeSearch?.options ?: ReaderSearchOptions()) }
@@ -173,7 +176,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     DisposableEffect(lifecycle, identity) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                sessionRef?.location?.value?.let { latestOnAnchor(it.encode()) }
+                sessionRef?.takeUnless { it === previewedSession }?.location?.value?.let { latestOnAnchor(it.encode()) }
             }
         }
         lifecycle.addObserver(observer)
@@ -187,11 +190,12 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     var editingAnchor by remember(book.id) { mutableStateOf<ReaderAnchor.Publication?>(null) }
     var editingMatch by remember(book.id) { mutableStateOf<ReaderSearchMatch?>(null) }
     var editingReplacement by remember(book.id) { mutableStateOf<String?>(null) }
-    val editablePublication = book.format == BookFormat.EPUB && book.mode == LibraryMode.NOVEL && !book.cloudOnly &&
+    val editablePublication = !applyingPublicationEdit && (previewedSession == null || sessionRef !== previewedSession) && book.format == BookFormat.EPUB && book.mode == LibraryMode.NOVEL && !book.cloudOnly &&
         sessionRef?.metadata?.fixedLayout == false && onSavePublication != null && book.sourceSha256 != null &&
         (sessionRef?.location?.value as? ReaderAnchor.Publication)?.originalSha256 == book.sourceSha256
     val latestEditablePublication by rememberUpdatedState(editablePublication)
     fun openEditor(target: ReaderAnchor.Publication, hit: ReaderSearchMatch? = null, replacement: String? = null) {
+        if (applyingPublicationEdit || (previewedSession != null && sessionRef === previewedSession)) return
         stopSpeech()
         editingMatch = hit; editingReplacement = replacement
         operation {
@@ -259,6 +263,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
             else -> saved == anchor
         } } == true }
     fun toggleBookmark() {
+        if (previewedSession != null && sessionRef === previewedSession) return
         if (currentBookmarks.isNotEmpty()) currentBookmarks.forEach { onDeleteAnnotation(it.id) }
         else {
             val current = session ?: return
@@ -417,7 +422,10 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                    }) { current ->
                     DisposableEffect(current) {
                         sessionRef = current
-                        onDispose { if (sessionRef === current) { narrator.stop(); sessionRef = null } }
+                        onDispose {
+                            if (previewedSession === current) previewedSession = null
+                            if (sessionRef === current) { narrator.stop(); sessionRef = null }
+                        }
                     }
                     LaunchedEffect(current) {
                         current.location.collectLatest { position ->
@@ -425,7 +433,8 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             anchor = position
                             if (position != null) {
                                 if (navVeil && current.rendering == null) { delay(180); navVeil = false }
-                                delay(120); latestOnAnchor(position.encode())
+                                delay(120)
+                                if (current !== previewedSession) latestOnAnchor(position.encode())
                             }
                         }
                     }
@@ -477,6 +486,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             is ReaderInteraction.Error -> snack.showSnackbar(interaction.message)
                             // Rect-only payload: the sheet can paint before the anchor exists.
                             is ReaderInteraction.SelectionPreview -> {
+                                if (current === previewedSession) return@collect
                                 val liveText = interaction.text
                                 val liveRect = interaction.rect
                                 if (liveText.isNullOrBlank() || liveRect == null) {
@@ -493,6 +503,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                                 }
                             }
                             is ReaderInteraction.SelectionResolved -> {
+                                if (current === previewedSession) return@collect
                                 val chosen = interaction.selection
                                 chrome = false
                                 val chosenPublication = chosen.anchor as? ReaderAnchor.Publication
@@ -513,6 +524,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                             // open the themed sheet so colour and underline style are still chosen,
                             // instead of silently reusing the previous colour.
                             is ReaderInteraction.Selection -> {
+                                if (current === previewedSession) return@collect
                                 chrome = false
                                 val chosen = interaction.selection
                                 val chosenPublication = chosen.anchor as? ReaderAnchor.Publication
@@ -810,14 +822,43 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     }, confirmButton = { TextButton(onClick = { password = passwordDraft; passwordDraft = ""; passwordNeeded = false; openRevision++ }) { Text("打开") } },
         dismissButton = { TextButton(onClick = { passwordDraft = ""; passwordNeeded = false }) { Text("取消") } })
     editingAnchor?.let { target -> onSavePublication?.let { save ->
-        PublicationEditor(book, target, editingMatch, onSave = { id, override ->
-            // The chapter is already on screen from onPreview; persistence runs in the background so
-            // the dialog can close immediately instead of holding the user hostage for a rewrite.
-            editingAnchor = null; editingMatch = null; panel = null; chrome = true
-            searchHit = null; searchOrigin = null
-            save(id, override)
+        PublicationEditor(book, target, editingMatch, onSave = { id, edit ->
+            val current = sessionRef
+            applyingPublicationEdit = true
+            var buildingInBackground = false
+            try {
+                if (current != null && edit != null) {
+                    previewedSession = current
+                    buildingInBackground = current.previewTextEdit(edit)
+                }
+                if (buildingInBackground) {
+                    scope.launch {
+                        try { save(id) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (failure: Exception) {
+                            runCatching { current?.rollbackTextPreview() }
+                            if (previewedSession === current) previewedSession = null
+                            report(failure)
+                        } finally { applyingPublicationEdit = false }
+                    }
+                } else {
+                    previewedSession = null
+                    save(id)
+                    // A complex edit may require a new document. Keep the dialog in place
+                    // until the host mounts that revision or exposes its existing retry UI.
+                    withTimeoutOrNull(32_000) {
+                        snapshotFlow { openFailed || sessionRef != null && sessionRef !== current }.first { it }
+                    }
+                }
+                editingAnchor = null; editingMatch = null; panel = null; chrome = true
+                searchHit = null; searchOrigin = null
+            } finally {
+                if (!buildingInBackground) {
+                    previewedSession = null
+                    applyingPublicationEdit = false
+                }
+            }
         }, onDismiss = { editingAnchor = null; editingMatch = null },
-            onPreview = { href, text -> operation { sessionRef?.applyResourcePreview(href, text) } },
             initialReplacement = editingReplacement, paper = background, ink = foreground)
     } }
 

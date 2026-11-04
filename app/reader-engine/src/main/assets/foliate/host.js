@@ -562,7 +562,7 @@ function findRange(doc, decoration) {
 // Search quotes come from archive extraction, whose BR/whitespace representation can differ
 // from the live DOM. Resolve in the original text stream, then map back to the same live nodes;
 // equal-length Chinese display conversion must never change the selected source occurrence.
-function searchRange(doc, quote) {
+function searchRange(doc, quote, exactOnly = false) {
   if (!quote?.highlight || !doc.body) return null
   const originals = new Map()
   for (const group of sourceTextByDocument.get(doc) ?? []) {
@@ -595,7 +595,7 @@ function searchRange(doc, quote) {
   if (!needle) return null
   const before = compact(quote.before ?? ''), after = compact(quote.after ?? '')
   let best = -1, score = -1, ambiguous = false
-  for (let index = text.indexOf(needle); index >= 0; index = text.indexOf(needle, index + 1)) {
+  if (!exactOnly) for (let index = text.indexOf(needle); index >= 0; index = text.indexOf(needle, index + 1)) {
     let matched = 0
     for (let i = 1; i <= before.length && index >= i; i++) {
       if (before[before.length - i] !== text[index - i]) break
@@ -883,6 +883,17 @@ async function drain() {
 }
 
 // ---- Host API -------------------------------------------------------------
+// The old rendition owns this short-lived visual change. Never reload a resource or replace its
+// markup for a keystroke. The Android owner closes this session after the real revision is ready.
+let liveTextPreview = null
+function writePreviewGroup(group, lengths, text) {
+  let offset = 0
+  group.nodes.forEach((node, index) => {
+    node.nodeValue = text.slice(offset, offset + lengths[index])
+    offset += lengths[index]
+  })
+}
+
 window.eread = {
   isIdle() {
     return !closed && !parked && !pendingOperation && !manualContact && performance.now() - lastManualMotion > 1200 && view.renderer?.canRetain === true
@@ -975,32 +986,44 @@ window.eread = {
     for (const content of view.renderer?.getContents?.() ?? []) content.doc.getSelection?.()?.removeAllRanges()
   },
 
-  /**
-   * Re-fetch a resource that the host has just replaced (an unsaved edit preview). Only the
-   * documents already holding that href are reloaded, so the reader keeps its position and the
-   * rest of the book is untouched.
-   */
-  async reloadResource(href) {
-    const renderer = view.renderer
-    if (!renderer) return false
-    const target = String(href ?? '').split('#')[0]
-    if (!target) return false
-    const contents = renderer.getContents?.() ?? []
-    let reloaded = false
-    for (const { doc, index } of contents) {
-      try {
-        if (doc?.documentURI && new URL(doc.documentURI).pathname.split('/').pop() !== target.split('/').pop()) continue
-      } catch (_) { /* 无法解析的 documentURI 不值得中断重载 */ }
-      const reload = renderer.reloadDocument?.bind(renderer)
-      if (reload) { await reload(index); reloaded = true }
-    }
-    if (!reloaded && renderer.prepareVisible) {
-      // No live document matches yet (the edited chapter is not on screen). Just drop caches so the
-      // next navigation fetches the new bytes.
-      await renderer.prepareVisible()
-      reloaded = true
-    }
-    return reloaded
+  previewTextEdit(edit) {
+    if (liveTextPreview || closed || parked || working || manualContact || pendingOperation || latestId !== committedId ||
+        !edit?.highlight || /[\r\n]/.test(edit.replacement)) return false
+    const content = view.renderer?.getContents?.().find(item => item.visible &&
+        view.book?.sections?.[item.index]?.id === edit.href)
+    const doc = content?.doc
+    if (!doc) return false
+    const range = searchRange(doc, edit, true)
+    const node = range?.startContainer
+    if (!node || node !== range.endContainer || node.nodeType !== Node.TEXT_NODE) return false
+    let groups = sourceTextByDocument.get(doc)
+    if (!groups) groups = sourceTextGroups(doc)
+    const group = groups.find(item => item.nodes.includes(node))
+    if (!group) return false
+    const lengths = group.nodes.map(item => item.nodeValue.length)
+    const index = group.nodes.indexOf(node)
+    const prefix = lengths.slice(0, index).reduce((sum, length) => sum + length, 0)
+    const from = prefix + range.startOffset, to = prefix + range.endOffset
+    if (group.source.slice(from, to) !== edit.highlight) return false
+    const source = group.source
+    const nextSource = source.slice(0, from) + edit.replacement + source.slice(to)
+    const nextLengths = lengths.slice()
+    nextLengths[index] += edit.replacement.length - (to - from)
+    const display = convertText(nextSource)
+    if (display.length !== nextSource.length) return false
+    liveTextPreview = { group, source, lengths }
+    sourceTextByDocument.set(doc, groups)
+    group.source = nextSource
+    writePreviewGroup(group, nextLengths, display)
+    return true
+  },
+
+  rollbackTextPreview() {
+    if (!liveTextPreview) return
+    const { group, source, lengths } = liveTextPreview
+    liveTextPreview = null
+    group.source = source
+    writePreviewGroup(group, lengths, convertText(source))
   },
 }
 

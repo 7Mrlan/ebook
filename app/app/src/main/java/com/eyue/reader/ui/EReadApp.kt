@@ -262,7 +262,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                     onContentReady = contentReady,
                     preparingBehindLibrary = !nativePageReady,
                     onReaderAnchor = { if (vm.activeReaderBook?.contentVersion == book.contentVersion) vm.engineProgress(book.id, it) },
-                    onSavePublication = { draftId, _ -> vm.previewPublicationDraft(book.id, draftId) },
+                    onSavePublication = { draftId -> vm.previewPublicationDraft(book.id, draftId) },
                     onPreviewPublicationBatch = { draftIds -> vm.previewPublicationBatch(book.id, draftIds) },
                     onReloadPublication = { sha, approximate, idle -> vm.reloadExternalPublication(book.id, book.contentVersion, sha, approximate, idle) },
                     onProgress = { chapter, page, offset, progress, imagePath -> vm.progress(chapter, page, offset, progress, book.id, imagePath) },

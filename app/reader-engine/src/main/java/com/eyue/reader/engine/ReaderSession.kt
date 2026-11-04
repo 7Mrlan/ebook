@@ -75,6 +75,8 @@ data class ReaderEntry(val title: String, val anchor: ReaderAnchor, val children
  * [rect] is the selected line in WebView pixels, captured before the heavy anchor work, so the
  * selection bubble can paint immediately instead of waiting for CFI/document-text traversal.
  */
+data class ReaderTextPreview(val href: String, val original: String, val replacement: String,
+    val compactStart: Int, val compactLength: Int, val compactHash: Int, val compactHash2: Int)
 data class ReaderSelection(val text: String, val anchor: ReaderAnchor, val rect: RectF? = null)
 /**
  * [underline] selects the 划线 presentation instead of 标记; [wave] only applies to the former.
@@ -127,11 +129,9 @@ interface ReaderSession : AutoCloseable {
     /** Drop the live text selection, e.g. after the reader's own sheet committed or was dismissed. */
     suspend fun clearSelection() {}
     fun decorate(decorations: List<ReaderDecoration>)
-    /**
-     * Serves [text] in place of the package resource [href] for this session only. Used to show an
-     * edit immediately; the EPUB itself is untouched until an explicit save.
-     */
-    suspend fun applyResourcePreview(href: String, text: String) {}
+    /** Show a verified short edit in the mounted document while the durable revision is prepared. */
+    suspend fun previewTextEdit(edit: ReaderTextPreview): Boolean = false
+    suspend fun rollbackTextPreview() {}
     suspend fun search(query: String, limit: Int = 200): List<ReaderSearchMatch>
     suspend fun search(request: ReaderSearchRequest): ReaderSearchPage = collectReaderSearchPage(searchBatches(request))
     fun searchBatches(request: ReaderSearchRequest): Flow<ReaderSearchBatch>

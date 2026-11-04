@@ -2471,7 +2471,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun editTxt(chapter: Int, start: Int, end: Int, replacement: String) = editBookText(chapter, start, end, replacement)
+    suspend fun editTxt(chapter: Int, start: Int, end: Int, expected: String, replacement: String): Int? {
+        val before = activeReaderBook ?: return null
+        val edit = editBookText(chapter, start, end, replacement, expectedText = expected) ?: return null
+        edit.join()
+        return activeReaderBook?.takeIf { it.id == before.id && it.contentVersion > before.contentVersion }?.contentVersion
+    }
 
     internal fun replaceBookMatch(chapter: Int, start: Int, expectedText: String, replacement: String,
         changes: List<TextReplacement> = emptyList()) {
@@ -2486,16 +2491,16 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun editBookText(chapter: Int, start: Int, end: Int, replacement: String,
-        expectedText: String? = null, findAll: String? = null, requestedChanges: List<TextReplacement> = emptyList()) {
+        expectedText: String? = null, findAll: String? = null, requestedChanges: List<TextReplacement> = emptyList()): Job? {
         val book = activeReaderBook?.takeIf { it.mode == LibraryMode.NOVEL &&
-            it.format in setOf(BookFormat.TXT, BookFormat.EPUB, BookFormat.MOBI) && !it.cloudOnly } ?: return
+            it.format in setOf(BookFormat.TXT, BookFormat.EPUB, BookFormat.MOBI) && !it.cloudOnly } ?: return null
         if (organizing || cloudBusy || book.id in editingBookIds || book.id in cloudTransfers) {
-            message = "请等待当前整理或本书云端操作完成后再编辑"; return
+            message = "请等待当前整理或本书云端操作完成后再编辑"; return null
         }
         val hasExistingDraft = book.id in bookDrafts
         val chapterRule = state.settings.chapterRule
         editingBookIds = editingBookIds + book.id
-        viewModelScope.launch {
+        return viewModelScope.launch {
             var directory: File? = null
             var retained = false
             var replacementCount = 0

@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import com.eyue.reader.data.AnnotationKind
 import com.eyue.reader.data.UnderlineStyle
 import com.eyue.reader.data.ChineseTextConverter
+import kotlinx.coroutines.CompletableDeferred
 
 internal data class ReaderSelectedPassage(
     val chapter: Int,
@@ -54,33 +56,22 @@ internal data class ReaderSelectedPassage(
 )
 
 
-/**
- * Word bounds around [offset] for the reader's text: CJK characters stand alone, Latin letters and
- * digits form runs. Mirrors what a native text view does on long-press, without the platform's
- * paragraph-level expansion.
- */
+/** Keep a Han character (including supplementary glyphs) or punctuation as one grapheme. */
 internal fun readerWordBounds(text: String, offset: Int): Pair<Int, Int> {
     if (text.isEmpty()) return 0 to 0
-    val index = offset.coerceIn(0, text.length - 1)
-    val isWordChar = { c: Char -> c.isLetterOrDigit() || c == '\'' || c == '-' }
-    if (!isWordChar(text[index])) {
-        // Long-pressing punctuation should still grab a word: walk to the nearest letter/digit on
-        // either side, preferring the one after the caret.
-        val forward = (index until text.length).firstOrNull { isWordChar(text[it]) }
-        val backward = (index downTo 0).firstOrNull { isWordChar(text[it]) }
-        val target = forward ?: backward ?: return index to (index + 1)
-        return readerWordBounds(text, target)
+    val target = offset.coerceIn(text.indices)
+    val index = if (target > 0 && Character.isSurrogatePair(text[target - 1], text[target])) target - 1 else target
+    val graphemes = android.icu.text.BreakIterator.getCharacterInstance().apply { setText(text) }
+    val end = graphemes.following(index)
+    val start = graphemes.previous()
+    val first = text.codePointAt(start)
+    if (!Character.isLetterOrDigit(first) || Character.UnicodeScript.of(first) == Character.UnicodeScript.HAN) {
+        return start to end
     }
-    val cjk = text[index].code in 0x3400..0x9FFF || text[index].code in 0xF900..0xFAFF
-    if (cjk) return index to (index + 1)
-    var start = index
-    while (start > 0 && isWordChar(text[start - 1]) && !isCjk(text[start - 1])) start--
-    var end = index + 1
-    while (end < text.length && isWordChar(text[end]) && !isCjk(text[end])) end++
-    return start to end
+    val words = android.icu.text.BreakIterator.getWordInstance().apply { setText(text) }
+    val wordEnd = words.following(index)
+    return words.previous() to wordEnd
 }
-
-private fun isCjk(c: Char): Boolean = c.code in 0x3400..0x9FFF || c.code in 0xF900..0xFAFF
 
 /** Read-only text retains Compose's real selection handles and shares the pagination text engine. */
 @Composable
@@ -109,13 +100,13 @@ internal fun ReaderSelectableText(
     var toolbarVisible by remember(chapter, pageStart) { mutableStateOf(false) }
     var toolbarHandedOff by remember(chapter, pageStart, text.text) { mutableStateOf(false) }
     var toolbarRect by remember { mutableStateOf(Rect.Zero) }
-    var copyAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    // Guards the one-shot long-press narrowing (see onValueChange).
-    var narrowed by remember(chapter, pageStart) { mutableStateOf(false) }
+    var pressOffset by remember(chapter, pageStart, text.text) { mutableStateOf<Int?>(null) }
+    var narrowing by remember(chapter, pageStart, text.text) { mutableStateOf(false) }
     // Newer Compose routes text selection through the context-menu providers rather than
     // LocalTextToolbar; without these the platform's own menu is shown (verified on device: the
     // custom toolbar's showMenu was never called). Mirrors the upstream reader's approach.
-    var contextMenuSession by remember(chapter, pageStart) { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Unit>?>(null) }
+    var contextMenuSession by remember(chapter, pageStart) { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    var redirectedMenu by remember(chapter, pageStart) { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     val latestValue by rememberUpdatedState(value)
     val latestAction by rememberUpdatedState(onAction)
     val latestActionStyled by rememberUpdatedState(onActionStyled)
@@ -141,7 +132,24 @@ internal fun ReaderSelectableText(
         latestSelectionActive(!value.selection.collapsed && selectionMenuEnabled)
     }
     DisposableEffect(Unit) { onDispose { latestSelectionActive(false) } }
+    // Compose can cancel its menu request when the range changes. Apply the initial press
+    // outside that request and keep our menu open for the resulting selection update.
+    LaunchedEffect(toolbarVisible, value.selection.collapsed, text.text) {
+        if (!toolbarVisible || value.selection.collapsed) return@LaunchedEffect
+        val offset = pressOffset ?: return@LaunchedEffect
+        pressOffset = null
+        val (start, end) = readerWordBounds(text.text, offset)
+        val range = TextRange(start, end)
+        if (range == value.selection) return@LaunchedEffect
+        redirectedMenu = contextMenuSession
+        narrowing = true
+        try {
+            value = value.copy(selection = range)
+            withFrameNanos { }
+        } finally { narrowing = false }
+    }
     LaunchedEffect(selectionReset) {
+        pressOffset = null
         toolbarVisible = false
         if (!value.selection.collapsed) {
             value = value.copy(selection = TextRange(value.selection.min))
@@ -149,7 +157,7 @@ internal fun ReaderSelectableText(
         }
         toolbarHandedOff = false
     }
-    val toolbar = remember(chapter, pageStart) {
+    val toolbar = remember(chapter, pageStart, text.text) {
         object : TextToolbar {
             override val status: TextToolbarStatus
                 get() = if (toolbarVisible && !toolbarHandedOff && latestMenuEnabled) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
@@ -165,40 +173,30 @@ internal fun ReaderSelectableText(
                 // focus. An annotation/editor owns this selection until its parent resets it.
                 if (toolbarHandedOff || !latestMenuEnabled) return
                 toolbarRect = rect
-                copyAction = onCopyRequested
                 toolbarVisible = true
             }
 
-            override fun hide() { toolbarVisible = false }
+            override fun hide() { if (!narrowing) toolbarVisible = false }
         }
     }
     // Selection in current Compose arrives here, not through LocalTextToolbar. Suspending until the
     // sheet closes is what keeps the platform from drawing its own menu over ours.
-    val contextMenu = remember(chapter, pageStart) {
+    val contextMenu = remember(chapter, pageStart, text.text) {
         object : TextContextMenuProvider {
             override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
                 // dataProvider is unused on purpose: the sheet reads `value.selection`, which is the
                 // reader's own source of truth for what is selected.
                 if (toolbarHandedOff || !latestMenuEnabled) return
-                val session = kotlinx.coroutines.CompletableDeferred<Unit>()
+                val session = CompletableDeferred<Unit>()
                 contextMenuSession?.complete(Unit)
                 contextMenuSession = session
-                copyAction = null
-                // Show the sheet FIRST, then trim the selection. Mutating the selection while the
-                // menu is being requested makes Compose cancel it, which used to close the sheet
-                // before it ever painted.
                 toolbarVisible = true
-                if (!narrowed) {
-                    val selection = latestValue.selection
-                    if (selection.length > 1) {
-                        val anchor = selection.min.coerceIn(0, text.text.length)
-                        val (wordStart, wordEnd) = readerWordBounds(text.text, anchor)
-                        narrowed = true
-                        value = latestValue.copy(selection = TextRange(wordStart, wordEnd))
-                    }
-                }
                 try { session.await() } finally {
-                    if (contextMenuSession === session) toolbarVisible = false
+                    if (contextMenuSession === session) {
+                        contextMenuSession = null
+                        if (redirectedMenu !== session) toolbarVisible = false
+                    }
+                    if (redirectedMenu === session) redirectedMenu = null
                 }
             }
         }
@@ -211,10 +209,7 @@ internal fun ReaderSelectableText(
         BasicTextField(
             value = value.copy(annotatedString = text),
             onValueChange = { newValue ->
-                // Record the platform's own selection verbatim. Narrowing it here would make
-                // Compose cancel the context menu it just opened, so the sheet never appears; the
-                // long-press range is trimmed after the menu is requested instead (see below).
-                if (newValue.selection.collapsed) narrowed = false
+                if (newValue.selection.collapsed) toolbarVisible = false
                 value = newValue.copy(annotatedString = text)
             },
             readOnly = true,
@@ -222,11 +217,17 @@ internal fun ReaderSelectableText(
             visualTransformation = paragraphTransformation,
             onTextLayout = { textLayout = it; onTextLayout(it) },
             modifier = modifier.onGloballyPositioned { coordinates = it }.readerAnnotationUnderlines(style.color) { textLayout }
-                .semantics { contentDescription = "阅读正文" }.pointerInput(chapter, pageStart) {
+                .semantics { contentDescription = "阅读正文" }.pointerInput(chapter, pageStart, text, paragraphTransformation) {
                 // Observe a short tap before the parent's Final pass; selection and scrolling
                 // still belong to BasicTextField and the surrounding reader.
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (value.selection.collapsed && latestMenuEnabled) {
+                        toolbarHandedOff = false
+                        pressOffset = textLayout?.let { readerTextTapOffset(it, down.position) }?.let {
+                            paragraphTransformation.filter(text).offsetMapping.transformedToOriginal(it)
+                        }
+                    } else pressOffset = null
                     var moved = false
                     var released = false
                     var upTime = down.uptimeMillis
@@ -234,12 +235,15 @@ internal fun ReaderSelectableText(
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if ((change.position - down.position).getDistance() > pointerConfiguration.touchSlop) {
+                            if (!moved && change.uptimeMillis - down.uptimeMillis < pointerConfiguration.longPressTimeoutMillis)
+                                pressOffset = null
                             moved = true; toolbarVisible = false
                         }
                         upTime = change.uptimeMillis
                         released = !change.pressed
                     } while (!released)
                     if (released && !moved && upTime - down.uptimeMillis < pointerConfiguration.longPressTimeoutMillis) {
+                        pressOffset = null
                         val layout = textLayout
                         val place = coordinates
                         if (layout != null && place?.isAttached == true) readerTextTapOffset(layout, down.position)?.let { offset ->
@@ -262,12 +266,14 @@ internal fun ReaderSelectableText(
             val place = coordinates
             val selection = value.selection
             if (layout != null && place?.isAttached == true && !selection.collapsed) {
-                val start = selection.min.coerceIn(0, text.length)
-                val end = selection.max.coerceIn(start, text.length)
+                val mapping = paragraphTransformation.filter(text).offsetMapping
+                val start = mapping.originalToTransformed(selection.min).coerceIn(0, layout.layoutInput.text.length)
+                val end = mapping.originalToTransformed(selection.max).coerceIn(start, layout.layoutInput.text.length)
                 if (end > start) {
                     val first = layout.getBoundingBox(start)
-                    val lastLine = layout.getLineForOffset(end - 1)
-                    val last = layout.getBoundingBox(maxOf(start, layout.getLineStart(lastLine)))
+                    val line = layout.getLineForOffset(start)
+                    val lastOnLine = minOf(end, layout.getLineEnd(line)) - 1
+                    val last = layout.getBoundingBox(maxOf(start, lastOnLine))
                     val topLeft = place.localToWindow(androidx.compose.ui.geometry.Offset(first.left, first.top))
                     val bottomRight = place.localToWindow(androidx.compose.ui.geometry.Offset(last.right, first.bottom))
                     Rect(topLeft.x, topLeft.y, maxOf(topLeft.x + 1f, bottomRight.x),
@@ -300,7 +306,6 @@ internal fun ReaderSelectableText(
                 contextMenuSession?.complete(Unit)
                 value = value.copy(selection = TextRange(value.selection.max))
                 focus.clearFocus()
-                narrowed = false
             },
             onNote = {
                 selectedPassage()?.let { passage ->
@@ -328,7 +333,7 @@ internal fun ReaderSelectableText(
                 }
             },
             onCopy = {
-                copyAction?.invoke() ?: clipboard.setText(AnnotatedString(
+                clipboard.setText(AnnotatedString(
                     value.annotatedString.text.substring(value.selection.min, value.selection.max)))
                 toolbarVisible = false
                 contextMenuSession?.complete(Unit)

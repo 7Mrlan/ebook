@@ -16,12 +16,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.eyue.reader.data.Annotation
@@ -29,6 +35,7 @@ import com.eyue.reader.data.AnnotationKind
 import com.eyue.reader.data.ReaderSettings
 import com.eyue.reader.data.SourceFootnote
 import com.eyue.reader.data.UnderlineStyle
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -130,14 +137,28 @@ internal fun ReaderNoteDialog(settings: ReaderSettings, notes: List<Annotation>,
 
 @Composable
 internal fun ReaderTxtEditor(settings: ReaderSettings, selection: ReaderSelectedPassage,
-    onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    var draft by remember(selection) { mutableStateOf(selection.quote) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("编辑正文") },
+    onSave: suspend (String) -> Boolean, onDismiss: () -> Unit) {
+    var draft by remember(selection) { mutableStateOf(TextFieldValue(selection.quote, TextRange(0, selection.quote.length))) }
+    var applying by remember(selection) { mutableStateOf(false) }
+    var error by remember(selection) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(selection) { withFrameNanos { }; focus.requestFocus() }
+    AlertDialog(onDismissRequest = { if (!applying) onDismiss() }, title = { Text("编辑原文") },
         text = {
             ReaderDialogAppearance(settings)
-            OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 400.dp)
-                .testTag("reader_txt_editor"), label = { Text("替换内容") }, minLines = 6,
-                supportingText = { Text("修改先在页面预览，点击阅读页右上角“保存”后才写入文件") })
-        }, confirmButton = { TextButton(enabled = draft != selection.quote, onClick = { onSave(draft) }) { Text("应用修改") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
+            OutlinedTextField(draft, { draft = it; error = false }, Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                .focusRequester(focus).testTag("reader_txt_editor"), label = { Text("替换内容") },
+                readOnly = applying, isError = error, supportingText = {
+                    Text(if (error) "修改未应用，输入已保留" else "点击阅读页的“保存”写回原件。")
+                })
+        }, confirmButton = {
+            TextButton(enabled = !applying && draft.text != selection.quote, onClick = {
+                applying = true
+                scope.launch {
+                    try { if (onSave(draft.text)) onDismiss() else error = true }
+                    finally { applying = false }
+                }
+            }) { Text(if (applying) "正在应用" else "应用修改") }
+        }, dismissButton = { TextButton(enabled = !applying, onClick = onDismiss) { Text("取消") } })
 }

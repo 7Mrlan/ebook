@@ -30,12 +30,7 @@ import java.util.UUID
 @OptIn(kotlinx.coroutines.FlowPreview::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publication, match: ReaderSearchMatch? = null,
-    onSave: suspend (String, String?) -> Unit, onDismiss: () -> Unit, initialReplacement: String? = null,
-    /**
-     * Called with the patched resource text the moment the user applies the edit, so the reader can
-     * show it immediately. [onSave] still owns persistence.
-     */
-    onPreview: ((href: String, text: String) -> Unit)? = null,
+    onSave: suspend (String, ReaderTextPreview?) -> Unit, onDismiss: () -> Unit, initialReplacement: String? = null,
     paper: Color = MaterialTheme.colorScheme.surface, ink: Color = MaterialTheme.colorScheme.onSurface) {
     val book = remember(currentBook.id, anchor) { currentBook }
     val context = LocalContext.current
@@ -67,14 +62,20 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
     }
     fun save() { scope.launch {
         saving = true; error = null
-        // Show the edit before doing any disk work: the reader can swap the chapter in memory, so
-        // the user sees the change without waiting for a full EPUB rewrite.
-        val preview = onPreview
-        val patched = original
-        if (preview != null && patched != null) {
-            runCatching { preview(href, patched.substring(0, from) + value.text + patched.substring(until)) }
+        try {
+            autosaveJob?.cancelAndJoin()
+            persist()
+            val source = requireNotNull(original)
+            val start = from; val end = until; val replacement = value.text
+            val preview = if (end - start in 1..1024 && replacement.length <= 2048) {
+                withContext(Dispatchers.Default) {
+                    val fingerprint = PublicationEditMigration.fingerprint(source)
+                    ReaderTextPreview(href, source.substring(start, end), replacement, fingerprint.prefix[start],
+                        fingerprint.length, fingerprint.hash, fingerprint.hash2)
+                }
+            } else null
+            onSave(draftId, preview)
         }
-        try { autosaveJob?.cancelAndJoin(); persist(); onSave(draftId, null); onDismiss() }
         catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             error = failure.message ?: "保存失败，草稿已保留"

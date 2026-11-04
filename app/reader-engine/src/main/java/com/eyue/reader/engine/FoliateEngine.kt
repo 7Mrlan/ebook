@@ -329,7 +329,7 @@ object FoliateEngine {
          * from here so a preview edit takes effect on the next resource load instead of rewriting
          * the whole EPUB; nothing is written to disk until the user saves for real.
          */
-        private val overrides = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+        private var transientTextPreview = false
         private var decorations: List<ReaderDecoration> = emptyList()
 
         private val webView: ReaderWebView = ReaderWebView(application).apply {
@@ -419,9 +419,7 @@ object FoliateEngine {
                     path == "$resourceBase/entry" -> {
                         val name = url.getQueryParameter("name") ?: return missing()
                         if (!archive.entrySizes.containsKey(name)) return missing()
-                        // Overrides win: they are the live edit preview for this session.
-                        overrides[name]?.let { bytes("application/octet-stream", it) }
-                            ?: archive.read(name)?.let { bytes("application/octet-stream", it) }
+                        archive.read(name)?.let { bytes("application/octet-stream", it) }
                             ?: missing()
                     }
                     path.startsWith("/opencc/") -> dictionary(path.removePrefix("/opencc/"))
@@ -574,6 +572,7 @@ object FoliateEngine {
                 renderState.value.phase == ReaderRenderState.Phase.READY && requests.isEmpty()
 
         fun beginRetention(): Boolean {
+            if (transientTextPreview) return false
             if (closed || reuseIdentity == null || requests.isNotEmpty() || position.value == null ||
                 renderState.value.phase != ReaderRenderState.Phase.READY) return false
             val locator = JSONObject((position.value as ReaderAnchor.Publication).locator)
@@ -829,14 +828,41 @@ object FoliateEngine {
             return ReaderAnchor.Publication(locator.toString(), originalSha256)
         }
 
-        override suspend fun applyResourcePreview(href: String, text: String) {
-            // Replace the resource and re-ask the renderer for the current page. Rebuilding only the
-            // affected document is the renderer's job; we just invalidate the cached bytes.
-            overrides[href.substringBefore('#')] = text.toByteArray(Charsets.UTF_8)
-            withContext(Dispatchers.Main.immediate) {
-                webView.evaluateJavascript("window.eread?.reloadResource(${JSONObject.quote(href)})") { }
+        override suspend fun previewTextEdit(edit: ReaderTextPreview): Boolean = withContext(Dispatchers.Main.immediate) {
+            if (closed || !active || transientTextPreview || renderState.value.phase != ReaderRenderState.Phase.READY)
+                return@withContext false
+            val payload = JSONObject().put("href", edit.href).put("highlight", edit.original)
+                .put("replacement", edit.replacement).put("compactStart", edit.compactStart)
+                .put("compactLength", edit.compactLength).put("compactHash", edit.compactHash).put("compactHash2", edit.compactHash2)
+            transientTextPreview = true
+            var painted = false
+            try {
+                painted = withTimeoutOrNull(750) {
+                    suspendCancellableCoroutine<Boolean> { continuation ->
+                        webView.evaluateJavascript("window.eread?.previewTextEdit($payload) === true") { result ->
+                            if (!continuation.isActive) return@evaluateJavascript
+                            if (result != "true") continuation.resume(false) { _, _, _ -> }
+                            else webView.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) {
+                                    if (continuation.isActive) continuation.resume(true) { _, _, _ -> }
+                                }
+                            })
+                        }
+                    }
+                } == true
+                painted
+            } finally {
+                if (!painted) discardTextPreview()
             }
         }
+
+        private fun discardTextPreview() {
+            if (transientTextPreview && !closed && active)
+                webView.evaluateJavascript("window.eread?.rollbackTextPreview()", null)
+            transientTextPreview = false
+        }
+
+        override suspend fun rollbackTextPreview() = withContext(Dispatchers.Main.immediate) { discardTextPreview() }
 
         override suspend fun selection(): ReaderSelection? = lastSelection
 
