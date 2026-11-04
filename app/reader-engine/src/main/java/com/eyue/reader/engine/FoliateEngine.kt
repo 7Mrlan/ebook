@@ -693,6 +693,7 @@ object FoliateEngine {
                 .put("pageAxis", snapshot.pageAxis.name.lowercase()).put("animated", snapshot.animated)
                 .put("pageEffect", snapshot.pageEffect.name).put("paper", hex(snapshot.backgroundColor))
                 .put("fixedLayoutFitWidth", snapshot.fixedLayoutFitWidth)
+                .put("legacyMobiBlockLayout", snapshot.legacyMobiBlockLayout)
         }
 
         private suspend fun submit(kind: String, target: JSONObject? = null) {

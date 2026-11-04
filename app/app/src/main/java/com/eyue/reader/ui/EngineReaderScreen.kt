@@ -77,7 +77,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         },
         overridePublisherStyle = !settings.useSourceCss,
         overridePublisherColors = palette.overridePublisherColors,
-        fixedLayoutFitWidth = settings.fixedLayoutFitWidth)
+        fixedLayoutFitWidth = settings.fixedLayoutFitWidth,
+        legacyMobiBlockLayout = book.format == BookFormat.MOBI &&
+            book.renditionPath?.substringAfterLast('/') == com.eyue.reader.mobi.MobiConverter.LEGACY_RENDITION_NAME)
     var panel by remember(book.id) { mutableStateOf<String?>(if (resumeSearch != null) "search" else null) }
     var chrome by remember(book.id) { mutableStateOf(false) }
     val latestOnAnchor by rememberUpdatedState(onAnchor)

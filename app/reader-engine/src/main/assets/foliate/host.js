@@ -32,6 +32,7 @@ let conversion = 'ORIGINAL'
 let dictionary = null
 let decorations = []
 let archiveLoader = null
+let legacyMobiBlockLayout = false
 const transformedBooks = new WeakSet()
 const attached = new WeakSet()
 const sourceTextByDocument = new WeakMap()
@@ -396,9 +397,22 @@ function applySelectionTint(doc) {
   } catch (_) { /* 选区着色失败不影响阅读 */ }
 }
 
+// Older local MOBI renditions used these generated declarations for paragraph hints.
+// Change only their prefix, keeping publisher declarations, DOM positions and anchors intact.
+function repairLegacyMobiBlockLayout(doc) {
+  for (const quote of doc.querySelectorAll('blockquote[style^="height:"]')) {
+    const original = quote.getAttribute('style')
+    const corrected = original.replace(
+      /^height:([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|pt|em|rem|ex|cm|mm|in|pc|%)?);width:([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|pt|em|rem|ex|cm|mm|in|pc|%)?);/i,
+      'margin-top:$1;text-indent:$2;')
+    if (corrected !== original) quote.setAttribute('style', corrected)
+  }
+}
+
 function attach(doc, index) {
   if (!doc || attached.has(doc)) return
   attached.add(doc)
+  if (legacyMobiBlockLayout) repairLegacyMobiBlockLayout(doc)
   bindFixedInput(doc)
   applySelectionTint(doc)
 
@@ -815,6 +829,7 @@ async function perform(operation) {
   }
   if (operation.kind === 'open') {
     openingClock = performance.now()
+    legacyMobiBlockLayout = operation.style.legacyMobiBlockLayout === true
     selectFont(operation.style)
     // Dictionary bytes are independent of the archive. Start both immediately, but commit the
     // dictionary only after the operation's generation check; chapter transforms read that commit.

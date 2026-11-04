@@ -698,6 +698,7 @@ internal fun ReaderScreen(
         chromeVisible = false
     }
     fun openTxtEditor(selection: ReaderSelectedPassage) {
+        latestCommitPosition()
         pauseSpeech()
         selectedPassage = null
         tappedNoteIds = emptyList()
@@ -1098,6 +1099,13 @@ internal fun ReaderScreen(
     }
     LaunchedEffect(currentLayoutKey) {
         if (activeLayoutKey == currentLayoutKey) return@LaunchedEffect
+        val textRevisionChanged = activeLayoutKey != null && activeLayoutKey?.get(1) != importedBook.contentVersion
+        if (txtSelection != null && textRevisionChanged) {
+            chapterIndex = importedBook.chapterIndex.coerceIn(0, importedBook.chapters.lastIndex.coerceAtLeast(0))
+            pageIndex = importedBook.pageIndex
+            characterOffset = importedBook.characterOffset
+            positionImagePath = importedBook.positionImagePath
+        }
         restoreRequest++
         restoring = true
         layoutGeneration++
@@ -1694,7 +1702,7 @@ internal fun ReaderScreen(
     if (tappedNotes.isNotEmpty()) ReaderAnnotationPreview(settings, tappedNotes, annotationAnchor, onDeleteAnnotation) { tappedNoteIds = emptyList() }
     tappedSourceFootnote?.let { footnote -> ReaderSourceFootnotePreview(footnote, annotationAnchor) { tappedSourceFootnote = null } }
     txtSelection?.let { selected ->
-        ReaderTxtEditor(settings, selected, onSave = { replacement ->
+        ReaderTxtEditor(settings, selected, localExample = importedBook.isDemo, onSave = { replacement ->
             val revision = onEditTxt(selected.chapter, selected.start, selected.end, selected.quote, replacement)
             if (revision == null) false
             else {
@@ -1703,6 +1711,7 @@ internal fun ReaderScreen(
                 withTimeoutOrNull(8_000) {
                     snapshotFlow { paginationError != null || paintedTextRevision == revision }.first { it }
                 }
+                chromeVisible = true
                 true
             }
         }, onDismiss = { txtSelection = null; selectionReset++ })

@@ -494,7 +494,7 @@ class DocumentImporter(private val context: Context) {
     private suspend fun importMobiPublication(source: File, directory: File, id: String, title: String,
         mode: LibraryMode, checkActive: () -> Unit): Book {
         report("解码 MOBI / KF8", title)
-        val rendition = File(directory, "publication-libmobi-0.12.epub")
+        val rendition = File(directory, com.eyue.reader.mobi.MobiConverter.RENDITION_NAME)
         com.eyue.reader.mobi.MobiConverter.convert(source, rendition, checkActive)
         checkActive()
         return importEpub(rendition, directory, id, title, mode).copy(format = BookFormat.MOBI,

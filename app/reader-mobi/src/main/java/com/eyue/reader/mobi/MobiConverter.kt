@@ -5,6 +5,10 @@ import java.nio.file.Files
 
 /** Offline, blocking conversion. Call from Dispatchers.IO and pass coroutineContext::ensureActive. */
 object MobiConverter {
+    // The old filename identifies persisted EPUBs that still need the reader's layout repair.
+    const val LEGACY_RENDITION_NAME = "publication-libmobi-0.12.epub"
+    const val RENDITION_NAME = "publication-libmobi-0.12-layout2.epub"
+
     @JvmStatic
     @JvmOverloads
     fun convert(source: File, destination: File, checkActive: () -> Unit = {}): File {

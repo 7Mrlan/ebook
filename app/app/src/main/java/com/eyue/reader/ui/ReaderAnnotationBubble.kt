@@ -53,7 +53,7 @@ internal fun readerAnnotationBubblePlacement(anchor: Rect, visibleBounds: IntRec
  */
 @Composable
 internal fun ReaderSelectionPopup(anchor: Rect, motion: Boolean, onDismiss: () -> Unit,
-    content: @Composable (enter: Float) -> Unit) {
+    dismissOnClickOutside: Boolean, content: @Composable (enter: Float) -> Unit) {
     val enter = remember(anchor) { Animatable(if (motion) 0f else 1f) }
     LaunchedEffect(anchor) {
         if (motion) enter.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 900f))
@@ -89,7 +89,7 @@ internal fun ReaderSelectionPopup(anchor: Rect, motion: Boolean, onDismiss: () -
     }
     val availableWidth = with(density) { (visible.width - margin * 2).coerceAtLeast(1).toDp() }
     Popup(popupPositionProvider = provider, onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = false, dismissOnClickOutside = true)) {
+        properties = PopupProperties(focusable = false, dismissOnClickOutside = dismissOnClickOutside)) {
         // The shadow bleeds past the capsule, so the popup carries its own inset; without it the
         // popup window clips the blur and the shadow reads as a hard edge.
         Box(Modifier.padding(12.dp)

@@ -36,6 +36,7 @@ data class ReaderStyle(
     val fixedLayoutFitWidth: Boolean = true,
     /** Color ownership is independent of publisher typography/layout normalization. */
     val overridePublisherColors: Boolean = false,
+    val legacyMobiBlockLayout: Boolean = false,
 )
 enum class ReaderPageAxis { HORIZONTAL, VERTICAL }
 enum class ReaderPageEffect { DIRECT, PARALLAX, FOLD }

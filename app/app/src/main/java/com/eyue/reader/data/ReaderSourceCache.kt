@@ -50,7 +50,7 @@ internal suspend fun prepareReaderRendition(context: Context, book: Book): File 
     val source = prepareReaderSource(context, book)
     if (book.format != BookFormat.MOBI || book.renditionPath != null) return source
     return withContext(Dispatchers.IO) {
-        val identity = readerCacheToken("${book.id}:${book.contentVersion}:${book.sourceSha256}:${source.absolutePath}:${source.length()}:${source.lastModified()}:libmobi-0.12")
+        val identity = readerCacheToken("${book.id}:${book.contentVersion}:${book.sourceSha256}:${source.absolutePath}:${source.length()}:${source.lastModified()}:${com.eyue.reader.mobi.MobiConverter.RENDITION_NAME}")
         val target = File(context.filesDir, "books/${book.id}/engine/$identity/publication.epub")
         readerSourceLocks[(identity.hashCode() and Int.MAX_VALUE) % readerSourceLocks.size].withLock {
             if (!target.isFile) {

@@ -338,7 +338,10 @@ final class EpubPackager {
             if (element.hasAttr("border")) { css(element, "border", length(element.attr("border")) + " solid"); element.removeAttr("border"); }
             for (String dimension : List.of("width", "height")) {
                 if (element.hasAttr(dimension) && !Set.of("img", "video", "iframe", "canvas", "embed", "object", "input", "svg").contains(element.tagName())) {
-                    String property = element.tagName().equals("p") ? dimension.equals("width") ? "text-indent" : "margin-top" : dimension;
+                    // MOBI paragraph hints describe indentation and space before the text.
+                    // A CSS width/height would collapse or overlap the quote's content box.
+                    boolean paragraph = element.tagName().equals("p") || element.tagName().equals("blockquote");
+                    String property = paragraph ? (dimension.equals("width") ? "text-indent" : "margin-top") : dimension;
                     css(element, property, length(element.attr(dimension))); element.removeAttr(dimension);
                 }
             }

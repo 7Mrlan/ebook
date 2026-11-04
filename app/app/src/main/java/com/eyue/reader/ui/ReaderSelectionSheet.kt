@@ -98,6 +98,7 @@ internal fun ReaderSelectionSheet(
     onCopy: () -> Unit,
     onEdit: (() -> Unit)?,
     onRole: (() -> Unit)?,
+    dismissOnClickOutside: Boolean = true,
 ) {
     val size = LocalWindowInfo.current.containerSize
     val fallback = Rect(size.width / 2f, size.height / 2f, size.width / 2f + 1, size.height / 2f + 1)
@@ -128,7 +129,7 @@ internal fun ReaderSelectionSheet(
         add(ReaderSheetAction("copy", "复制", Icons.Outlined.ContentCopy) { onCopy() })
     }
 
-    ReaderSelectionPopup(request.rect ?: fallback, motion, onDismiss) { enter ->
+    ReaderSelectionPopup(request.rect ?: fallback, motion, onDismiss, dismissOnClickOutside) { enter ->
         Box(Modifier.scale(0.86f + 0.14f * enter).alpha(enter.coerceIn(0f, 1f))) {
             Column(Modifier.animateContentSize(spring(dampingRatio = 0.8f, stiffness = 700f))) {
                 // The quoted line fades out first so the capsule settles into its final size

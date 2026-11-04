@@ -25,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -136,13 +137,14 @@ internal fun ReaderNoteDialog(settings: ReaderSettings, notes: List<Annotation>,
 }
 
 @Composable
-internal fun ReaderTxtEditor(settings: ReaderSettings, selection: ReaderSelectedPassage,
+internal fun ReaderTxtEditor(settings: ReaderSettings, selection: ReaderSelectedPassage, localExample: Boolean,
     onSave: suspend (String) -> Boolean, onDismiss: () -> Unit) {
     var draft by remember(selection) { mutableStateOf(TextFieldValue(selection.quote, TextRange(0, selection.quote.length))) }
     var applying by remember(selection) { mutableStateOf(false) }
     var error by remember(selection) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     androidx.compose.runtime.LaunchedEffect(selection) { withFrameNanos { }; focus.requestFocus() }
     AlertDialog(onDismissRequest = { if (!applying) onDismiss() }, title = { Text("编辑原文") },
         text = {
@@ -150,11 +152,16 @@ internal fun ReaderTxtEditor(settings: ReaderSettings, selection: ReaderSelected
             OutlinedTextField(draft, { draft = it; error = false }, Modifier.fillMaxWidth().heightIn(max = 240.dp)
                 .focusRequester(focus).testTag("reader_txt_editor"), label = { Text("替换内容") },
                 readOnly = applying, isError = error, supportingText = {
-                    Text(if (error) "修改未应用，输入已保留" else "点击阅读页的“保存”写回原件。")
+                    Text(when {
+                        error -> "修改未应用，输入已保留"
+                        localExample -> "应用后可在阅读页保存到这本示例书。"
+                        else -> "点击阅读页的“保存”写回原件。"
+                    })
                 })
         }, confirmButton = {
             TextButton(enabled = !applying && draft.text != selection.quote, onClick = {
                 applying = true
+                keyboard?.hide()
                 scope.launch {
                     try { if (onSave(draft.text)) onDismiss() else error = true }
                     finally { applying = false }
