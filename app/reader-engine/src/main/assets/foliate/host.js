@@ -937,15 +937,22 @@ window.eread = {
     pre.selectNodeContents(doc.body)
     pre.setEnd(range.startContainer, range.startOffset)
     const full = doc.createRange(); full.selectNodeContents(doc.body)
-    const compact = value => value.replace(/[\s\u001c-\u001f]/gu, '')
+    // CFI bounds refer to DOM text. Count in the whitespace-independent source stream
+    // so browser CRLF normalization and BR elements cannot change the selected endpoints.
+    const compact = value => value.replace(/[\u0009-\u000d\u001c-\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/gu, '')
     const source = compact(originalRangeText(doc, full))
     const start = compact(originalRangeText(doc, pre)).length
+    let end
+    if (locator.text?.sourceHighlight) {
+      pre.setEnd(range.endContainer, range.endOffset)
+      end = compact(originalRangeText(doc, pre)).length
+    }
     let hash = 0, hash2 = 0x811c9dc5 | 0
     for (let i = 0; i < source.length; i++) {
       hash = (Math.imul(hash, 31) + source.charCodeAt(i)) | 0
       hash2 = Math.imul(hash2 ^ source.charCodeAt(i), 0x01000193)
     }
-    return { start, length: source.length, hash, hash2 }
+    return { start, end, length: source.length, hash, hash2 }
   },
   execute(json) {
     const operation = JSON.parse(json)

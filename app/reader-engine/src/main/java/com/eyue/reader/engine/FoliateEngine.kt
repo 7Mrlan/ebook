@@ -833,9 +833,13 @@ object FoliateEngine {
             if (json == null || json == "null" || json.isBlank()) return anchor
             val point = JSONObject(json)
             val source = withContext(Dispatchers.IO) { archive.text(index) }
+            val compactStart = point.optInt("start", -1)
+            val compactEnd = point.optInt("end", -1)
             var hash = 0; var hash2 = 0x811c9dc5.toInt(); var length = 0; var offset = -1
+            var selectionEnd = -1
             source.forEachIndexed { position, char -> if (!char.isWhitespace()) {
-                if (length == point.optInt("start", -1)) offset = position
+                if (length == compactStart) offset = position
+                if (length + 1 == compactEnd) selectionEnd = position + 1
                 hash = 31 * hash + char.code; hash2 = (hash2 xor char.code) * 0x01000193; length++
             } }
             if (offset < 0 || length != point.optInt("length") || hash != point.optInt("hash") || hash2 != point.optInt("hash2")) return anchor
@@ -845,7 +849,14 @@ object FoliateEngine {
                 .put("sourceStart", offset).put("sourceEnd", end)
                 .put("before", source.substring(maxOf(0, offset - 40), offset))
                 .put("after", source.substring(end, minOf(source.length, end + 40))))
-            sourceHighlight?.let { locator.getJSONObject("text").put("sourceHighlight", it) }
+            sourceHighlight?.let {
+                val quote = locator.getJSONObject("text").put("sourceHighlight", it)
+                // Both endpoints are validated against the same immutable archive text.
+                if (selectionEnd > offset && !source[offset].isLowSurrogate() &&
+                    source.getOrNull(selectionEnd)?.isLowSurrogate() != true) {
+                    quote.put("sourceSelectionEnd", selectionEnd)
+                }
+            }
             return ReaderAnchor.Publication(locator.toString(), originalSha256)
         }
 

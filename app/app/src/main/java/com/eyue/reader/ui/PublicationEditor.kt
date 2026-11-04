@@ -26,6 +26,18 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONObject
 import java.util.UUID
 
+private val editorLineBreak = Regex("\r\n|[\r\n]")
+
+private fun editorText(text: String): String = editorLineBreak.replace(text, "\n")
+
+private fun restoreEditorLineBreaks(original: String, edited: String): String {
+    val separators = editorLineBreak.findAll(original).map { it.value }.toList()
+    val normalized = editorText(edited)
+    if (normalized.count { it == '\n' } != separators.size) return normalized
+    val replacements = separators.iterator()
+    return editorLineBreak.replace(normalized) { replacements.next() }
+}
+
 /** The field always contains original source text, never the reader's Chinese display conversion. */
 @OptIn(kotlinx.coroutines.FlowPreview::class, ExperimentalLayoutApi::class)
 @Composable
@@ -54,7 +66,8 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
         val source = original ?: return
         val text = value.text; val start = from; val end = until; val id = draftId
         withContext(Dispatchers.IO) {
-            val target = source.substring(0, start) + text + source.substring(end)
+            val replacement = restoreEditorLineBreaks(source.substring(start, end), text)
+            val target = source.substring(0, start) + replacement + source.substring(end)
             if (target == source) store.delete(book.id, id)
             else store.save(ReaderEditDraft(id, book.id, requireNotNull(book.sourceSha256), book.contentVersion.toLong(), href,
                 source, target, JSONObject(anchor.encode()).put("editorRange", JSONObject().put("start", start).put("end", end)).toString(), System.currentTimeMillis()))
@@ -66,7 +79,8 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
             autosaveJob?.cancelAndJoin()
             persist()
             val source = requireNotNull(original)
-            val start = from; val end = until; val replacement = value.text
+            val start = from; val end = until
+            val replacement = restoreEditorLineBreaks(source.substring(start, end), value.text)
             val preview = if (end - start in 1..1024 && replacement.length <= 2048) {
                 withContext(Dispatchers.Default) {
                     val fingerprint = PublicationEditMigration.fingerprint(source)
@@ -89,13 +103,19 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
             val quote = JSONObject(anchor.locator).optJSONObject("text")
             val selected = match?.text ?: quote?.optString("sourceHighlight", quote.optString("highlight")).orEmpty()
             val proposed = match?.excerptStart ?: quote?.optInt("sourceStart", -1) ?: -1
-            val start = if (selected.isEmpty()) 0 else if (proposed >= 0 && resource.text.startsWith(selected, proposed)) proposed
-                else resource.text.indexOf(selected).takeIf { it >= 0 && resource.text.indexOf(selected, it + 1) < 0 }
-                    ?: error("选区无法唯一对应原文，请改用搜索编辑或章节编辑")
-            from = start
-            until = if (selected.isEmpty()) resource.text.length else start + selected.length
+            val exactEnd = if (match == null) quote?.optInt("sourceSelectionEnd", -1) ?: -1 else -1
+            if (selected.isNotEmpty() && proposed >= 0 && exactEnd in proposed + 1..resource.text.length) {
+                from = proposed
+                until = exactEnd
+            } else {
+                val start = if (selected.isEmpty()) 0 else if (proposed >= 0 && resource.text.startsWith(selected, proposed)) proposed
+                    else resource.text.indexOf(selected).takeIf { it >= 0 && resource.text.indexOf(selected, it + 1) < 0 }
+                        ?: error("选区无法唯一对应原文，请改用搜索编辑或章节编辑")
+                from = start
+                until = if (selected.isEmpty()) resource.text.length else start + selected.length
+            }
             require(until - from <= 100_000) { "此章过长，请搜索或选择较短段落编辑" }
-            val initialText = initialReplacement ?: resource.text.substring(from, until)
+            val initialText = editorText(initialReplacement ?: resource.text.substring(from, until))
             value = TextFieldValue(initialText, if (selected.isNotEmpty()) TextRange(0, initialText.length) else TextRange(0))
             recoverable = withContext(Dispatchers.IO) { store.load(book.id).filter { it.resourceHref == href }.maxByOrNull { it.createdAt } }
             ready = true
@@ -150,7 +170,7 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
                                     Triple(start, end, pending.replacementText.substring(start, nextEnd))
                                 }
                                 draftId = pending.id; from = range.first; until = range.second
-                                value = TextFieldValue(range.third); recoverable = null
+                                value = TextFieldValue(editorText(range.third)); recoverable = null
                             } catch (failure: Exception) {
                                 if (failure is CancellationException) throw failure
                                 error = failure.message ?: "草稿恢复失败，原稿保留"
@@ -169,9 +189,9 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
                     shape = RoundedCornerShape(14.dp), maxLines = 8)
                 else if (error == null) CircularProgressIndicator()
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { original?.let { value = TextFieldValue(it.substring(from, until)) } }, enabled = ready && !saving && recoverable == null) { Text("还原") }
+                    TextButton(onClick = { original?.let { value = TextFieldValue(editorText(it.substring(from, until))) } }, enabled = ready && !saving && recoverable == null) { Text("还原") }
                     TextButton(onClick = ::closeKeepingDraft, enabled = !saving) { Text("返回") }
-                    Button(onClick = ::save, enabled = ready && !saving && recoverable == null && original?.let { value.text != it.substring(from, until) } == true) { Text("应用修改") }
+                    Button(onClick = ::save, enabled = ready && !saving && recoverable == null && original?.let { editorText(value.text) != editorText(it.substring(from, until)) } == true) { Text("应用修改") }
                 }
             }
         }
