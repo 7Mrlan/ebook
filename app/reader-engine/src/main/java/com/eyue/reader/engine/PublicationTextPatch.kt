@@ -13,7 +13,8 @@ object PublicationTextPatch {
 
     fun text(html: String): String = parseProjection(html, includeSourceMap = false).text
 
-    fun replace(html: String, expected: String, target: String, checkActive: () -> Unit = {}): String {
+    fun replace(html: String, expected: String, target: String, checkActive: () -> Unit = {},
+        selection: EditRange? = null): String {
         require(html.length <= MAX_RESOURCE_CHARS) { "此正文资源过大，请缩小编辑范围" }
         checkActive()
         val projection = parseProjection(html, includeSourceMap = true)
@@ -21,12 +22,12 @@ object PublicationTextPatch {
         if (expected == target) return html
         require(target.isNotBlank()) { "正文资源不能为空" }
 
-        val edits = changes(expected, target)
+        val edits = changes(expected, target, selection)
         if (edits.isEmpty()) return html
 
         val mapped = edits.map { edit ->
             checkActive()
-            val source = projection.sourceRange(edit.start, edit.end)
+            val source = projection.sourceRange(edit.start, edit.end, edit.appendToSelection)
             val insertion = edit.replacement.replace("&", "&amp;").replace("<", "&lt;")
                 .replace(">", "&gt;").replace("\n", "<br/>")
             SourceEdit(source.first, source.last, insertion)
@@ -43,7 +44,20 @@ object PublicationTextPatch {
     }
 
     /** Reused by record migration so disjoint edits do not swallow unchanged text between them. */
-    fun changes(expected: String, target: String): List<TextEdit> {
+    fun changes(expected: String, target: String, selection: EditRange? = null): List<TextEdit> {
+        // A saved range disambiguates an append even if the added text repeats the last glyph.
+        // Verify the entire prefix and suffix before treating the selected end as its owner.
+        if (selection != null && selection.start in expected.indices && selection.end in selection.start + 1..expected.length &&
+            target.length > expected.length) {
+            val end = selection.end
+            val suffixStart = end + target.length - expected.length
+            if (target.regionMatches(0, expected, 0, end) &&
+                target.regionMatches(suffixStart, expected, end, expected.length - end)) {
+                val appended = target.substring(end, suffixStart)
+                if (appended.length <= MAX_DIFF_DISTANCE && appended.none { it == '\r' || it == '\n' })
+                    return listOf(TextEdit(end, end, appended, appendToSelection = true))
+            }
+        }
         val oldBreaks = lineSeparators(expected).size
         val newBreaks = lineSeparators(target).size
         return when {
@@ -53,7 +67,8 @@ object PublicationTextPatch {
         }
     }
 
-    data class TextEdit(val start: Int, val end: Int, val replacement: String)
+    data class EditRange(val start: Int, val end: Int)
+    data class TextEdit(val start: Int, val end: Int, val replacement: String, internal val appendToSelection: Boolean = false)
     private data class SourceEdit(val start: Int, val end: Int, val value: String)
 
     private fun lineEdits(before: String, after: String): List<TextEdit> {
@@ -257,7 +272,7 @@ object PublicationTextPatch {
         val segments: List<Segment>,
         val base: Int
     ) {
-        fun sourceRange(start: Int, end: Int): IntRange {
+        fun sourceRange(start: Int, end: Int, appendToSelection: Boolean): IntRange {
             require(start in 0..text.length && end in start..text.length) { "文本修改范围无效" }
             val fromIndex = base + start
             val toIndex = base + end
@@ -265,10 +280,17 @@ object PublicationTextPatch {
             if (start == end) {
                 val left = if (start > 0) segmentFor(fromIndex - 1) else null
                 val right = if (start < text.length) segmentFor(fromIndex) else null
-                val segment = left ?: right
-                require(segment != null && (left == null || right == null || left.owner == right.owner)) {
-                    "插入位置跨越结构边界，拒绝猜测"
+                val before = text.getOrNull(start - 1)
+                val after = text.getOrNull(start)
+                val afterBreak = before == '\n' || before == '\r'
+                val beforeBreak = after == '\n' || after == '\r'
+                val segment = when {
+                    left == null || right == null || left.owner == right.owner -> left ?: right
+                    !afterBreak && (appendToSelection || beforeBreak) -> left
+                    afterBreak && !beforeBreak -> right
+                    else -> null
                 }
+                require(segment != null) { "插入位置跨越结构边界，拒绝猜测" }
                 val position = when (fromIndex) {
                     segment.start -> segment.sourceStart
                     segment.end -> segment.sourceEnd

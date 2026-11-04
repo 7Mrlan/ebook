@@ -20,7 +20,7 @@ object EpubTextEditor {
     private const val COPY_BUFFER_BYTES = 64 * 1024
 
     data class Resource(val href: String, val text: String)
-    data class Change(val expected: String, val target: String)
+    data class Change(val expected: String, val target: String, val selection: PublicationTextPatch.EditRange? = null)
 
     // Opening the reader's editor is a tap → dialog path, and the descent below (archive structure,
     // ZIP inflate, Jsoup parse of the whole chapter) dominated it. The source file is immutable while
@@ -118,7 +118,8 @@ object EpubTextEditor {
                         if (change != null) {
                             require(old.size < 0 || old.size <= MAX_RESOURCE_BYTES) { "正文资源过大：${change.first}" }
                             val original = zip.getInputStream(old).use { readBounded(it, checkActive) }
-                            val updated = PublicationTextPatch.replace(decode(original), change.second.expected, change.second.target, checkActive)
+                            val updated = PublicationTextPatch.replace(decode(original), change.second.expected, change.second.target,
+                                checkActive, change.second.selection)
                                 .let(::updateDeclaredEncoding)
                             val updatedBytes = updated.toByteArray(Charsets.UTF_8)
                             require(updatedBytes.size <= MAX_RESOURCE_BYTES) { "修改后的正文资源超过 4 MiB：${change.first}" }

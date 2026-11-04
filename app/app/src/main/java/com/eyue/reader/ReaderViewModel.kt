@@ -2047,8 +2047,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                 require(byHref.size == drafts.size) { "同一 EPUB 资源有多份草稿，请合并后再应用" }
                 val batchBytes = drafts.sumOf { utf8ByteCount(it.expectedText) + utf8ByteCount(it.replacementText) }
                 require(batchBytes <= MAX_PUBLICATION_BATCH_BYTES) { "本次正文修改超过 64 MiB 上限" }
-                val changesByHref = drafts.associate { it.resourceHref to
-                    com.eyue.reader.engine.EpubTextEditor.Change(it.expectedText, it.replacementText) }
+                val changesByHref = drafts.associate { draft ->
+                    val range = org.json.JSONObject(draft.anchorJson).optJSONObject("editorRange")?.let {
+                        com.eyue.reader.engine.PublicationTextPatch.EditRange(it.optInt("start", -1), it.optInt("end", -1))
+                    }
+                    draft.resourceHref to com.eyue.reader.engine.EpubTextEditor.Change(draft.expectedText, draft.replacementText, range)
+                }
                 val work = kotlinx.coroutines.currentCoroutineContext()
                 val (candidate, sha) = withContext(Dispatchers.IO) {
                     val source = prepareReaderSource(getApplication(), starting)
@@ -2067,7 +2071,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
                     candidate to hashFileSha256(candidate, work)
                 }
                 val prepared = drafts.associate { draft ->
-                    val changes = com.eyue.reader.engine.PublicationTextPatch.changes(draft.expectedText, draft.replacementText)
+                    val change = changesByHref.getValue(draft.resourceHref)
+                    val changes = com.eyue.reader.engine.PublicationTextPatch.changes(change.expected, change.target, change.selection)
                     draft.resourceHref to (draft to (changes to PublicationEditMigration.fingerprint(draft.replacementText)))
                 }
                 val capturedReaderAnchors = drafts.mapNotNull { draft ->
