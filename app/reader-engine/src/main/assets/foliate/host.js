@@ -914,6 +914,56 @@ function writePreviewGroup(group, lengths, text) {
   })
 }
 
+// Mirror the archive writer's paragraph merge. Preflight the full sibling span before
+// changing the live DOM, so a protected node never flashes or gets lost in a preview.
+function previewParagraphMerge(doc, renderer, range, groups, replacement) {
+  const first = range.startContainer, last = range.endContainer
+  const left = first.parentElement, right = last.parentElement
+  if (!left || !right || left === right || left.parentNode !== right.parentNode) return false
+  const attrs = [...left.attributes]
+  const compatible = node => node?.localName === 'p' && node.childNodes.length === 1 &&
+    node.firstChild.nodeType === Node.TEXT_NODE && !node.hasAttribute('id') && !node.hasAttribute('name') &&
+    node.attributes.length === attrs.length && attrs.every(attr => node.getAttribute(attr.name) === attr.value)
+  if (!compatible(left)) return false
+  const removed = []
+  for (let node = left.nextSibling; node; node = node.nextSibling) {
+    if (!compatible(node) && (node.nodeType !== Node.TEXT_NODE || node.nodeValue.trim())) return false
+    removed.push(node)
+    if (node === right) break
+  }
+  if (removed.at(-1) !== right) return false
+  const firstGroup = groups.find(group => group.nodes.length === 1 && group.nodes[0] === first)
+  const lastGroup = groups.find(group => group.nodes.length === 1 && group.nodes[0] === last)
+  if (!firstGroup || !lastGroup) return false
+  const remaining = []
+  const removedNodes = new Set(removed.flatMap(node => node.nodeType === Node.TEXT_NODE ? [node] : [node.firstChild]))
+  for (const group of groups) {
+    const count = group.nodes.filter(node => removedNodes.has(node)).length
+    if (count === 0) remaining.push(group)
+    else if (count !== group.nodes.length) return false
+  }
+  const source = firstGroup.source
+  const merged = source.slice(0, range.startOffset) + replacement + lastGroup.source.slice(range.endOffset)
+  const display = convertText(merged)
+  if (display.length !== merged.length) return false
+  const parent = left.parentNode
+  const after = right.nextSibling
+  liveTextPreview = () => {
+    for (const node of removed) parent.insertBefore(node, after)
+    firstGroup.source = source
+    first.nodeValue = convertText(source)
+    sourceTextByDocument.set(doc, groups)
+    commitDocumentText(prepareDocumentText(doc, dictionary))
+    renderer.flushLocation?.()
+  }
+  firstGroup.source = merged
+  first.nodeValue = display
+  removed.forEach(node => node.remove())
+  sourceTextByDocument.set(doc, remaining)
+  renderer.flushLocation?.()
+  return true
+}
+
 window.eread = {
   isIdle() {
     return !closed && !parked && !pendingOperation && !manualContact && performance.now() - lastManualMotion > 1200 && view.renderer?.canRetain === true
@@ -1031,24 +1081,30 @@ window.eread = {
     const doc = content?.doc
     if (!doc) return false
     const range = searchRange(doc, edit, true)
-    const node = range?.startContainer
-    if (!node || node !== range.endContainer || node.nodeType !== Node.TEXT_NODE) return false
-    let groups = sourceTextByDocument.get(doc)
-    if (!groups) groups = sourceTextGroups(doc)
+    if (!range || range.startContainer.nodeType !== Node.TEXT_NODE || range.endContainer.nodeType !== Node.TEXT_NODE) return false
+    const node = range.startContainer
+    const groups = sourceTextByDocument.get(doc) ?? sourceTextGroups(doc)
+    if (node !== range.endContainer)
+      return edit.mergeParagraphs === true && previewParagraphMerge(doc, renderer, range, groups, edit.replacement)
     const group = groups.find(item => item.nodes.includes(node))
     if (!group) return false
     const lengths = group.nodes.map(item => item.nodeValue.length)
     const index = group.nodes.indexOf(node)
     const prefix = lengths.slice(0, index).reduce((sum, length) => sum + length, 0)
     const from = prefix + range.startOffset, to = prefix + range.endOffset
-    if (group.source.slice(from, to) !== edit.highlight) return false
+    const selected = group.source.slice(from, to)
+    if (selected !== edit.highlight &&
+        (!edit.mergeParagraphs || selected.replace(/\r\n?/g, '\n') !== edit.highlight.replace(/\r\n?/g, '\n'))) return false
     const source = group.source
     const nextSource = source.slice(0, from) + edit.replacement + source.slice(to)
     const nextLengths = lengths.slice()
     nextLengths[index] += edit.replacement.length - (to - from)
     const display = convertText(nextSource)
     if (display.length !== nextSource.length) return false
-    liveTextPreview = { group, source, lengths }
+    liveTextPreview = () => {
+      group.source = source
+      writePreviewGroup(group, lengths, convertText(source))
+    }
     sourceTextByDocument.set(doc, groups)
     group.source = nextSource
     writePreviewGroup(group, nextLengths, display)
@@ -1057,10 +1113,9 @@ window.eread = {
 
   rollbackTextPreview() {
     if (!liveTextPreview) return
-    const { group, source, lengths } = liveTextPreview
+    const rollback = liveTextPreview
     liveTextPreview = null
-    group.source = source
-    writePreviewGroup(group, lengths, convertText(source))
+    rollback()
   },
 }
 

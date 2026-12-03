@@ -27,7 +27,7 @@ object PublicationTextPatch {
 
         val mapped = edits.map { edit ->
             checkActive()
-            val source = projection.sourceRange(edit.start, edit.end, edit.appendToSelection)
+            val source = projection.sourceRange(edit, html)
             val insertion = edit.replacement.replace("&", "&amp;").replace("<", "&lt;")
                 .replace(">", "&gt;").replace("\n", "<br/>")
             SourceEdit(source.first, source.last, insertion)
@@ -58,6 +58,18 @@ object PublicationTextPatch {
                     return listOf(TextEdit(end, end, appended, appendToSelection = true))
             }
         }
+        if (selection != null && selection.start in expected.indices &&
+            selection.end in selection.start + 1..expected.length) {
+            val targetEnd = target.length - (expected.length - selection.end)
+            if (targetEnd in selection.start..target.length &&
+                target.regionMatches(0, expected, 0, selection.start) &&
+                target.regionMatches(targetEnd, expected, selection.end, expected.length - selection.end)) {
+                val selected = expected.substring(selection.start, selection.end)
+                val replacement = target.substring(selection.start, targetEnd)
+                if (isParagraphMerge(selected, replacement))
+                    return listOf(TextEdit(selection.start, selection.end, replacement, mergeParagraphs = true))
+            }
+        }
         val oldBreaks = lineSeparators(expected).size
         val newBreaks = lineSeparators(target).size
         return when {
@@ -67,8 +79,12 @@ object PublicationTextPatch {
         }
     }
 
+    fun isParagraphMerge(selected: String, replacement: String): Boolean =
+        selected.any { it == '\r' || it == '\n' } && replacement.none { it == '\r' || it == '\n' }
+
     data class EditRange(val start: Int, val end: Int)
-    data class TextEdit(val start: Int, val end: Int, val replacement: String, internal val appendToSelection: Boolean = false)
+    data class TextEdit(val start: Int, val end: Int, val replacement: String,
+        internal val appendToSelection: Boolean = false, internal val mergeParagraphs: Boolean = false)
     private data class SourceEdit(val start: Int, val end: Int, val value: String)
 
     private fun lineEdits(before: String, after: String): List<TextEdit> {
@@ -272,7 +288,9 @@ object PublicationTextPatch {
         val segments: List<Segment>,
         val base: Int
     ) {
-        fun sourceRange(start: Int, end: Int, appendToSelection: Boolean): IntRange {
+        fun sourceRange(edit: TextEdit, html: String): IntRange {
+            val start = edit.start
+            val end = edit.end
             require(start in 0..text.length && end in start..text.length) { "文本修改范围无效" }
             val fromIndex = base + start
             val toIndex = base + end
@@ -286,7 +304,7 @@ object PublicationTextPatch {
                 val beforeBreak = after == '\n' || after == '\r'
                 val segment = when {
                     left == null || right == null || left.owner == right.owner -> left ?: right
-                    !afterBreak && (appendToSelection || beforeBreak) -> left
+                    !afterBreak && (edit.appendToSelection || beforeBreak) -> left
                     afterBreak && !beforeBreak -> right
                     else -> null
                 }
@@ -300,14 +318,51 @@ object PublicationTextPatch {
                 return position..position
             }
 
-            val segment = segmentFor(fromIndex)
-            require(toIndex <= segment.end) {
-                "修改范围跨越多个文本节点或结构边界，请按段落分别编辑"
+            val first = segmentFor(fromIndex)
+            val last = segmentFor(toIndex - 1)
+            if (first !== last) {
+                require(edit.mergeParagraphs && canMergeParagraphs(first.node, last.node, html)) {
+                    "选区包含不同样式、插图或特殊结构，请分段编辑"
+                }
             }
-            val from = if (fromIndex == segment.start) segment.sourceStart else sourcePositions[fromIndex]
-            val until = if (toIndex == segment.end) segment.sourceEnd else sourcePositions[toIndex]
+            val from = if (fromIndex == first.start) first.sourceStart else sourcePositions[fromIndex]
+            val until = if (toIndex == last.end) last.sourceEnd else sourcePositions[toIndex]
             require(from >= 0 && until >= from) { "文本范围切开了 Unicode 字符或实体，拒绝猜测源码范围" }
             return from..until
+        }
+
+        // Remove only paragraph wrappers that the selection fully crosses. Preserve the
+        // first opening tag, last closing tag, and unselected text at both endpoints.
+        private fun canMergeParagraphs(first: TextNode?, last: TextNode?, html: String): Boolean {
+            val left = first?.parent() as? Element ?: return false
+            val right = last?.parent() as? Element ?: return false
+            if (left === right || left.parent() !== right.parent()) return false
+            fun compatible(node: Element): Boolean {
+                if (node.normalName() != "p" || node.childNodeSize() != 1 || node.hasAttr("id") ||
+                    node.hasAttr("name") || node.attributes() != left.attributes()) return false
+                val text = node.childNode(0) as? TextNode ?: return false
+                val open = node.sourceRange()
+                val close = node.endSourceRange()
+                val range = text.sourceRange()
+                return open.isTracked && close.isTracked && range.isTracked &&
+                    open.end().pos() == range.start().pos() && range.end().pos() == close.start().pos()
+            }
+            if (!compatible(left)) return false
+            var afterPrevious = left.endSourceRange().end().pos()
+            var node = left.nextSibling()
+            while (node != null) {
+                if (node is Element && compatible(node)) {
+                    val before = node.sourceRange().start().pos()
+                    // The projected DOM excludes scripts and styles. Check the original bytes
+                    // as well so ignored markup between these paragraphs cannot be removed.
+                    if (before !in afterPrevious..html.length ||
+                        html.substring(afterPrevious, before).any { !it.isWhitespace() }) return false
+                    if (node === right) return true
+                    afterPrevious = node.endSourceRange().end().pos()
+                } else if (node !is TextNode || node.wholeText.any { !it.isWhitespace() }) return false
+                node = node.nextSibling()
+            }
+            return false
         }
 
         private fun segmentFor(charIndex: Int): Segment {
@@ -326,7 +381,8 @@ object PublicationTextPatch {
         }
     }
 
-    private data class Segment(val start: Int, var end: Int, val sourceStart: Int, var sourceEnd: Int, val owner: Int)
+    private data class Segment(val start: Int, var end: Int, val sourceStart: Int, var sourceEnd: Int,
+        val owner: Int, val node: TextNode?)
 
     private fun parseProjection(html: String, includeSourceMap: Boolean): Projection {
         val parser = Parser.htmlParser().setTrackPosition(includeSourceMap)
@@ -352,7 +408,7 @@ object PublicationTextPatch {
             }
         }
 
-        fun appendMapped(value: String, sourceStart: Int, sourceEnd: Int, owner: Int) {
+        fun appendMapped(value: String, sourceStart: Int, sourceEnd: Int, owner: Int, node: TextNode? = null) {
             require(sourceStart in 0..html.length && sourceEnd in sourceStart..html.length) { "正文资源位置无法映射" }
             require(output.length + value.length <= html.length) { "正文资源投影过大，无法安全映射" }
             val offset = output.length
@@ -366,7 +422,7 @@ object PublicationTextPatch {
                 previous.end = output.length
                 previous.sourceEnd = sourceEnd
             } else {
-                segments += Segment(offset, output.length, sourceStart, sourceEnd, owner)
+                segments += Segment(offset, output.length, sourceStart, sourceEnd, owner, node)
             }
         }
 
@@ -395,14 +451,14 @@ object PublicationTextPatch {
                         val entity = entityEnd?.let { html.substring(rawOffset, it + 1) }
                         val decodedEntity = entity?.let { Parser.unescapeEntities(it, false) }
                         if (entity != null && decodedEntity != entity) {
-                            appendMapped(decodedEntity.orEmpty(), rawOffset, entityEnd + 1, owner)
+                            appendMapped(decodedEntity.orEmpty(), rawOffset, entityEnd + 1, owner, node)
                             decodedNode.append(decodedEntity)
                             rawOffset = entityEnd + 1
                         } else {
                             val codePoint = html.codePointAt(rawOffset)
                             val width = Character.charCount(codePoint)
                             val literal = String(Character.toChars(codePoint))
-                            appendMapped(literal, rawOffset, rawOffset + width, owner)
+                            appendMapped(literal, rawOffset, rawOffset + width, owner, node)
                             decodedNode.append(literal)
                             rawOffset += width
                         }

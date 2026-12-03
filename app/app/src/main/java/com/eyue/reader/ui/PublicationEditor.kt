@@ -84,8 +84,10 @@ internal fun PublicationEditor(currentBook: Book, anchor: ReaderAnchor.Publicati
             val preview = if (end - start in 1..1024 && replacement.length <= 2048) {
                 withContext(Dispatchers.Default) {
                     val fingerprint = PublicationEditMigration.fingerprint(source)
-                    ReaderTextPreview(href, source.substring(start, end), replacement, fingerprint.prefix[start],
-                        fingerprint.length, fingerprint.hash, fingerprint.hash2)
+                    val selected = source.substring(start, end)
+                    ReaderTextPreview(href, selected, replacement, fingerprint.prefix[start],
+                        fingerprint.length, fingerprint.hash, fingerprint.hash2,
+                        mergeParagraphs = PublicationTextPatch.isParagraphMerge(selected, replacement))
                 }
             } else null
             onSave(draftId, preview)

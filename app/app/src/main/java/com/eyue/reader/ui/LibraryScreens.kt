@@ -2,9 +2,11 @@ package com.eyue.reader.ui
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Canvas
@@ -45,10 +47,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,7 +106,7 @@ import java.util.Locale
             BookCover(book, Modifier.width(72.dp).height(108.dp).graphicsLayer { scaleX = scale; scaleY = scale }
                 .clickable(interactionSource = interaction, indication = null, enabled = !book.cloudOnly) { onOpen() },
                 onCloud, cloudBusy, cloudInProgress, cloudTaskLabel, cloudFraction,
-                onCancelCloud, cloudCanCancel, cloudDirty)
+                onCancelCloud, cloudCanCancel, cloudDirty, registerSlot = true)
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
                 Text(if (book.cloudOnly) "云端待下载" else if (resume) "上次读到这里" else "从这里开始",
                     fontSize = 12.sp, color = Muted, maxLines = 1)
@@ -150,7 +155,7 @@ import java.util.Locale
     Row(Modifier.fillMaxWidth().combinedClickable(enabled = !book.cloudOnly, onClick = onOpen, onLongClick = onLongClick)
         .testTag("shelf_list_row_${book.id}")) {
         BookCover(book, Modifier.width(56.dp).height(78.dp), null, cloudInProgress, cloudInProgress,
-            cloudTaskLabel, cloudFraction, onCancelCloud, cloudCanCancel, cloudDirty)
+            cloudTaskLabel, cloudFraction, onCancelCloud, cloudCanCancel, cloudDirty, registerSlot = true)
         Column(Modifier.weight(1f).height(78.dp).padding(start = 14.dp)) {
             Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 21.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -189,6 +194,75 @@ import java.util.Locale
             val cx = fw.coerceIn(knob, size.width - knob)
             drawCircle(surface, knob, Offset(cx, y + r))
             drawCircle(olive, knob, Offset(cx, y + r), style = Stroke(2.dp.toPx()))
+        }
+    }
+}
+
+/**
+ * 书架单个书籍格：既承载宫格（3 列）也承载列表（1 列）两种形式的同一本书。
+ * 两分支共用稳定 key（book.id），grid↔list 切换时 FLIP 只做新位移与进出场动画。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun GridBook(
+    book: Book, grid: Boolean, selectingBackup: Boolean, backupSelection: Set<String>,
+    selectBackup: (Book) -> Unit, onOpen: (Book) -> Unit, onLongClick: () -> Unit,
+    cloudProgress: CloudTransferProgress?, onCancelCloud: ((Book) -> Unit)?, cloudDirty: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (grid) {
+        Column(modifier.testTag("shelf_grid_cell_${book.id}")) {
+            Box {
+                // 封面不再挂 ⋯ 与上传钮：单击阅读，长按弹操作面板。
+                BookCover(book, Modifier.fillMaxWidth().aspectRatio(.80f)
+                    .combinedClickable(enabled = selectingBackup || !book.cloudOnly,
+                        onClick = { if (selectingBackup) selectBackup(book) else onOpen(book) },
+                        onLongClick = { if (!selectingBackup) onLongClick() }),
+                    null, cloudProgress != null, cloudProgress != null, cloudProgress?.stage.orEmpty(),
+                    cloudProgress?.fraction, onCancelCloud?.let { { it(book) } },
+                    cloudProgress?.cancellable == true, cloudDirty, registerSlot = true)
+                if (selectingBackup) {
+                    val picked = book.id in backupSelection
+                    Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp)
+                        .background(if (picked) Olive else MaterialTheme.colorScheme.surface, CircleShape)
+                        .border(1.dp, if (picked) Olive else MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                        .clickable { selectBackup(book) }.testTag("backup_select_${book.id}"),
+                        contentAlignment = Alignment.Center) {
+                        if (picked) Icon(Icons.Outlined.Check, "已选择《${book.title}》", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                    }
+                } else if (book.isDemo) Surface(Modifier.align(Alignment.TopStart).padding(6.dp), shape = appShape(5.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = .9f)) {
+                    Text("示例", fontSize = 9.sp, color = Olive, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                }
+            }
+            Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, lineHeight = 19.sp,
+                modifier = Modifier.padding(top = 8.dp).testTag("shelf_book_title_${book.id}")
+                    .combinedClickable(enabled = selectingBackup || !book.cloudOnly,
+                        onClick = { if (selectingBackup) selectBackup(book) else onOpen(book) },
+                        onLongClick = { if (!selectingBackup) onLongClick() }))
+            if (book.author.isNotEmpty()) Text(book.author, fontSize = 11.sp, color = Muted,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
+                Text("${(book.progress * 100).toInt()}%", fontSize = 10.5.sp, color = Olive, fontWeight = FontWeight.Medium)
+                Text(chapterLabel(book), fontSize = 10.5.sp, color = Muted, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
+            }
+        }
+    } else {
+        Column(modifier.testTag("shelf_list_cell_${book.id}")) {
+            if (selectingBackup) Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(book.id in backupSelection, { selectBackup(book) },
+                    modifier = Modifier.testTag("backup_select_${book.id}"))
+                Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            // 与宫格一致：单击阅读，长按弹操作面板；封面不再挂上传钮，行尾不再挂 ⋯。
+            ShelfListRow(book,
+                onOpen = { if (selectingBackup) selectBackup(book) else onOpen(book) },
+                onLongClick = { if (!selectingBackup) onLongClick() },
+                cloudInProgress = cloudProgress != null, cloudTaskLabel = cloudProgress?.stage.orEmpty(),
+                cloudFraction = cloudProgress?.fraction, onCancelCloud = onCancelCloud?.let { { it(book) } },
+                cloudCanCancel = cloudProgress?.cancellable == true, cloudDirty = cloudDirty)
+            ListDivider(Modifier.padding(top = 12.dp, start = 86.dp))
         }
     }
 }
@@ -329,83 +403,44 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 }
             }
         }
-        if (displayed.isEmpty() && pendingImports.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                if (books.isEmpty()) EmptyLibrary(onImport)
-                else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Outlined.SearchOff, null, Modifier.size(34.dp), tint = Muted)
-                    Text("暂时没有匹配的书", color = Muted, modifier = Modifier.padding(top = 12.dp))
-                }
-            }
-        } else if (grid) {
-            LazyVerticalGrid(GridCells.Fixed(3), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                items(pendingImports, key = { "import-${it.id}" }) { PendingShelfBook(it, grid = true) }
-                items(displayed, key = { it.id }) { book ->
-                    val pending = transfer(book)
-                    Column {
-                        Box {
-                            // 封面不再挂 ⋯ 与上传钮：单击阅读，长按弹操作面板。
-                            BookCover(book, Modifier.fillMaxWidth().aspectRatio(.80f)
-                                .combinedClickable(enabled = selectingBackup || !book.cloudOnly,
-                                    onClick = { if (selectingBackup) selectBackup(book) else onOpen(book) },
-                                    onLongClick = { if (!selectingBackup) sheetBook = book }),
-                                null, pending != null, pending != null, pending?.stage.orEmpty(), pending?.fraction,
-                                onCancelCloud?.let { { it(book) } }, pending?.cancellable == true, book.id in cloudDirtyBookIds)
-                            if (selectingBackup) {
-                                val picked = book.id in backupSelection
-                                Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp)
-                                    .background(if (picked) Olive else MaterialTheme.colorScheme.surface, CircleShape)
-                                    .border(1.dp, if (picked) Olive else MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                                    .clickable { selectBackup(book) }.testTag("backup_select_${book.id}"),
-                                    contentAlignment = Alignment.Center) {
-                                    if (picked) Icon(Icons.Outlined.Check, "已选择《${book.title}》", Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimary)
-                                }
-                            } else if (book.isDemo) Surface(Modifier.align(Alignment.TopStart).padding(6.dp), shape = appShape(5.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = .9f)) {
-                                Text("示例", fontSize = 9.sp, color = Olive, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
-                            }
-                        }
-                        Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis, lineHeight = 19.sp,
-                            modifier = Modifier.padding(top = 8.dp).testTag("shelf_book_title_${book.id}")
-                                .combinedClickable(enabled = selectingBackup || !book.cloudOnly,
-                                    onClick = { if (selectingBackup) selectBackup(book) else onOpen(book) },
-                                    onLongClick = { if (!selectingBackup) sheetBook = book }))
-                        if (book.author.isNotEmpty()) Text(book.author, fontSize = 11.sp, color = Muted,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
-                            Text("${(book.progress * 100).toInt()}%", fontSize = 10.5.sp, color = Olive, fontWeight = FontWeight.Medium)
-                            Text(chapterLabel(book), fontSize = 10.5.sp, color = Muted, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
-                        }
+        // 过滤过渡（spec 模式 d）：空态↔结果态用 Crossfade 交叉过渡，结果集内条目用快 tween
+        // 进出场。改用 itemFade（220ms ease-in-out）替代 animateItem 默认 Spring——快速连续输入
+        // 时 Spring 尾巴会让每条新格各自弹簧抖动、逐格"跳动"逼近，正是"输入卡 animateItem"的来源。
+        // 位移重排仍走 MotionTokens.reflow（420ms ease-in-out）。
+        val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+        Crossfade(targetState = displayed.isEmpty() && pendingImports.isEmpty(),
+            animationSpec = if (motion) tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseInOut) else snap(),
+            label = "shelf_search_filter") { empty ->
+            // 两个分支各自声明；结果分支始终是新列表，交叉期内旧列表会淡出、新列表淡入。
+            if (empty) {
+                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    if (books.isEmpty()) EmptyLibrary(onImport)
+                    else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.SearchOff, null, Modifier.size(34.dp), tint = Muted)
+                        Text("暂时没有匹配的书", color = Muted, modifier = Modifier.padding(top = 12.dp))
                     }
                 }
-            }
-        } else {
-            LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
-                itemsIndexed(pendingImports, key = { _, item -> "import-${item.id}" }) { index, item ->
-                    PendingShelfBook(item, grid = false)
-                    if (index < pendingImports.size - 1 || displayed.isNotEmpty()) ListDivider(Modifier.padding(top = 12.dp))
-                }
-                itemsIndexed(displayed, key = { _, book -> book.id }) { index, book ->
-                    Column {
-                        if (selectingBackup) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(book.id in backupSelection, { selectBackup(book) },
-                                modifier = Modifier.testTag("backup_select_${book.id}"))
-                            Text(book.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        // 与宫格一致：单击阅读，长按弹操作面板；封面不再挂上传钮，行尾不再挂 ⋯。
-                        ShelfListRow(book,
-                            onOpen = { if (selectingBackup) selectBackup(book) else onOpen(book) },
-                            onLongClick = { if (!selectingBackup) sheetBook = book },
-                            cloudInProgress = transfer(book) != null, cloudTaskLabel = transfer(book)?.stage.orEmpty(),
-                            cloudFraction = transfer(book)?.fraction,
-                            onCancelCloud = onCancelCloud?.let { { it(book) } }, cloudCanCancel = transfer(book)?.cancellable == true,
-                            cloudDirty = book.id in cloudDirtyBookIds)
-                        if (index < displayed.size - 1 || pendingImports.isNotEmpty())
-                            ListDivider(Modifier.padding(start = 86.dp, top = 14.dp))
-                        else Modifier.padding(bottom = 4.dp)
+            } else {
+                // 统一宫格承载网格与列表两种布局：切 3 列 ↔ 1 列。两个方向都按 book.id 提供稳定
+                // key，toggle 时 Compose 靠 key 找到同一 item，animateItem 的重排（FLIP）与进出场
+                // 只对新位移/出现/消失做动画，不触发尺寸动画。
+                val columns = if (grid) 3 else 1
+                LazyVerticalGrid(GridCells.Fixed(columns),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (grid) 18.dp else 0.dp)) {
+                    items(pendingImports, key = { "import-${it.id}" }) {
+                        PendingShelfBook(it, modifier = Modifier.animateItem(
+                            fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                            fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                            placementSpec = if (motion) MotionTokens.reflow else snap()), grid = grid)
+                    }
+                    items(displayed, key = { it.id }) { book ->
+                        GridBook(book, grid, selectingBackup, backupSelection, ::selectBackup, onOpen, { sheetBook = book },
+                            transfer(book), onCancelCloud, book.id in cloudDirtyBookIds, modifier = Modifier.animateItem(
+                                fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                                fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                                placementSpec = if (motion) MotionTokens.reflow else snap()))
                     }
                 }
             }
@@ -642,7 +677,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
         })
 }
 
-@Composable private fun PendingShelfBook(pending: PendingImport, grid: Boolean) {
+@Composable private fun PendingShelfBook(pending: PendingImport, grid: Boolean, modifier: Modifier = Modifier) {
     val fraction = pending.progress?.fraction?.coerceIn(0f, 1f)
     val stage = if (pending.queued) "等待导入" else pending.progress?.stage ?: "准备导入"
     val cover: @Composable () -> Unit = {
@@ -714,7 +749,8 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
 /** 无封面时的几何封面配色（底色 / 山色 / 天体色），按书名稳定选取。 */
 @Composable fun BookCover(book: Book, modifier: Modifier = Modifier, onCloud: (() -> Unit)? = null,
     cloudBusy: Boolean = false, cloudInProgress: Boolean = false, cloudTaskLabel: String = "", cloudFraction: Float? = null,
-    onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false) {
+    onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false,
+    registerSlot: Boolean = false) {
     val suppliedCache = LocalBookCoverCache.current
     val cache = suppliedCache ?: remember { BookCoverBitmapCache() }
     val identity = remember(book.coverPath, book.cloudOnly, book.contentVersion, book.cloudBackupAt) {
@@ -732,7 +768,13 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
     val base = Color(paper)
     val inkColor = Color(ink)
     val coverShape = appShape(8.dp)
-    Box(modifier.appPanel(coverShape, base).clip(coverShape)) {
+    // 开书封面延续：把书架表面封面的窗口矩形登记进插槽表，点击瞬间 openFromLibrary 同步读取。
+    // 懒列表只组合可见格子，此回调会随滚动/布局持续更新，因此读到的一定是画面上的真实位置。
+    // 只 registerSlot=true 的书架表面封面参与登记：长按操作面板、导入弹窗、阅读页等同 id 的
+    // 封面是覆盖层，若也写入会把表里正确的书架位置覆盖成覆盖层位置，开书飞行将从错误起点飞出。
+    val slotTracker = LocalBookCoverSlot.current
+    Box(modifier.appPanel(coverShape, base).clip(coverShape).then(if (slotTracker != null && registerSlot)
+        Modifier.onGloballyPositioned { c -> slotTracker.put(book.id, c.boundsInWindow()) } else Modifier)) {
         if (bitmap != null) Image(bitmap!!.asImageBitmap(), "《${book.title}》封面", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {
@@ -826,24 +868,29 @@ private data class SheetAction(val icon: ImageVector, val title: String, val val
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         modifier = Modifier.testTag("book_action_sheet")) {
         Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.Top) {
-                BookCover(book, Modifier.width(52.dp).height(72.dp))
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(book.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                    Text(book.author.ifBlank { book.format.name }, fontSize = 12.sp, color = Muted,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                    Text("${chapterLabel(book)} · ${(book.progress * 100).toInt()}%", fontSize = 11.5.sp,
-                        color = Olive, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 6.dp))
+            // 级联（spec f）：头部 → 快捷操作 → 存储区 → 危险区，依次淡入上移，行序号稳定。
+            StaggeredReveal(order = 0) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.Top) {
+                    BookCover(book, Modifier.width(52.dp).height(72.dp))
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(book.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(book.author.ifBlank { book.format.name }, fontSize = 12.sp, color = Muted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        Text("${chapterLabel(book)} · ${(book.progress * 100).toInt()}%", fontSize = 11.5.sp,
+                            color = Olive, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
             }
             HorizontalDivider(Modifier.padding(top = 14.dp), color = Line)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp)) {
-                SheetQuick(Icons.Outlined.Info, "书籍信息", SheetSky, Modifier.weight(1f), onDetails)
-                SheetQuick(Icons.Outlined.FolderOpen, "移动分组", SheetAmber, Modifier.weight(1f), onMove)
-                onSpeech?.let { SheetQuick(Icons.Outlined.GraphicEq, "AI 语音", SheetMint, Modifier.weight(1f), it) }
-                onRoles?.let { SheetQuick(Icons.Outlined.Mic, "角色音色", SheetViolet, Modifier.weight(1f), it) }
+            StaggeredReveal(order = 1) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 12.dp)) {
+                    SheetQuick(Icons.Outlined.Info, "书籍信息", SheetSky, Modifier.weight(1f), onDetails)
+                    SheetQuick(Icons.Outlined.FolderOpen, "移动分组", SheetAmber, Modifier.weight(1f), onMove)
+                    onSpeech?.let { SheetQuick(Icons.Outlined.GraphicEq, "AI 语音", SheetMint, Modifier.weight(1f), it) }
+                    onRoles?.let { SheetQuick(Icons.Outlined.Mic, "角色音色", SheetViolet, Modifier.weight(1f), it) }
+                }
             }
             HorizontalDivider(color = Line)
 
@@ -856,23 +903,27 @@ private data class SheetAction(val icon: ImageVector, val title: String, val val
                 onClearCache?.let { add(SheetAction(Icons.Outlined.AutoAwesome, "清理 AI 语音缓存", "", it)) }
             }
             if (rows.isNotEmpty()) {
-                Text("存储与云端", fontSize = 11.5.sp, color = Muted,
-                    modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 8.dp))
-                Column(Modifier.padding(horizontal = 16.dp).clip(appShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)) {
-                    rows.forEachIndexed { i, action ->
-                        if (i > 0) HorizontalDivider(Modifier.padding(start = 52.dp, end = 14.dp), color = Line)
-                        SheetRow(action)
+                StaggeredReveal(order = 2) {
+                    Text("存储与云端", fontSize = 11.5.sp, color = Muted,
+                        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 8.dp))
+                    Column(Modifier.padding(horizontal = 16.dp).clip(appShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+                        rows.forEachIndexed { i, action ->
+                            if (i > 0) HorizontalDivider(Modifier.padding(start = 52.dp, end = 14.dp), color = Line)
+                            SheetRow(action)
+                        }
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
-                .clip(appShape(14.dp)).background(Color(0xFFFFF2F0)).clickable(onClick = onDelete)
-                .padding(horizontal = 14.dp, vertical = 15.dp).testTag("sheet_remove_book"),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(20.dp), tint = SheetDanger)
-                Text("移出书架", color = SheetDanger, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(start = 12.dp))
+            StaggeredReveal(order = 3) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
+                    .clip(appShape(14.dp)).background(Color(0xFFFFF2F0)).clickable(onClick = onDelete)
+                    .padding(horizontal = 14.dp, vertical = 15.dp).testTag("sheet_remove_book"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(20.dp), tint = SheetDanger)
+                    Text("移出书架", color = SheetDanger, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 12.dp))
+                }
             }
         }
     }

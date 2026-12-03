@@ -10,6 +10,7 @@ import android.content.ContextWrapper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -91,6 +92,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         LaunchedEffect(tab, vm.mode, vm.activeBookId) { appearanceMotion.finishForInteraction() }
         val tabStates = rememberSaveableStateHolder()
         val coverCache = remember { BookCoverBitmapCache() }
+        val coverSlotTracker = remember { BookCoverSlotTracker() }
         var query by rememberSaveable { mutableStateOf("") }
         var showImport by remember { mutableStateOf(false) }
         var showNotes by remember { mutableStateOf(false) }
@@ -179,7 +181,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
         var recentOpenId by remember { mutableStateOf<String?>(null) }
         var libraryOpenGeneration by remember { mutableIntStateOf(0) }
+        // 开书封面延续：在点击边界捕获起点矩形，随 book 非空组成覆盖层；内容真正就绪前不淡出。
+        var coverFly by remember { mutableStateOf<BookCoverFly?>(null) }
         val book = vm.activeReaderBook
+        var presentedSignal by remember(book?.id) { mutableStateOf(false) }
         var readinessGeneration by remember(book?.id) { mutableIntStateOf(libraryOpenGeneration) }
         // TXT and an explicitly selected recent publication prepare under the live library.
         // Capture recency at the click boundary: vm.open updates lastReadAt for every book.
@@ -189,14 +194,21 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         fun openFromLibrary(target: Book) {
             if (target.cloudOnly) { vm.open(target); return }
             libraryOpenGeneration++
+            presentedSignal = false
             if (vm.activeBookId == target.id) {
                 // A second tap can arrive while the ready reader is still under its library frame.
                 // Renew the presentation acknowledgement without reopening or stranding that session.
                 readinessGeneration = libraryOpenGeneration
+                coverFly = null
                 return
             }
             val recent = state.books.filter { it.mode == target.mode && it.lastReadAt > 0 }.maxByOrNull { it.lastReadAt }
             recentOpenId = target.id.takeIf { it == recent?.id && target.format in setOf(BookFormat.EPUB, BookFormat.MOBI) }
+            // 非最近书才做开书封面延续：recent 与 TXT 保持零动画交接（recent-open 契约）。起点在点击边界同步读取，
+            // 懒列表此刻的位置一定是最新的；readinessGeneration 在 openFromLibrary continue 的路径之外续期。
+            val slot = if (target.format in setOf(BookFormat.EPUB, BookFormat.MOBI) && target.id != recentOpenId && motionEnabled)
+                coverSlotTracker.slot(target.id) else null
+            coverFly = slot?.let { BookCoverFly(target.id, it) }
             vm.open(target)
         }
         val view = LocalView.current
@@ -235,6 +247,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 }
             }
         }
+        // 封面飞行只属于那一次点击：书发生变化或回到书架即清除，避免旧矩形驱动新覆盖层。
+        LaunchedEffect(book?.id) {
+            if (coverFly?.bookId != book?.id) coverFly = null
+        }
         if (book != null) {
             var showSpeechSettings by remember(book.id) { mutableStateOf(false) }
             var resumeSearch by remember(book.id) { mutableStateOf<ReaderSearchDraft?>(null) }
@@ -254,7 +270,12 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                     {
                         val active = vm.activeReaderBook
                         if (libraryOpenGeneration == expectedReadiness && active?.id == book.id &&
-                            active.contentVersion == book.contentVersion) nativePageReady = true
+                            active.contentVersion == book.contentVersion) {
+                            nativePageReady = true
+                            // 封面飞行需要内容已通过同样的 generation/version 校验后才淡出，
+                            // 否则会让加载骨架提前显形。与 nativePageReady 同源、同条件。
+                            presentedSignal = true
+                        }
                     }
                 }
                 ReaderScreen(book, settings, vm.readerAnnotations(book.id),
@@ -309,6 +330,12 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 SnackbarHost(snack, Modifier.navigationBarsPadding().padding(12.dp))
             }
+            // 开书封面延续覆盖层：最后合成、盖在阅读页上，但坐标与书架插槽都在 window 系（根 Box 全屏），
+            // 起点矩形可直接使用。release 由校验过的 contentReady 翻转，淡出后经 onFinished 卸下自身。
+            coverFly?.takeIf { it.bookId == book.id }?.let { fly ->
+                // 残影必须使用与书架同一份缓存：同 book 命中同一 identity，用已解码的位图而非重新 IO。
+                BookCoverContinuation(book, fly.start, presentedSignal, { coverFly = null }, coverCache)
+            }
         }
         if (book == null || !nativePageReady) {
             Scaffold(containerColor = Paper, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
@@ -324,43 +351,60 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         if (vm.loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Olive) }
                         } else {
-                            val pending = vm.pendingImport?.takeIf { it.mode == vm.mode }
                             val books = state.books.filter { it.mode == vm.mode }
-                            // Keep only the selected tab composed: hidden pages must not keep dialogs,
-                            // cache scans, or other effects alive. Save stable navigation/list state separately.
-                            val tabKey = if (tab == 2) "settings" else "$tab:${vm.mode.name}"
+                            // 保持"当前选中的 tab 才保持组合"的既有不变量：隐藏页面不得持有弹窗、
+                            // 缓存扫描或其他副作用。持久化的导航/列表状态单独保存。
+                            // tab 1（书架）外层 key 不带模式：模式切换的动画由下方 Crossfade 负责。
+                            // 若外层 key 含模式，SaveableStateProvider 会重建整个书架子树，Crossfade
+                            // 首帧 target==current 永不播放（详见 branch 内注释）。
+                            val tabKey = if (tab == 2) "settings" else if (tab == 1) "library" else "$tab:${vm.mode.name}"
                             tabStates.SaveableStateProvider(tabKey) {
-                                CompositionLocalProvider(LocalBookCoverCache provides coverCache) {
+                                CompositionLocalProvider(LocalBookCoverCache provides coverCache, LocalBookCoverSlot provides coverSlotTracker) {
                                     when (tab) {
                                         0 -> ReadingHome(books, state.readingSeconds, ::openFromLibrary, { tab = 1 }, { showImport = true },
                                             onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
                                             cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
                                             onCancelCloud = vm::cancelCloudUpload, cloudCanCancel = vm.cloudUploadCancellable,
                                             cloudTransfers = vm.cloudTransfers, cloudDirtyBookIds = vm.cloudDirtyBookIds)
-                                        1 -> key(vm.mode) {
-                                            Bookshelf(books, query, { query = it }, ::openFromLibrary, vm::deleteBook, { showImport = true },
-                                                state.groups.filter { it.mode == vm.mode }, vm::createGroup, vm::renameGroup,
-                                                vm::deleteGroup, vm::moveBookToGroup, pending = pending,
-                                                onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
-                                                cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
-                                                onCancelCloud = vm::cancelCloudUpload, onDeleteCloud = { target -> cloudTask { vm.deleteCloudBook(target) } },
-                                                cloudCanCancel = vm.cloudUploadCancellable, onClearAiSpeechCache = vm::clearAiSpeechCache, onCloudBatch = { books ->
-                                                    if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" } else cloudTask { vm.transferCloudBooks(books) }
-                                                }, onRestoreCloudBookInfo = {
-                                                    if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" }
-                                                    else cloudTask { vm.restoreCloudBookInfo() }
-                                                }, onGenerateSpeech = { id -> generateSpeech { vm.generateAiSpeech(id) } },
-                                                onVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
-                                                onRemoveWithCloud = { target, cloud ->
-                                                    if (cloud) cloudTask { vm.removeBook(target, true) } else vm.removeBook(target, false)
-                                                }, onClearSpeechWithCloud = { book, _ -> vm.clearAiSpeechCache(book) },
-                                                cloudConfigured = vm.cloudConfigured, meteredNetwork = vm.meteredNetwork,
-                                                speechCacheRevision = vm.aiSpeechCacheRevision, cloudTransfers = vm.cloudTransfers,
-                                                cloudDirtyBookIds = vm.cloudDirtyBookIds, pendingImports = vm.pendingImports.filter { it.mode == vm.mode },
-                                                onRemoveBatch = { selected, cloud ->
-                                                    if (cloud && selected.any { it.cloudEnabled || it.cloudOnly }) cloudTask { vm.removeBooks(selected, true) }
-                                                    else vm.removeBooks(selected, cloud)
-                                                })
+                                        1 -> Crossfade(targetState = vm.mode,
+                                            animationSpec = reducedOr(MotionTokens.pill, LocalAppMotionEnabled.current && !LocalAppEinkMode.current),
+                                            label = "library_mode_crossfade") { modeIt ->
+                                            // 注意：Crossfade 必须处于"模式不变、外层 key 不含模式"的作用域。AnimatedContent 家族
+                                            // 不为主状态每个分支维护可保存状态（saveable state 由外层作用域统一保存），所以模式一到
+                                            // 切换，若分支内不再套 SaveableStateProvider，旧模式的排序/过滤/网格/滚动状态就会被
+                                            // 重置。这里把 saveable 作用域下沉到每个模式分支，模式离开组合时由 provider 暂存其
+                                            // 保存状态，切回时恢复——既是 Crossfade 能播放动画的前提，也让旧的单份保存不丢失。
+                                            // 按目标模式取数：每个 Book 都会保留在旧模式下已组合好的封面网格。
+                                            val modeBooks = state.books.filter { it.mode == modeIt }
+                                            val modePending = vm.pendingImport?.takeIf { it.mode == modeIt }
+                                            val modeGroups = state.groups.filter { it.mode == modeIt }
+                                            tabStates.SaveableStateProvider("1:${modeIt.name}") {
+                                                key(modeIt) {
+                                                Bookshelf(modeBooks, query, { query = it }, ::openFromLibrary, vm::deleteBook, { showImport = true },
+                                                    modeGroups, vm::createGroup, vm::renameGroup,
+                                                    vm::deleteGroup, vm::moveBookToGroup, pending = modePending,
+                                                    onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
+                                                    cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
+                                                    onCancelCloud = vm::cancelCloudUpload, onDeleteCloud = { target -> cloudTask { vm.deleteCloudBook(target) } },
+                                                    cloudCanCancel = vm.cloudUploadCancellable, onClearAiSpeechCache = vm::clearAiSpeechCache, onCloudBatch = { books ->
+                                                        if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" } else cloudTask { vm.transferCloudBooks(books) }
+                                                    }, onRestoreCloudBookInfo = {
+                                                        if (!vm.cloudConfigured) { tab = 2; vm.message = "请先配置 WebDAV 网盘" }
+                                                        else cloudTask { vm.restoreCloudBookInfo() }
+                                                    }, onGenerateSpeech = { id -> generateSpeech { vm.generateAiSpeech(id) } },
+                                                    onVoiceRoles = { id -> selectedRoleText = null; voiceRolesBookId = id },
+                                                    onRemoveWithCloud = { target, cloud ->
+                                                        if (cloud) cloudTask { vm.removeBook(target, true) } else vm.removeBook(target, false)
+                                                    }, onClearSpeechWithCloud = { book, _ -> vm.clearAiSpeechCache(book) },
+                                                    cloudConfigured = vm.cloudConfigured, meteredNetwork = vm.meteredNetwork,
+                                                    speechCacheRevision = vm.aiSpeechCacheRevision, cloudTransfers = vm.cloudTransfers,
+                                                    cloudDirtyBookIds = vm.cloudDirtyBookIds, pendingImports = vm.pendingImports.filter { it.mode == modeIt },
+                                                    onRemoveBatch = { selected, cloud ->
+                                                        if (cloud && selected.any { it.cloudEnabled || it.cloudOnly }) cloudTask { vm.removeBooks(selected, true) }
+                                                        else vm.removeBooks(selected, cloud)
+                                                    })
+                                                }
+                                            }
                                         }
                                         else -> SettingsScreen(state, { vm.settings(vm.readerSettings.copy(nightMode = it.nightMode)) }, vm::saveChapterRule,
                                             ::importFont, vm::clearHistory, mode = LibraryMode.NOVEL, cloudAccount = vm.cloudAccount,
@@ -403,37 +447,48 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
         if (showImport) {
             ModalBottomSheet(onDismissRequest = { showImport = false }, containerColor = Paper) {
+                // 级联进入（spec f，同 BookActionSheet）：标题 → 文件 → 文件夹 → 支持格式依次披露。
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-                    Text("导入书籍", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text("同名文件会自动创建副本，不会覆盖原书", color = Muted, fontSize = 11.5.sp,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 18.dp))
-                    Row(Modifier.fillMaxWidth().height(56.dp).clip(appShape(16.dp))
-                        .background(Olive).clickable {
-                            selectedImportMode = vm.mode; showImport = false; tab = 1
-                            files.launch(arrayOf("*/*"))
-                        }.padding(horizontal = 18.dp).testTag("import_from_files"),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Color.White)
-                        Text("从文件导入", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-                            modifier = Modifier.weight(1f).padding(start = 12.dp))
-                        Icon(appIcon(AppIcon.CHEVRON), null, Modifier.size(18.dp), tint = Color.White.copy(alpha = .85f))
+                    StaggeredReveal(order = 0) {
+                        Text("导入书籍", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("同名文件会自动创建副本，不会覆盖原书", color = Muted, fontSize = 11.5.sp,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 18.dp))
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth().height(52.dp).clip(appShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, appShape(16.dp))
-                        .clickable {
-                            showImport = false; tab = 1; vm.mode = LibraryMode.COMIC; folder.launch(null)
-                        }.padding(horizontal = 18.dp).testTag("import_from_folder"),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(appIcon(AppIcon.FOLDER), null, Modifier.size(22.dp), tint = Color(0xFFFFC24B))
-                        Text("从文件夹批量导入", fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f).padding(start = 12.dp))
-                        Text("漫画", fontSize = 11.sp, color = Muted)
-                        Icon(appIcon(AppIcon.CHEVRON), null, Modifier.size(16.dp), tint = Muted)
+                    StaggeredReveal(order = 1) {
+                        Row(Modifier.fillMaxWidth().height(56.dp).clip(appShape(16.dp))
+                            .background(Olive).clickable {
+                                selectedImportMode = vm.mode; showImport = false; tab = 1
+                                files.launch(arrayOf("*/*"))
+                            }.padding(horizontal = 18.dp).testTag("import_from_files"),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Color.White)
+                            Text("从文件导入", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                                modifier = Modifier.weight(1f).padding(start = 12.dp))
+                            Icon(appIcon(AppIcon.CHEVRON), null, Modifier.size(18.dp), tint = Color.White.copy(alpha = .85f))
+                        }
                     }
-                    Text("EPUB · TXT · MOBI · PDF · 图片", color = Muted, fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 14.dp))
+                    StaggeredReveal(order = 2) {
+                        Column {
+                            Spacer(Modifier.height(12.dp))
+                            Row(Modifier.fillMaxWidth().height(52.dp).clip(appShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, appShape(16.dp))
+                                .clickable {
+                                    showImport = false; tab = 1; vm.mode = LibraryMode.COMIC; folder.launch(null)
+                                }.padding(horizontal = 18.dp).testTag("import_from_folder"),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(appIcon(AppIcon.FOLDER), null, Modifier.size(22.dp), tint = Color(0xFFFFC24B))
+                                Text("从文件夹批量导入", fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f).padding(start = 12.dp))
+                                Text("漫画", fontSize = 11.sp, color = Muted)
+                                Icon(appIcon(AppIcon.CHEVRON), null, Modifier.size(16.dp), tint = Muted)
+                            }
+                        }
+                    }
+                    StaggeredReveal(order = 3) {
+                        Text("EPUB · TXT · MOBI · PDF · 图片", color = Muted, fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 14.dp))
+                    }
                 }
             }
         }

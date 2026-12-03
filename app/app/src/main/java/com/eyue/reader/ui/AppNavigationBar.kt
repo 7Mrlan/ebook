@@ -1,18 +1,19 @@
 package com.eyue.reader.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -21,11 +22,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.sin
 
 /** 未选中导航图标的中性色；彩色只留给选中项。 */
 private val NavIdle = Color(0xFFA8B8D2)
@@ -36,32 +41,90 @@ private val NavViolet = Color(0xFFA78BFA)
 private val NavSoft = Color(0xFF7FA9F0)
 
 /**
- * 底部主导航：图标在上、标签在下，选中项一块浅蓝圆角底。
+ * 底部主导航：图标在上、标签在下，选中项一块浅蓝圆角"胶囊"以滑动方式跟随选中指位。
  * 三个目的地仍是阅读 / 书架 / 设置，没有新增入口。
+ *
+ * 胶囊连续性（见 interface-continuity-spec 模式 g）：行进方向的前缘先动、尾缘延迟 ~50ms 跟上，
+ * 行程中胶囊被拉长、高度压缩约 15%，落位后回落。全程只做绘图层位移，不触发布局动画。
+ * 减弱动效/墨水屏下直接 snap 到位。
  */
 @Composable internal fun AppNavigationBar(selected: Int, onSelect: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     Column(Modifier.fillMaxWidth().background(colors.surface).navigationBarsPadding()) {
         HorizontalDivider(color = colors.outlineVariant)
-        Row(Modifier.fillMaxWidth().height(68.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
-            listOf(Triple("阅读", AppIcon.READ, 0), Triple("书架", AppIcon.LIBRARY, 1), Triple("设置", AppIcon.SETTINGS, 2))
-                .forEach { (label, glyph, index) ->
-                    val active = selected == index
-                    Box(Modifier.weight(1f).fillMaxHeight()
-                        .selectable(active, role = Role.Tab, onClick = { if (!active) onSelect(index) })
-                        .testTag("app_nav_$index"), contentAlignment = Alignment.Center) {
-                        Column(Modifier.width(76.dp).height(56.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (active) colors.primaryContainer else Color.Transparent),
-                            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                            AppNavIcon(glyph, active, colors.primary, Modifier.size(24.dp))
-                            Spacer(Modifier.height(4.dp))
-                            Text(label, fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (active) colors.primary else colors.onSurfaceVariant)
+        BoxWithConstraints(Modifier.fillMaxWidth().height(68.dp)) {
+            val density = LocalDensity.current
+            val slotWidthDp = maxWidth / 3f
+            val baseDp = minOf(76.dp, slotWidthDp)
+            val slotPx = with(density) { slotWidthDp.toPx() }
+            val basePx = with(density) { baseDp.toPx() }
+            val topPx = with(density) { 6.dp.toPx() }
+            val heightPx = with(density) { 56.dp.toPx() }
+            val radiusPx = with(density) { 20.dp.toPx() }
+
+            fun slotCenter(i: Int) = (i + .5f) * slotPx
+            fun slotBounds(i: Int) = (slotCenter(i) - basePx / 2f) to (slotCenter(i) + basePx / 2f)
+
+            // 每次槽宽变化（旋转/窗口尺寸）时重建到当前选中位，视为 snap。
+            val left = remember(slotPx) { Animatable(slotBounds(selected).first) }
+            val right = remember(slotPx) { Animatable(slotBounds(selected).second) }
+            // 高度压缩的阶段量：0 起步、1 落定；行程正中压缩到最大值须由绘制端用 sin 推导。
+            val pulse = remember { Animatable(1f) }
+            var pivot by remember { mutableIntStateOf(selected) }
+
+            LaunchedEffect(selected, slotPx, motion) {
+                if (!motion) {
+                    pivot = selected
+                    val target = slotBounds(selected)
+                    left.snapTo(target.first); right.snapTo(target.second); pulse.snapTo(1f)
+                    return@LaunchedEffect
+                }
+                if (selected == pivot) return@LaunchedEffect
+                val fromPivot = pivot
+                val target = slotBounds(selected)
+                pivot = selected
+                pulse.snapTo(0f)
+                val lead = tween<Float>(MotionTokens.PillMs, easing = MotionTokens.EaseInOut)
+                // 前缘先行，尾缘延迟跟上；行程中胶囊在行进方向被拉长。
+                val follow = tween<Float>(MotionTokens.PillMs, delayMillis = 50, easing = MotionTokens.EaseInOut)
+                if (selected > fromPivot) {
+                    launch { right.animateTo(target.second, lead) }
+                    launch { left.animateTo(target.first, follow) }
+                } else {
+                    launch { left.animateTo(target.first, lead) }
+                    launch { right.animateTo(target.second, follow) }
+                }
+                launch { pulse.animateTo(1f, lead) }
+            }
+
+            // 滑动胶囊画在最底层，随前/后缘与 pulse 逐帧重绘：纯绘图层，无尺寸动画。
+            Box(Modifier.matchParentSize().drawBehind {
+                val l = left.value
+                val r = right.value
+                val squash = 1f - MotionTokens.PillSquash * sin(PI.toFloat() * pulse.value.coerceIn(0f, 1f))
+                val h = heightPx * squash
+                val y = topPx + (heightPx - h) / 2f
+                drawRoundRect(colors.primaryContainer, Offset(l, y), Size(r - l, h), CornerRadius(radiusPx, radiusPx))
+            })
+            Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                listOf(Triple("阅读", AppIcon.READ, 0), Triple("书架", AppIcon.LIBRARY, 1), Triple("设置", AppIcon.SETTINGS, 2))
+                    .forEach { (label, glyph, index) ->
+                        val active = selected == index
+                        Box(Modifier.weight(1f).fillMaxHeight()
+                            .selectable(active, role = Role.Tab, onClick = { if (!active) onSelect(index) })
+                            .testTag("app_nav_$index"), contentAlignment = Alignment.Center) {
+                            Column(Modifier.width(76.dp).height(56.dp),
+                                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                                AppNavIcon(glyph, active, colors.primary, Modifier.size(24.dp))
+                                Spacer(Modifier.height(4.dp))
+                                Text(label, fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (active) colors.primary else colors.onSurfaceVariant)
+                            }
                         }
                     }
-                }
+            }
         }
     }
 }
