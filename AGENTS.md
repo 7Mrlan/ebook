@@ -18,6 +18,7 @@
 - 修改缓存、失效规则、位置合并或异步状态时，注释解释为什么需要此约束、谁持有数据、何时失效；不添加逐行复述代码的注释。
 - 保留取消、generation 防过期、AtomicFile 事务、云端锁后新鲜度与冲突授权保护。
 - 可逆的小界面删改不写复述实现的测试；数据一致性、生命周期与复杂交互采用有意义的回归测试。
+- 界面连续性动画（导航/展开/重排/选中态）遵循 [docs/interface-continuity-spec.md](docs/interface-continuity-spec.md)；时长与曲线唯一来源为 `app/app/src/main/java/com/eyue/reader/ui/MotionTokens.kt`，不另写时长，减弱动效统一退化为 snap。
 
 ## 验证
 

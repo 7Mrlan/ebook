@@ -1,10 +1,15 @@
 package com.eyue.reader.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -56,8 +61,14 @@ internal fun ReaderFullscreenContents(
     Dialog(onDismissRequest = onClose, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
+        // 全屏面板独有：Dialog 无内置进场动画（半屏用 M3 ModalBottomSheet 自带滑入），
+        // 这里做 alpha 淡入，spec c 的"面板展开"连续性；位移/缩放走 snap 由门控统一退化。
+        val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+        val fade = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { fade.animateTo(1f, reducedOr(MotionTokens.expandFull, motion)) }
         ReaderDialogAppearance(settings)
-        Surface(Modifier.fillMaxSize().testTag("reader_contents_fullscreen"), color = MaterialTheme.colorScheme.surface) {
+        Surface(Modifier.fillMaxSize().testTag("reader_contents_fullscreen").graphicsLayer { alpha = fade.value },
+            color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     ReaderContentsReturnButton(settings.nightMode, onClose)
