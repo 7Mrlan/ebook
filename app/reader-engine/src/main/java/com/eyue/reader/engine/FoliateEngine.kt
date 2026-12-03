@@ -866,6 +866,7 @@ object FoliateEngine {
             val payload = JSONObject().put("href", edit.href).put("highlight", edit.original)
                 .put("replacement", edit.replacement).put("compactStart", edit.compactStart)
                 .put("compactLength", edit.compactLength).put("compactHash", edit.compactHash).put("compactHash2", edit.compactHash2)
+                .put("mergeParagraphs", edit.mergeParagraphs)
             transientTextPreview = true
             var painted = false
             try {

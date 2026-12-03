@@ -77,7 +77,8 @@ data class ReaderEntry(val title: String, val anchor: ReaderAnchor, val children
  * selection bubble can paint immediately instead of waiting for CFI/document-text traversal.
  */
 data class ReaderTextPreview(val href: String, val original: String, val replacement: String,
-    val compactStart: Int, val compactLength: Int, val compactHash: Int, val compactHash2: Int)
+    val compactStart: Int, val compactLength: Int, val compactHash: Int, val compactHash2: Int,
+    val mergeParagraphs: Boolean = false)
 data class ReaderSelection(val text: String, val anchor: ReaderAnchor, val rect: RectF? = null)
 /**
  * [underline] selects the 划线 presentation instead of 标记; [wave] only applies to the former.
