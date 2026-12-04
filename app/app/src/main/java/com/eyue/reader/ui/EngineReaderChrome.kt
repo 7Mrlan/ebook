@@ -57,7 +57,7 @@ internal fun BoxScope.EngineReaderChrome(
                     IconButton(onClick = onClose) { SwordArrow(SwordDirection.Left, contentDescription = "返回书架") }
                     Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     ReaderGlyphButton(KubaiIcon.BOOKMARK, "添加或移除书签", onBookmark,
-                        tint = if (bookmarked) colors.primary else colors.onSurface)
+                        tint = if (bookmarked) colors.primary else null)
                     ReaderGlyphButton(if (settings.nightMode) KubaiIcon.SUN else KubaiIcon.MOON, "切换夜间模式", onTheme)
                     ReaderGlyphButton(KubaiIcon.SEARCH, "搜索正文", onSearch)
                     if (hasUnsavedText) TextButton(onClick = onSaveText, enabled = saveProgress == null) { Text(if (saveProgress == null) "保存" else "保存中") }
@@ -106,7 +106,7 @@ internal fun BoxScope.EngineReaderChrome(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     ReaderToolbarAction("目录", KubaiIcon.LAYOUT_LIST) { onPanel("contents") }
                     ReaderToolbarAction("朗读", KubaiIcon.HEADPHONES,
-                        tint = if (activeSpeech) colors.primary else colors.onSurface, onClick = onSpeech)
+                        tint = if (activeSpeech) colors.primary else null, onClick = onSpeech)
                     ReaderToolbarAction("书签", KubaiIcon.BOOKMARK) { onPanel("annotations") }
                     ReaderToolbarAction("界面设置", KubaiIcon.SLIDERS, "界面") { onPanel("interface") }
                     ReaderToolbarAction("阅读设置", KubaiIcon.SETTINGS, "设置") { onPanel("preferences") }
@@ -118,8 +118,10 @@ internal fun BoxScope.EngineReaderChrome(
 
 @Composable
 private fun ReaderGlyphButton(icon: KubaiIcon, description: String, onClick: () -> Unit,
-    tint: Color = MaterialTheme.colorScheme.onSurface) {
-    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = description }) {
-        KubaiGlyphIcon(icon, tint, Modifier.size(22.dp))
+    tint: Color? = null) {
+    val interaction = rememberPressInteraction()
+    IconButton(onClick = onClick, interactionSource = interaction,
+        modifier = Modifier.semantics { contentDescription = description }) {
+        KubaiGlyphIcon(icon, tint, Modifier.size(22.dp), interaction = interaction)
     }
 }

@@ -1590,12 +1590,12 @@ internal fun ReaderScreen(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         ReaderToolbarAction("目录", KubaiIcon.LAYOUT_LIST) { openPanel(ReaderPanel.CONTENTS) }
-                        ReaderToolbarAction("朗读", KubaiIcon.HEADPHONES, tint = if (speechSessionActive) Color(0xFFE35858) else colors.onSurface) {
+                        ReaderToolbarAction("朗读", KubaiIcon.HEADPHONES, tint = if (speechSessionActive) Color(0xFFE35858) else null) {
                             if (speechSessionActive) stopSpeech() else startSpeech()
                         }
                         ReaderToolbarAction("书签", KubaiIcon.BOOKMARK) { annotationKind = null; openPanel(ReaderPanel.ANNOTATIONS) }
-                        ReaderToolbarAction("界面设置", KubaiIcon.SLIDERS, "界面", tint = colors.onSurface) { openPanel(ReaderPanel.INTERFACE) }
-                        ReaderToolbarAction("阅读设置", KubaiIcon.SETTINGS, "设置", tint = colors.onSurface) { openPanel(ReaderPanel.SETTINGS) }
+                        ReaderToolbarAction("界面设置", KubaiIcon.SLIDERS, "界面") { openPanel(ReaderPanel.INTERFACE) }
+                        ReaderToolbarAction("阅读设置", KubaiIcon.SETTINGS, "设置") { openPanel(ReaderPanel.SETTINGS) }
                     }
                 }
             }
@@ -1860,10 +1860,16 @@ internal fun ReaderScreen(
 
 @Composable
 internal fun ReaderToolbarAction(description: String, icon: KubaiIcon, label: String = description,
-    tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
-    Column(Modifier.width(48.dp).clickable(onClick = onClick).padding(vertical = 8.dp).semantics { contentDescription = description },
+    tint: Color? = null, onClick: () -> Unit) {
+    // 图标用图标自带主色（双色），标签用正文墨色；tint 只在需要整体换色时传入。
+    val interaction = rememberPressInteraction()
+    val labelInk = tint ?: MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.width(48.dp).pressTint(interaction, 12.dp)
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        .padding(vertical = 8.dp).semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        KubaiGlyphIcon(icon, tint, Modifier.size(22.dp)); Text(label, fontSize = 10.sp, color = tint)
+        KubaiGlyphIcon(icon, tint, Modifier.size(22.dp), interaction = interaction)
+        Text(label, fontSize = 10.sp, color = labelInk)
     }
 }
 

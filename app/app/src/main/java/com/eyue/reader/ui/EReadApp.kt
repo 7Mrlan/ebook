@@ -73,6 +73,8 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
     }
     EReadTheme(dark, vm.state.einkMode, motionEnabled) {
+      androidx.compose.runtime.CompositionLocalProvider(
+          LocalIconAppearance provides vm.state.iconAppearance) {
       AppThemeMotionHost(appearanceMotion) {
         val state = vm.state.withResolvedTheme(systemDark)
         val settings = vm.readerSettings.copy(nightMode = dark)
@@ -235,7 +237,9 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         bookProvider = { book }, onCacheChanged = vm::notifyAiSpeechCacheChanged,
                         beforeNetwork = networkPermission::ensureAccess) else ReaderSpeech(context) }
                 }
-                CompositionLocalProvider(LocalReaderSpeechFactory provides speechFactory) {
+                // 书内设置与应用设置各有一份图标配色：阅读器内部单独提供，互不影响。
+                CompositionLocalProvider(LocalReaderSpeechFactory provides speechFactory,
+                    LocalIconAppearance provides settings.iconAppearance) {
                 // 加载动画完全由阅读页自己守到首帧（onContentReady 默认空实现）；
                 // 书架层在开书后已不再组合，不需要再向上层回报"内容就绪"。
                 ReaderScreen(book, settings, vm.readerAnnotations(book.id),
@@ -425,6 +429,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                             }, speechCacheRevision = vm.aiSpeechCacheRevision,
                                             meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
                                             onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage,
+                                            onIconAppearance = vm::setIconAppearance,
                                             onNavigate = appearanceMotion::finishForInteraction)
                                     }
                                 }
@@ -529,6 +534,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             onDiscard = { leavingDraftIds.forEach(vm::discardBookDraft); finishLeaving() },
             onCancel = { leavingDraftIds = emptyList() },
             preparing = leavingDraftIds.any { it in vm.editingBookIds && it !in vm.bookSaveProgress })
+    }
     }
     }
 }

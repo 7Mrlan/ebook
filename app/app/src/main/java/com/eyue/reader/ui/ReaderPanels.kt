@@ -430,7 +430,8 @@ internal fun ReaderContentsPanel(book: Book, chapter: Int, page: Int, settings: 
                         val group = hierarchical && item.key in groupKeys
                         val physical = book.chapters.getOrNull(item.chapter)?.id == item.key
                         Row(Modifier.fillMaxWidth().testTag("reader_contents_entry_${item.key}")
-                            .clickable(enabled = !selectingSpeech || !speechGenerationBusy) {
+                            .clickable(interactionSource = rememberPressInteraction(), indication = null,
+                                enabled = !selectingSpeech || !speechGenerationBusy) {
                                 if (selectingSpeech && canGenerateSpeech) toggleSpeechChapters(if (group) item.groupChapters else setOf(item.chapter))
                                 else onJump(item.chapter, item.startPage)
                             }

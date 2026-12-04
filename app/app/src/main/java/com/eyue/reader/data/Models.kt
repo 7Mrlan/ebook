@@ -127,7 +127,9 @@ data class ReaderSettings(
     /** Fixed-layout books: true fills the width (portrait), false shows the whole page.
      *  This is page layout, not appearance, so theme profiles do not carry it. */
     val fixedLayoutFitWidth: Boolean = true,
-    val blackText: Boolean = false
+    val blackText: Boolean = false,
+    /** 书内设置的图标配色，独立于应用界面。 */
+    val iconAppearance: IconAppearance = IconAppearance.Default
 )
 
 internal const val LEGACY_DEFAULT_CHAPTER_RULE = "^\\s*(第[零〇一二三四五六七八九十百千万两0-9]+[章节卷回部篇].*|[Cc][Hh][Aa][Pp][Tt][Ee][Rr]\\s+\\d+.*|序章.*|序言.*|前言.*|楔子.*|尾声.*|后记.*)\\s*$"
@@ -152,5 +154,7 @@ data class LibraryState(
     val aiSpeechFallback: Boolean = false,
     val commonVoiceRoles: List<BookVoiceRole> = defaultCommonVoiceRoles(),
     val einkMode: Boolean = false,
-    val tabletDualPage: Boolean = false
+    val tabletDualPage: Boolean = false,
+    /** 应用界面（书架/设置等）的图标配色。书内设置单独一份，互不影响。 */
+    val iconAppearance: IconAppearance = IconAppearance.Default
 )

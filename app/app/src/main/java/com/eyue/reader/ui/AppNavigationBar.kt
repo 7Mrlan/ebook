@@ -116,8 +116,9 @@ import kotlin.math.sin
                         val interaction = remember { MutableInteractionSource() }
                         // 图标与标签同色、一起做短过渡；玻璃换色或选中变化时都不硬切。
                         // 选中时图标回到它自己的主色（与站点 mixed 模式一致），未选中压成中性灰。
+                        val activeIcon = kubaiAccent(glyph, null)
                         val iconInk by animateColorAsState(
-                            if (active) glyph.accent else colors.onSurfaceVariant,
+                            if (active) activeIcon else colors.onSurfaceVariant,
                             tween(220, easing = MotionTokens.EaseInOut), label = "nav_icon_$index")
                         val ink by animateColorAsState(
                             if (active) colors.primary else colors.onSurfaceVariant,

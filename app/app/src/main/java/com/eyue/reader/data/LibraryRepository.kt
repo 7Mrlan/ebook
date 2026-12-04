@@ -69,6 +69,8 @@ class LibraryRepository(private val context: Context) {
                 aiSpeechFallback = json.optBoolean("aiSpeechFallback", false),
                 einkMode = json.optBoolean("einkMode", false),
                 tabletDualPage = json.optBoolean("tabletDualPage", false),
+                iconAppearance = json.optJSONObject("iconAppearance")?.let(::readIconAppearance)
+                    ?: IconAppearance.Default,
                 commonVoiceRoles = if (json.has("commonVoiceRoles")) json.array("commonVoiceRoles").objects().map(BookVoiceRole::fromJson)
                     else defaultCommonVoiceRoles()
             )
@@ -153,6 +155,7 @@ class LibraryRepository(private val context: Context) {
             .put("speechEngine", state.speechEngine.name).put("themeMode", state.themeMode.name)
             .put("aiSpeechFallback", state.aiSpeechFallback)
             .put("einkMode", state.einkMode).put("tabletDualPage", state.tabletDualPage)
+            .put("iconAppearance", writeIconAppearance(state.iconAppearance))
             .put("commonVoiceRoles", JSONArray(state.commonVoiceRoles.map { it.toJson() }))
         val output = stateFile.startWrite()
         try {
@@ -381,9 +384,19 @@ class LibraryRepository(private val context: Context) {
             useSourceCss = json.optBoolean("useSourceCss", defaults.useSourceCss),
             marginLeft = margin("marginLeft", defaults.marginLeft), marginRight = margin("marginRight", defaults.marginRight),
             marginTop = margin("marginTop", defaults.marginTop), marginBottom = margin("marginBottom", defaults.marginBottom),
-            fixedLayoutFitWidth = json.optBoolean("fixedLayoutFitWidth", defaults.fixedLayoutFitWidth)
+            fixedLayoutFitWidth = json.optBoolean("fixedLayoutFitWidth", defaults.fixedLayoutFitWidth),
+            iconAppearance = json.optJSONObject("iconAppearance")?.let(::readIconAppearance)
+                ?: defaults.iconAppearance
         ).withAvailableReaderFonts().withCurrentAppearancePresets()
     }
+
+    private fun readIconAppearance(json: JSONObject): IconAppearance = IconAppearance(
+        mode = enumValue(json.optString("mode"), IconColorMode.MIXED),
+        color = json.optLong("color", 0xFF3D64C5).let { if (it == 0L) 0xFF3D64C5 else it }
+    )
+
+    private fun writeIconAppearance(appearance: IconAppearance): JSONObject = JSONObject()
+        .put("mode", appearance.mode.name).put("color", appearance.color)
 
     internal fun writeSettings(settings: ReaderSettings): JSONObject {
         val pattern = if (settings.chapterRule == LEGACY_DEFAULT_CHAPTER_RULE) DEFAULT_CHAPTER_RULE else settings.chapterRule
@@ -419,6 +432,7 @@ class LibraryRepository(private val context: Context) {
             JSONObject().put("id", it.id).put("name", it.name).put("pattern", it.pattern)
         })).put("activeChapterRuleId", selected.id)
         .put("fonts", JSONArray(settings.fonts.map { JSONObject().put("name", it.name).put("path", it.path) }))
+        .put("iconAppearance", writeIconAppearance(settings.iconAppearance))
     }
 
     private fun JSONObject.array(key: String): JSONArray = optJSONArray(key) ?: JSONArray()

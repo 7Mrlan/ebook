@@ -101,6 +101,10 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
     val colors = MaterialTheme.colorScheme
     val einkMode = LocalAppEinkMode.current
     val previewColors = appColors(dark = false, eink = einkMode)
+    ReaderSettingSection("图标配色") {
+        IconColorSettings(settings.iconAppearance, { onSettings(settings.copy(iconAppearance = it)) },
+            "reader_icon_color")
+    }
     if (!raster) ReaderSettingSection("文字与排版") {
         ReaderAdjustableSlider("字号", "阅读字号", settings.fontSize, 12f..36f, 1f,
             { onSettings(settings.copy(fontSize = it)) }, { it.roundToInt().toString() })
@@ -177,8 +181,10 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
         }
         if (!raster) {
             val darkPaper = readerPalette(settings.background, settings.nightMode, colors, einkMode).dark
-            Row(Modifier.fillMaxWidth().height(40.dp).toggleable(
-                value = settings.blackText && !darkPaper, enabled = !darkPaper, role = Role.Switch,
+            val blackTextInteraction = rememberPressInteraction()
+            Row(Modifier.fillMaxWidth().height(40.dp).pressTint(blackTextInteraction, 10.dp).toggleable(
+                value = settings.blackText && !darkPaper, interactionSource = blackTextInteraction,
+                indication = null, enabled = !darkPaper, role = Role.Switch,
                 onValueChange = { onSettings(settings.copy(blackText = it)) })
                 .testTag("reader_black_text"), verticalAlignment = Alignment.CenterVertically) {
                 Text("字体颜色", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
