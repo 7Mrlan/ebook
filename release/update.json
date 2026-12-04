@@ -1,9 +1,9 @@
 {
-  "versionCode": 93,
-  "versionName": "3.0.0+build.93",
-  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v3.0.0+build.93",
-  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v3.0.0+build.93/Luoshu-3.0.0+build.93-release.apk",
-  "changelog": "本次代码更新：\n\n- chore: 合并远端发布清单到 main 分支\n- chore: 合并玻璃材质与图标统一到发布分支\n- feat(ui): 玻璃回归材质、图标统一与设置页重排\n- chore: point update manifest at published release\n- chore: 同步文档记录到发布分支\n- docs: 记录玻璃皮肤与连续性遗留修复\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
-  "sha256": "8a191ed5e42de175a83dd5d96ea237e81c3b64d8265e894a37f1202154e88274",
-  "sizeBytes": 32082081
+  "versionCode": 94,
+  "versionName": "3.0.0+build.94",
+  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v3.0.0+build.94",
+  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v3.0.0+build.94/Luoshu-3.0.0+build.94-release.apk",
+  "changelog": "本次代码更新：\n\n- chore: 合并双色图标动效与设置页修复到发布分支\n- docs(release): 更新 3.0.0 更新日志为图标动效与设置重排\n- feat(ui): 图标完整移植双色规范，点击播动效；修 tab 闪动与设置对齐\n- chore: point update manifest at published release\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
+  "sha256": "d5e4da872bef729051794d661b86395747d62b32c8b769e4bceef6b3fbc7d59e",
+  "sizeBytes": 32114849
 }
