@@ -115,6 +115,10 @@ import kotlin.math.sin
                         // 就是一块横跨整条导航的灰罩。改用玻璃按压高亮。
                         val interaction = remember { MutableInteractionSource() }
                         // 图标与标签同色、一起做短过渡；玻璃换色或选中变化时都不硬切。
+                        // 选中时图标回到它自己的主色（与站点 mixed 模式一致），未选中压成中性灰。
+                        val iconInk by animateColorAsState(
+                            if (active) glyph.accent else colors.onSurfaceVariant,
+                            tween(220, easing = MotionTokens.EaseInOut), label = "nav_icon_$index")
                         val ink by animateColorAsState(
                             if (active) colors.primary else colors.onSurfaceVariant,
                             tween(220, easing = MotionTokens.EaseInOut), label = "nav_ink_$index")
@@ -125,7 +129,7 @@ import kotlin.math.sin
                             .testTag("app_nav_$index"), contentAlignment = Alignment.Center) {
                             Column(Modifier.width(76.dp).height(56.dp),
                                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                                KubaiGlyphIcon(glyph, ink, Modifier.size(24.dp))
+                                KubaiGlyphIcon(glyph, iconInk, Modifier.size(24.dp), interaction = interaction)
                                 Spacer(Modifier.height(4.dp))
                                 Text(label, fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,

@@ -1541,15 +1541,15 @@ internal fun ReaderScreen(
                         openTxtEditor(ReaderSelectedPassage(chapterIndex, pageIndex, 0, currentText.length, currentText))
                     }, enabled = document != null && !reflowing && !restoring && !textEditBusy,
                         modifier = actionSize.semantics { contentDescription = "编辑当前章节" }) {
-                        KubaiGlyphIcon(KubaiIcon.PEN, colors.onSurface, Modifier.size(22.dp))
+                        KubaiGlyphIcon(KubaiIcon.PEN, modifier = Modifier.size(22.dp))
                     }
                     IconButton(onClick = { onSettings(requestedSettings.copy(nightMode = !settings.nightMode)) },
                         modifier = actionSize.semantics { contentDescription = "切换夜间模式" }) {
-                        KubaiGlyphIcon(if (settings.nightMode) KubaiIcon.SUN else KubaiIcon.MOON, colors.onSurface, Modifier.size(22.dp))
+                        KubaiGlyphIcon(if (settings.nightMode) KubaiIcon.SUN else KubaiIcon.MOON, modifier = Modifier.size(22.dp))
                     }
                     IconButton(onClick = { openPanel(ReaderPanel.SEARCH) },
                         modifier = actionSize.semantics { contentDescription = "全文搜索与替换" }) {
-                        KubaiGlyphIcon(KubaiIcon.SEARCH, colors.onSurface, Modifier.size(22.dp))
+                        KubaiGlyphIcon(KubaiIcon.SEARCH, modifier = Modifier.size(22.dp))
                     }
                     if (showTextSave) ReaderDraftSaveAction(saveProgress, textEditBusy, onSaveText)
                 }
@@ -1575,7 +1575,7 @@ internal fun ReaderScreen(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { jumpChapter(-1) }, enabled = chapterIndex > 0 && !reflowing && !restoring,
                         modifier = Modifier.semantics { contentDescription = "上一章" }) {
-                        KubaiGlyphIcon(KubaiIcon.SKIP_BACK, colors.onSurface, Modifier.size(22.dp))
+                        KubaiGlyphIcon(KubaiIcon.SKIP_BACK, modifier = Modifier.size(22.dp))
                     }
                     ReaderProgressSlider(progressDraft ?: if (!raster) progress else if (totalPages <= 1) 0f else (globalPage - 1).toFloat() / (totalPages - 1),
                         onValueChange = { highlightQuery = ""; highlightMatch = null; pauseSpeechForNavigation(); progressDraft = it }, onValueChangeFinished = {
@@ -1585,7 +1585,7 @@ internal fun ReaderScreen(
                         modifier = Modifier.weight(1f).height(56.dp).testTag("reader_progress").semantics { contentDescription = "全书阅读进度" })
                     IconButton(onClick = { jumpChapter(1) }, enabled = chapterIndex < book.chapters.lastIndex && !reflowing && !restoring,
                         modifier = Modifier.semantics { contentDescription = "下一章" }) {
-                        KubaiGlyphIcon(KubaiIcon.SKIP_FORWARD, colors.onSurface, Modifier.size(22.dp))
+                        KubaiGlyphIcon(KubaiIcon.SKIP_FORWARD, modifier = Modifier.size(22.dp))
                     }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1613,24 +1613,24 @@ internal fun ReaderScreen(
                         KubaiGlyphIcon(KubaiIcon.HEADPHONES, Color(0xFFE35858), Modifier.size(18.dp)
                             .semantics { contentDescription = "朗读开启" })
                         IconButton(onClick = { stepSpeech(-1) }, modifier = Modifier.semantics { contentDescription = "回退一段" }) {
-                            KubaiGlyphIcon(KubaiIcon.ROTATE_CCW, colors.onSurface, Modifier.size(22.dp))
+                            KubaiGlyphIcon(KubaiIcon.ROTATE_CCW, modifier = Modifier.size(22.dp))
                         }
                         IconButton(onClick = { toggleSpeech() }, modifier = Modifier.semantics {
                             contentDescription = if (speaking) "暂停朗读" else "继续朗读"
                         }) {
-                            KubaiGlyphIcon(if (speaking) KubaiIcon.PAUSE else KubaiIcon.PLAY, colors.onSurface, Modifier.size(22.dp))
+                            KubaiGlyphIcon(if (speaking) KubaiIcon.PAUSE else KubaiIcon.PLAY, modifier = Modifier.size(22.dp))
                         }
                         IconButton(onClick = { stepSpeech(1) }, modifier = Modifier.semantics { contentDescription = "快进一段" }) {
-                            KubaiGlyphIcon(KubaiIcon.ROTATE_CW, colors.onSurface, Modifier.size(22.dp))
+                            KubaiGlyphIcon(KubaiIcon.ROTATE_CW, modifier = Modifier.size(22.dp))
                         }
                         FilterChip(settings.ttsFollowPage, { onSettings(requestedSettings.copy(ttsFollowPage = !settings.ttsFollowPage)) }, { Text("同步", fontSize = 11.sp) },
                             colors = FilterChipDefaults.filterChipColors(selectedLabelColor = Color(0xFFE35858), selectedContainerColor = Color(0xFFE35858).copy(alpha = .15f)))
                         IconButton(onClick = ::stopSpeech, modifier = Modifier.semantics { contentDescription = "关闭朗读" }) {
-                            KubaiGlyphIcon(KubaiIcon.CLOSE, colors.onSurface, Modifier.size(22.dp))
+                            KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(22.dp))
                         }
                         IconButton(onClick = onSpeechSettings, modifier = Modifier.size(40.dp).testTag("reader_speech_settings")
                             .semantics { contentDescription = "朗读设置" }) {
-                            KubaiGlyphIcon(KubaiIcon.SLIDERS, colors.onSurface, Modifier.size(22.dp))
+                            KubaiGlyphIcon(KubaiIcon.SLIDERS, modifier = Modifier.size(22.dp))
                         }
                     }
                     Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1703,7 +1703,7 @@ internal fun ReaderScreen(
                         Text(if (panel == ReaderPanel.SETTINGS) "阅读设置" else "界面设置",
                             Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         IconButton(onClick = { panel = null }, modifier = Modifier.semantics { contentDescription = "关闭设置面板" }) {
-                            KubaiGlyphIcon(KubaiIcon.CLOSE, colors.onSurfaceVariant, Modifier.size(22.dp))
+                            KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(22.dp))
                         }
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {

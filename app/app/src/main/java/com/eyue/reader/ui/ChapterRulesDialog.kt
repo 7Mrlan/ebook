@@ -48,7 +48,7 @@ import java.util.UUID
                                 onDelete(preset.id)
                             }, enabled = preset.id != "default" && preset.id != activeId,
                                 modifier = Modifier.testTag("chapter_rule_delete_${preset.id}")) {
-                                KubaiGlyphIcon(KubaiIcon.TRASH, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp)
+                                KubaiGlyphIcon(KubaiIcon.TRASH, modifier = Modifier.size(18.dp)
                                     .semantics { contentDescription = "删除规则 ${preset.name}" })
                             }
                         }

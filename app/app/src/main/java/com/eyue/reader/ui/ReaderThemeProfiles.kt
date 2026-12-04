@@ -153,8 +153,8 @@ private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, edit
             if (editing) Box(Modifier.size(26.dp).clip(shape).clickable(onClick = onDelete)
                 .semantics { contentDescription = "删除${profile.name}" }.testTag("reader_delete_theme_${profile.id}"),
                 contentAlignment = Alignment.Center) {
-                KubaiGlyphIcon(KubaiIcon.CLOSE, colors.onSurfaceVariant, Modifier.size(13.dp))
-            } else if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, colors.primary, Modifier.size(13.dp)
+                KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(13.dp))
+            } else if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(13.dp)
                 .semantics { contentDescription = "当前配置" })
         }
     }
@@ -169,7 +169,7 @@ private fun ReaderNewProfileChip(onClick: () -> Unit) {
         modifier = Modifier.clip(shape).clickable(onClick = onClick).testTag("reader_new_theme")) {
         Row(Modifier.heightIn(min = 34.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            KubaiGlyphIcon(KubaiIcon.PLUS_SQUARE, colors.primary, Modifier.size(14.dp))
+            KubaiGlyphIcon(KubaiIcon.PLUS_SQUARE, modifier = Modifier.size(14.dp))
             Text("新建", style = MaterialTheme.typography.labelMedium, color = colors.primary)
         }
     }

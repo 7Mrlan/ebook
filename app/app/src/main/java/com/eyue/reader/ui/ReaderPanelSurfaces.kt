@@ -46,7 +46,7 @@ internal fun ReaderFixedHalfSheet(
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = onDismiss, modifier = Modifier.testTag("reader_panel_close")) {
-                    KubaiGlyphIcon(KubaiIcon.CLOSE, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+                    KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(22.dp))
                 }
             }
             content()

@@ -235,7 +235,7 @@ import java.util.Locale
                         .border(1.dp, if (picked) Olive else MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         .clickable { selectBackup(book) }.testTag("backup_select_${book.id}"),
                         contentAlignment = Alignment.Center) {
-                        if (picked) KubaiGlyphIcon(KubaiIcon.CHECK, MaterialTheme.colorScheme.onPrimary, Modifier.size(13.dp)
+                        if (picked) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(13.dp)
                             .semantics { contentDescription = "已选择《${book.title}》" })
                     }
                 } else if (book.isDemo) Surface(Modifier.align(Alignment.TopStart).padding(6.dp), shape = appShape(5.dp),
@@ -327,9 +327,9 @@ private const val UNGROUPED_FILTER = "@ungrouped"
         // 搜索框是"叠在内容上的浮层"（原文第 0 节点名的类型），改成玻璃面：
         // 容器与描边交给 liquidGlass，文本框自身只保留焦点色与光标。
         OutlinedTextField(query, onQuery, placeholder = { Text("搜索书名或作者", fontSize = 13.sp, color = Muted) }, singleLine = true,
-            leadingIcon = { KubaiGlyphIcon(KubaiIcon.SEARCH, Muted, Modifier.size(19.dp)) },
+            leadingIcon = { KubaiGlyphIcon(KubaiIcon.SEARCH, modifier = Modifier.size(19.dp)) },
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) {
-                KubaiGlyphIcon(KubaiIcon.CLOSE, Muted, Modifier.size(18.dp))
+                KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(18.dp))
             } },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)
                 .liquidGlass(13.dp).testTag("shelf_search"), shape = appShape(13.dp),
@@ -352,7 +352,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 }
             }
             IconButton(onClick = { managingGroups = true }, modifier = Modifier.size(40.dp).testTag("shelf_manage_groups")) {
-                KubaiGlyphIcon(KubaiIcon.FOLDER_OPEN, Muted, Modifier.size(21.dp))
+                KubaiGlyphIcon(KubaiIcon.FOLDER_OPEN, modifier = Modifier.size(21.dp))
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 12.dp).testTag("shelf_status_filters"), verticalAlignment = Alignment.CenterVertically) {
@@ -361,26 +361,26 @@ private const val UNGROUPED_FILTER = "@ungrouped"
             if (onCloudBatch != null || onRemoveBatch != null) {
                 IconButton(onClick = { selectingBackup = true },
                     modifier = Modifier.size(34.dp).testTag("shelf_batch_manage")) {
-                    KubaiGlyphIcon(KubaiIcon.LIST_CHECKS, Muted, Modifier.size(20.dp))
+                    KubaiGlyphIcon(KubaiIcon.LIST_CHECKS, modifier = Modifier.size(20.dp))
                 }
             }
             if (onRestoreCloudBookInfo != null) IconButton(enabled = !cloudBusy, onClick = onRestoreCloudBookInfo,
                 modifier = Modifier.size(34.dp).testTag("shelf_restore_cloud_info")) {
-                KubaiGlyphIcon(KubaiIcon.CLOUD_DOWNLOAD, Muted, Modifier.size(20.dp))
+                KubaiGlyphIcon(KubaiIcon.CLOUD_DOWNLOAD, modifier = Modifier.size(20.dp))
             }
             Box {
                 IconButton(onClick = { sortMenu = true }, modifier = Modifier.size(34.dp)) {
-                    KubaiGlyphIcon(KubaiIcon.ARROW_UP_DOWN, Muted, Modifier.size(20.dp))
+                    KubaiGlyphIcon(KubaiIcon.ARROW_UP_DOWN, modifier = Modifier.size(20.dp))
                 }
                 DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                     listOf("最近阅读 / 导入", "书名", "阅读进度").forEachIndexed { i, name ->
                         DropdownMenuItem(text = { Text(name, fontSize = 13.sp) }, onClick = { sort = i; sortMenu = false },
-                            trailingIcon = { if (sort == i) KubaiGlyphIcon(KubaiIcon.CHECK, MaterialTheme.colorScheme.primary, Modifier.size(16.dp)) })
+                            trailingIcon = { if (sort == i) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(16.dp)) })
                     }
                 }
             }
             IconButton(onClick = { grid = !grid }, modifier = Modifier.size(34.dp)) {
-                KubaiGlyphIcon(if (grid) KubaiIcon.LAYOUT_LIST else KubaiIcon.LAYOUT_GRID, Muted, Modifier.size(20.dp))
+                KubaiGlyphIcon(if (grid) KubaiIcon.LAYOUT_LIST else KubaiIcon.LAYOUT_GRID, modifier = Modifier.size(20.dp))
             }
         }
         if (selectingBackup) {
@@ -428,7 +428,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     if (books.isEmpty()) EmptyLibrary(onImport)
                     else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        KubaiGlyphIcon(KubaiIcon.SEARCH, Muted.copy(alpha = .55f), Modifier.size(34.dp))
+                        KubaiGlyphIcon(KubaiIcon.SEARCH, modifier = Modifier.size(34.dp))
                         Text("暂时没有匹配的书", color = Muted, modifier = Modifier.padding(top = 12.dp))
                     }
                 }
@@ -497,10 +497,10 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                             }
                             IconButton(onClick = { editingGroup = group; groupName = group.name; groupEditor = true },
                                 modifier = Modifier.testTag("shelf_group_rename_${group.id}")) {
-                                KubaiGlyphIcon(KubaiIcon.PEN, Muted, Modifier.size(20.dp))
+                                KubaiGlyphIcon(KubaiIcon.PEN, modifier = Modifier.size(20.dp))
                             }
                             IconButton(onClick = { deletingGroup = group }, modifier = Modifier.testTag("shelf_group_delete_${group.id}")) {
-                                KubaiGlyphIcon(KubaiIcon.TRASH, MaterialTheme.colorScheme.error, Modifier.size(20.dp))
+                                KubaiGlyphIcon(KubaiIcon.TRASH, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -728,7 +728,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
 @Composable private fun ShelfMoveChoice(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Row(modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, Olive, Modifier.size(20.dp))
+        if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -820,7 +820,7 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
                     .background(MaterialTheme.colorScheme.surface, CircleShape)
                     .clickable(onClick = onCancelCloud).testTag("cloud_book_cancel_${book.id}")
                     .semantics { contentDescription = "取消上传《${book.title}》" }, contentAlignment = Alignment.Center) {
-                    KubaiGlyphIcon(KubaiIcon.CLOSE, Ink, Modifier.size(14.dp))
+                    KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -831,8 +831,8 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
                     val glyph = if (book.cloudOnly) KubaiIcon.DOWNLOAD else if (needsUpdate) KubaiIcon.ROTATE_CW
                         else if (book.cloudEnabled) KubaiIcon.CLOUD_CHECK else KubaiIcon.UPLOAD
                     val description = if (book.cloudOnly) "下载《${book.title}》" else if (needsUpdate) "更新《${book.title}》云端备份" else "备份《${book.title}》"
-                    KubaiGlyphIcon(glyph, if (book.cloudEnabled || book.cloudOnly) Olive else Muted,
-                        Modifier.size(19.dp).semantics { contentDescription = description }
+                    KubaiGlyphIcon(glyph, alpha = if (book.cloudEnabled || book.cloudOnly) 1f else .55f,
+                        modifier = Modifier.size(19.dp).semantics { contentDescription = description }
                             .testTag(if (needsUpdate) "cloud_book_dirty_${book.id}" else if (book.cloudEnabled && !book.cloudOnly)
                                 "cloud_book_synced_${book.id}" else "cloud_book_action_${book.id}"))
                 }
@@ -843,11 +843,11 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
 
 @Composable fun EmptyLibrary(onImport: () -> Unit) {
     Column(Modifier.fillMaxWidth().clip(appShape(18.dp)).background(MaterialTheme.colorScheme.secondaryContainer).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        KubaiGlyphIcon(KubaiIcon.READ, Olive, Modifier.size(42.dp))
+        KubaiGlyphIcon(KubaiIcon.READ, modifier = Modifier.size(42.dp))
         Text("暂无书籍", fontFamily = FontFamily.Serif, fontSize = 18.sp, modifier = Modifier.padding(top = 17.dp))
         Text("从本地导入小说、漫画或 PDF", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 9.dp))
         Button(onClick = onImport, modifier = Modifier.padding(top = 20.dp), shape = appShape(10.dp)) {
-            KubaiGlyphIcon(KubaiIcon.PLUS_SQUARE, MaterialTheme.colorScheme.onPrimary, Modifier.size(17.dp))
+            KubaiGlyphIcon(KubaiIcon.PLUS_SQUARE, modifier = Modifier.size(17.dp))
             Text("导入第一本书", fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
         }
     }
@@ -967,7 +967,7 @@ private data class SheetAction(val icon: KubaiIcon, val title: String, val value
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.error.copy(alpha = .12f), appShape(10.dp)),
                         contentAlignment = Alignment.Center) {
-                        KubaiGlyphIcon(KubaiIcon.TRASH, MaterialTheme.colorScheme.error, Modifier.size(18.dp))
+                        KubaiGlyphIcon(KubaiIcon.TRASH, modifier = Modifier.size(18.dp))
                     }
                     Text("移出书架", color = MaterialTheme.colorScheme.error, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(start = 12.dp))
@@ -984,7 +984,7 @@ private data class SheetAction(val icon: KubaiIcon, val title: String, val value
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(44.dp).background(colors.primary.copy(alpha = .09f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center) {
-            KubaiGlyphIcon(icon, colors.primary, Modifier.size(22.dp))
+            KubaiGlyphIcon(icon, modifier = Modifier.size(22.dp))
         }
         Text(label, fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
     }
@@ -997,7 +997,7 @@ private data class SheetAction(val icon: KubaiIcon, val title: String, val value
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(32.dp).background(colors.onSurface.copy(alpha = .05f), appShape(9.dp)),
             contentAlignment = Alignment.Center) {
-            KubaiGlyphIcon(action.icon, colors.primary, Modifier.size(18.dp))
+            KubaiGlyphIcon(action.icon, modifier = Modifier.size(18.dp))
         }
         Text(action.title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 13.5.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)

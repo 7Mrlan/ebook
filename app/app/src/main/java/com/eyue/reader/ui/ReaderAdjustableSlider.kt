@@ -5,7 +5,10 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.progressSemantics
@@ -37,9 +40,11 @@ internal fun readerSliderValue(value: Float, range: ClosedFloatingPointRange<Flo
     (range.start + ((value.coerceIn(range) - range.start) / step).roundToInt() * step).coerceIn(range)
 
 /**
- * 一行滑杆：标签与当前值在上，轨道占满整行。阅读面板里有九条滑杆，
- * 旧的"标签 + − + 轨道 + + + 数值"五个元素挤在一行，轨道只剩中间一小段；
- * 现在把步进按钮去掉，改用整行拖动与点击定位，数值放在标签右侧。
+ * 一行滑杆：标签、轨道、数值同一行。阅读面板里有九条滑杆，必须和「字体」这类选项行
+ * 共用同一条左侧标签列（[ReaderLabelColumn]），否则滑杆标签从 0 开始、选项标签从
+ * 44dp 开始，整块排版看着是歪的。
+ *
+ * 拖动与点击定位都作用在整条轨道上，不设步进按钮；数值固定右对齐，长度变化不会让轨道跳动。
  */
 @Composable
 internal fun ReaderAdjustableSlider(label: String, description: String, value: Float,
@@ -62,14 +67,10 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
     val color = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.outlineVariant
     val thumbFill = MaterialTheme.colorScheme.surface
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-            Text(display(readerSliderValue(draft, range, step)), fontSize = 11.5.sp,
-                color = color, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            trailing?.invoke()
-        }
-        Canvas(Modifier.fillMaxWidth().height(34.dp)
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        ReaderLabelColumn { Text(label, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+        Canvas(Modifier.weight(1f).height(34.dp)
             .progressSemantics(readerSliderValue(draft, range, step), range,
                 (((range.endInclusive - range.start) / step).roundToInt() - 1).coerceAtLeast(0))
             .semantics {
@@ -115,5 +116,9 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
             drawCircle(thumbFill, thumbR, Offset(thumbX, cy))
             drawCircle(color, thumbR, Offset(thumbX, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
         }
+        Text(display(readerSliderValue(draft, range, step)), Modifier.widthIn(min = 34.dp).padding(start = 8.dp),
+            fontSize = 11.5.sp, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        trailing?.invoke()
     }
 }

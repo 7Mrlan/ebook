@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,7 +100,7 @@ internal fun ReaderSettingAction(label: String, onClick: () -> Unit, modifier: M
     val colors = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        leading?.let { KubaiGlyphIcon(it, colors.primary, Modifier.size(18.dp)) }
+        leading?.let { KubaiGlyphIcon(it, modifier = Modifier.size(18.dp)) }
         Column(Modifier.weight(1f)) {
             Text(label, fontSize = 13.sp,
                 color = if (selected) colors.primary else colors.onSurface)
@@ -107,7 +108,7 @@ internal fun ReaderSettingAction(label: String, onClick: () -> Unit, modifier: M
                 color = colors.onSurfaceVariant) }
         }
         if (content != null) content()
-        else if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, colors.primary, Modifier.size(18.dp))
+        else if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(18.dp))
         else RowChevron(colors.onSurfaceVariant.copy(alpha = .75f))
     }
 }
@@ -116,13 +117,25 @@ internal fun ReaderSettingAction(label: String, onClick: () -> Unit, modifier: M
  * 一组互斥选项共用一条浅色轨道，选中的一段是主色淡染的圆角块。
  * 标签单独占左侧，选项等宽，点击目标比原来的小边框块更高。
  */
+/**
+ * 设置行的左侧标签列。滑杆、选项组、字体行共用同一个宽度与基线，
+ * 右侧控件从同一条竖线开始，整块面板才不会一列一列错开。
+ */
+internal val ReaderLabelWidth = 44.dp
+
+@Composable
+internal fun ReaderLabelColumn(content: @Composable () -> Unit) {
+    Box(Modifier.width(ReaderLabelWidth), contentAlignment = Alignment.CenterStart) { content() }
+}
+
 @Composable
 internal fun ReaderSettingOptions(label: String?, content: @Composable RowScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (label != null) Text(label, Modifier.width(44.dp), fontSize = 11.5.sp,
-            color = colors.onSurfaceVariant, maxLines = 1)
+        if (label != null) ReaderLabelColumn {
+            Text(label, fontSize = 11.5.sp, color = colors.onSurfaceVariant, maxLines = 1)
+        }
         Row(Modifier.weight(1f).clip(appShape(10.dp))
             .background(colors.onSurface.copy(alpha = .05f)).padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp), content = content)
@@ -134,9 +147,10 @@ internal fun ReaderSettingOptions(label: String?, content: @Composable RowScope.
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderSettingRow(label: String?, content: @Composable FlowRowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
-        if (label != null) Text(label, Modifier.width(44.dp).padding(top = 8.dp), fontSize = 11.5.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (label != null) ReaderLabelColumn {
+            Text(label, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }

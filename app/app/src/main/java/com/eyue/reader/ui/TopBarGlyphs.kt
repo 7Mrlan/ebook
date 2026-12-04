@@ -2,7 +2,6 @@ package com.eyue.reader.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -20,18 +19,16 @@ import androidx.compose.ui.unit.dp
  */
 
 @Composable internal fun NightModeGlyph(night: Boolean, glyphSize: Dp = 24.dp, modifier: Modifier = Modifier) {
-    KubaiGlyphIcon(if (night) KubaiIcon.MOON else KubaiIcon.SUN,
-        MaterialTheme.colorScheme.primary, modifier.size(glyphSize))
+    KubaiGlyphIcon(if (night) KubaiIcon.MOON else KubaiIcon.SUN, modifier = modifier.size(glyphSize))
 }
 
 @Composable internal fun NotesGlyph(glyphSize: Dp = 24.dp, modifier: Modifier = Modifier) {
-    KubaiGlyphIcon(KubaiIcon.NOTEBOOK, MaterialTheme.colorScheme.primary, modifier.size(glyphSize))
+    KubaiGlyphIcon(KubaiIcon.NOTEBOOK, modifier = modifier.size(glyphSize))
 }
 
 @Composable internal fun ImportGlyph(enabled: Boolean = true, modifier: Modifier = Modifier) {
-    val color = if (enabled) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.primary.copy(alpha = .42f)
-    KubaiGlyphIcon(KubaiIcon.PLUS_SQUARE, color, modifier.size(24.dp))
+    KubaiGlyphIcon(KubaiIcon.PLUS_SQUARE, modifier = modifier.size(24.dp),
+        alpha = if (enabled) 1f else .42f)
 }
 
 /** 行尾的方向箭头：16 网格的圆角细线，和 Kubai 图形的圆角语言一致，但不占一套双色图形。 */

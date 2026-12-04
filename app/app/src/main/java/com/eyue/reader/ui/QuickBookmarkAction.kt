@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.dp
         contentDescription = "快速添加书签"
         stateDescription = if (marked) "已添加书签" else "未添加书签"
     }) {
-        KubaiGlyphIcon(KubaiIcon.BOOKMARK, if (marked) colors.primary else colors.onSurface,
-            Modifier.graphicsLayer { translationY = shift.value.dp.toPx() })
+        KubaiGlyphIcon(KubaiIcon.BOOKMARK,
+            modifier = Modifier.graphicsLayer { translationY = shift.value.dp.toPx() }, alpha = if (marked) 1f else .55f)
     }
 }
