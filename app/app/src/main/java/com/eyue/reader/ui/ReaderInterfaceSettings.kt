@@ -108,12 +108,19 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
     if (!raster) ReaderSettingSection("文字与排版") {
         ReaderAdjustableSlider("字号", "阅读字号", settings.fontSize, 12f..36f, 1f,
             { onSettings(settings.copy(fontSize = it)) }, { it.roundToInt().toString() })
+        val fontOptions = ReaderFonts.bundled.map { it.name to it.label } + ("跟随系统" to "系统")
+        val selectedFontIndex = fontOptions.indexOfFirst { (name, _) -> settings.fontPath == null && settings.fontName == name }
         ReaderSettingRow("字体") {
-            // Shortcuts only: an imported face stays behind "全部字体", which lists the active one as 已选.
-            (ReaderFonts.bundled.map { it.name to it.label } + ("跟随系统" to "系统")).forEach { (name, label) ->
-                ReaderSettingChoice(label, settings.fontPath == null && settings.fontName == name,
-                    { selectFont(name, null) }, Modifier.testTag("reader_font_$name"))
+            // 字体是一组互斥选项：共用一个滑动胶囊（规范 g），和底部导航同一节奏。
+            ReaderChoiceGroup(selectedFontIndex) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    fontOptions.forEachIndexed { index, (name, label) ->
+                        ReaderSettingChoice(label, index == selectedFontIndex,
+                            { selectFont(name, null) }, Modifier.testTag("reader_font_$name"), groupIndex = index)
+                    }
+                }
             }
+            // 加粗与「全部字体」不是这组互斥选项的一部分，保留各自的选中/跳转样式。
             ReaderSettingChoice("加粗", settings.bold, { onSettings(settings.copy(bold = !settings.bold)) },
                 Modifier.testTag("reader_bold"))
             ReaderSettingChoice("全部字体", false, onFonts, Modifier.testTag("reader_more_fonts"), role = Role.Button)
@@ -124,12 +131,19 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
             { onSettings(settings.copy(paragraphSpacing = it)) }, { String.format(Locale.getDefault(), "%.1f", it) })
         ReaderAdjustableSlider("字距", "阅读字间距", settings.letterSpacing, -.2f..3f, .1f,
             { onSettings(settings.copy(letterSpacing = it)) }, { String.format(Locale.getDefault(), "%.1f", it) })
+        val conversions = listOf(ChineseConversion.ORIGINAL to "原文", ChineseConversion.SIMPLIFIED to "简体",
+            ChineseConversion.TRADITIONAL to "繁体")
+        val selectedConversion = conversions.indexOfFirst { it.first == settings.chineseConversion }.coerceAtLeast(0)
         ReaderSettingOptions("简繁") {
-            listOf(ChineseConversion.ORIGINAL to "原文", ChineseConversion.SIMPLIFIED to "简体",
-                ChineseConversion.TRADITIONAL to "繁体").forEach { (value, label) ->
-                ReaderSettingChoice(label, settings.chineseConversion == value,
-                    { onSettings(settings.copy(chineseConversion = value)) }, Modifier.weight(1f)
-                        .testTag("reader_conversion_${value.name.lowercase()}"))
+            // 三个等宽选项共用一个滑动胶囊；切换时前缘先动、尾缘跟上，与导航一致。
+            ReaderChoiceGroup(selectedConversion, Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    conversions.forEachIndexed { index, (value, label) ->
+                        ReaderSettingChoice(label, index == selectedConversion,
+                            { onSettings(settings.copy(chineseConversion = value)) }, Modifier.weight(1f)
+                                .testTag("reader_conversion_${value.name.lowercase()}"), groupIndex = index)
+                    }
+                }
             }
         }
     }
