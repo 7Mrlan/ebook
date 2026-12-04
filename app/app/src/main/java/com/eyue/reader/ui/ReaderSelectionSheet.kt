@@ -198,7 +198,7 @@ private fun ReaderSheetActionButton(action: ReaderSheetAction, appear: Float) {
             onClick = action.onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
-        KubaiGlyphIcon(action.icon, action.accent ?: ReaderSheetInk, Modifier.size(20.dp))
+        KubaiGlyphIcon(action.icon, action.accent, Modifier.size(20.dp))
         Spacer(Modifier.height(3.dp))
         Text(action.label, color = ReaderSheetInk, fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, softWrap = false)
@@ -213,7 +213,7 @@ private fun ReaderSheetCloseButton(onDismiss: () -> Unit) {
         .testTag("reader_selection_close")
         .semantics { contentDescription = "关闭选区菜单" },
         contentAlignment = Alignment.Center) {
-        KubaiGlyphIcon(KubaiIcon.CLOSE, ReaderSheetMuted, Modifier.size(13.dp))
+        KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(13.dp))
     }
 }
 

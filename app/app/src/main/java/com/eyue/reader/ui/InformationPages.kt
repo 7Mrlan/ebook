@@ -55,7 +55,7 @@ internal fun openAuthorLink(context: Context, url: String) {
     val context = LocalContext.current
     OutlinedButton(onClick = { openAuthorLink(context, url) }, modifier = Modifier.fillMaxWidth().testTag(tag)) {
         Text(label, Modifier.weight(1f))
-        KubaiGlyphIcon(KubaiIcon.EXTERNAL, MaterialTheme.colorScheme.primary, Modifier.size(18.dp)
+        KubaiGlyphIcon(KubaiIcon.EXTERNAL, modifier = Modifier.size(18.dp)
             .semantics { contentDescription = "在浏览器打开" })
     }
 }

@@ -75,7 +75,7 @@ internal fun ReaderCompactActionMenu(actions: List<ReaderCompactAction>, modifie
                     IconButton(onClick = { expanded = true }, modifier = Modifier
                         .width(with(density) { moreWidth.coerceAtMost(available).coerceAtLeast(1).toDp() })
                         .heightIn(min = 32.dp).testTag(moreTag).semantics { contentDescription = "更多操作" }) {
-                        KubaiGlyphIcon(KubaiIcon.MORE, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp))
+                        KubaiGlyphIcon(KubaiIcon.MORE, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded, { expanded = false }, modifier = Modifier.widthIn(max = menuWidth)) {
                         actions.drop(visibleCount).forEach { action ->

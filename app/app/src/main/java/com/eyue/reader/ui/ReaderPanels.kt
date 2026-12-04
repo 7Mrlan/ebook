@@ -191,7 +191,7 @@ private fun ReaderDialogFrame(title: String, settings: ReaderSettings, onClose: 
                 Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "关闭$title" }) {
-                        KubaiGlyphIcon(KubaiIcon.CLOSE, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+                        KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(22.dp))
                     }
                 }
                 Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) { content() }
@@ -278,7 +278,7 @@ internal fun ReaderAnnotationsPanel(
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     OutlinedTextField(query, onQuery, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp), singleLine = true,
         placeholder = { Text("搜索摘录、笔记或章节", fontSize = 12.sp) },
-        leadingIcon = { KubaiGlyphIcon(KubaiIcon.SEARCH, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp)) })
+        leadingIcon = { KubaiGlyphIcon(KubaiIcon.SEARCH, modifier = Modifier.size(18.dp)) })
     AnnotationFilterRow(kind, onKind, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), tagPrefix = "reader_annotation_filter")
     val matches = annotations.filter { item -> item.bookId == book.id && (kind == null || kind == item.kind) &&
         (query.isBlank() || "${item.quote} ${item.note} ${book.chapters.getOrNull(item.chapterIndex)?.title}".contains(query.trim(), ignoreCase = true))
@@ -305,7 +305,7 @@ internal fun ReaderAnnotationsPanel(
                     // row's remaining width and the ripple stretches into a coloured block.
                     IconButton(onClick = { onDelete(item.id) },
                         modifier = Modifier.size(40.dp).testTag("reader_annotation_delete")) {
-                        KubaiGlyphIcon(KubaiIcon.TRASH, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp))
+                        KubaiGlyphIcon(KubaiIcon.TRASH, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -463,14 +463,14 @@ internal fun ReaderContentsPanel(book: Book, chapter: Int, page: Int, settings: 
                                         if (fraction == null) LinearProgressIndicator(Modifier.fillMaxSize())
                                         else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxSize())
                                     }
-                                    KubaiGlyphIcon(KubaiIcon.HEADPHONES, colors.primary, Modifier.padding(top = 3.dp).size(12.dp)
+                                    KubaiGlyphIcon(KubaiIcon.HEADPHONES, modifier = Modifier.padding(top = 3.dp).size(12.dp)
                                         .testTag("reader_contents_generating_speech_icon_${item.chapter}"))
                                 } else if (generation != null && item.chapter in generation.selectedChapters &&
                                     item.chapter !in generation.completedChapters) Text("等待", Modifier.padding(horizontal = 6.dp)
                                     .testTag("reader_contents_speech_waiting_${item.chapter}"), fontSize = 11.sp, color = colors.onSurfaceVariant)
                                 else if (item.chapter in otherCachedSpeechChapters) Column(Modifier.padding(horizontal = 6.dp)
                                     .testTag("reader_contents_other_cached_speech_${item.chapter}"), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    KubaiGlyphIcon(KubaiIcon.HEADPHONES, colors.onSurfaceVariant, Modifier.size(16.dp))
+                                    KubaiGlyphIcon(KubaiIcon.HEADPHONES, modifier = Modifier.size(16.dp))
                                     Text("其他配置", fontSize = 10.sp, color = colors.onSurfaceVariant)
                                 }
                             }

@@ -301,21 +301,23 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).clipToBounds(), contentAlignment = Alignment.TopCenter) {
                     Column(Modifier.fillMaxSize().widthIn(max = 720.dp)) {
-                        if (tab != 2) ModeTabs(vm.mode, { vm.mode = it }, { showNotes = true }, { showImport = true },
+                        // 顶栏（模式切换 + 三个圆钮）只在阅读/书架出现。设置页没有这一行，
+                        // 它的高度变化发生在下一页 alpha=0 的那一帧，用户看不到；
+                        // 不再给高度做动画（布局动画本身就容易读成"抖"）。
+                        val tabMotion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+                        if (tab != 2) ModeTabs(vm.mode, { vm.mode = it },
+                            { showNotes = true }, { showImport = true },
                             importEnabled = !vm.loading, nightMode = dark, onToggleNight = toggleNight)
                         // 底部 tab 切换：只有新页面单向淡入 + 轻微上移，不交叉淡化。
                         // 交叉淡化要求旧页面在过渡期间仍被组合，会破坏"隐藏页不持有弹窗/副作用"的
                         // 不变量；单向淡入同样给出方向感，又不需要两页同时存活。
-                        val tabMotion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
-                        val tabEnter = remember { Animatable(1f) }
-                        var tabPlaced by remember { mutableStateOf(false) }
-                        LaunchedEffect(tab) {
-                            // 首次进入不播：只有真正换 tab 时才让新页面淡入。
-                            if (!tabPlaced) { tabPlaced = true; return@LaunchedEffect }
-                            if (tabMotion) {
-                                tabEnter.snapTo(0f)
-                                tabEnter.animateTo(1f, tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseOutExpo))
-                            } else tabEnter.snapTo(1f)
+                        // 关键：淡入值必须随 tab 重建并直接从 0 起步。早先用 remember 保留一个
+                        // 恒为 1 的 Animatable、在 LaunchedEffect 里再 snapTo(0)，切换那一帧
+                        // 新页面已经满不透明地画出来了，下一帧才压暗——看起来就是闪一下。
+                        val tabEnter = remember(tab) { Animatable(if (tabMotion) 0f else 1f) }
+                        LaunchedEffect(tabEnter) {
+                            if (tabEnter.value < 1f) tabEnter.animateTo(1f,
+                                tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseOutExpo))
                         }
                         val tabRisePx = with(LocalDensity.current) { 8.dp.toPx() }
                         // Descendant graphics layers (covers, press feedback, overscroll) may
@@ -469,7 +471,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                     showImport = false; tab = 1; vm.mode = LibraryMode.COMIC; folder.launch(null)
                                 }.padding(horizontal = 18.dp).testTag("import_from_folder"),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                KubaiGlyphIcon(KubaiIcon.FOLDER, MaterialTheme.colorScheme.primary, Modifier.size(22.dp))
+                                KubaiGlyphIcon(KubaiIcon.FOLDER, modifier = Modifier.size(22.dp))
                                 Text("从文件夹批量导入", fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
                                     modifier = Modifier.weight(1f).padding(start = 12.dp))
                                 Text("漫画", fontSize = 11.sp, color = Muted)

@@ -107,7 +107,7 @@ internal fun BookVoiceRolesDialog(book: Book, onSave: (List<BookVoiceRole>) -> U
                                         modifier = Modifier.testTag("role_target_enabled_${role.id}"))
                                     IconButton(onClick = { menu = false; deleting = role },
                                         modifier = Modifier.size(32.dp).testTag("role_target_delete_${role.id}")) {
-                                        KubaiGlyphIcon(KubaiIcon.CLOSE, MaterialTheme.colorScheme.error, Modifier.size(18.dp)
+                                        KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(18.dp)
                                             .semantics { contentDescription = "删除角色《${role.name}》" })
                                     }
                                     }
@@ -162,7 +162,7 @@ internal fun BookVoiceRolesDialog(book: Book, onSave: (List<BookVoiceRole>) -> U
                             Switch(role.enabled, { value -> onSave(book.voiceRoles.map { if (it.id == role.id) it.copy(enabled = value) else it }) },
                                 modifier = Modifier.testTag("role_enabled_${role.id}"))
                             IconButton(onClick = { deleting = role }, modifier = Modifier.size(36.dp).testTag("role_list_delete_${role.id}")) {
-                                KubaiGlyphIcon(KubaiIcon.CLOSE, MaterialTheme.colorScheme.error, Modifier.size(18.dp)
+                                KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(18.dp)
                                     .semantics { contentDescription = "删除角色《${role.name}》" })
                             }
                         }

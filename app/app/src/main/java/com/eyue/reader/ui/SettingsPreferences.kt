@@ -11,8 +11,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -297,13 +299,16 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
     modifier = Modifier.padding(horizontal = 16.dp)
 )
 
-/** 行首图标统一成同一种浅主色方片，颜色只由主色推导，不再一排六种彩色。 */
-@Composable private fun SettingTag(icon: KubaiIcon) {
-    val colors = MaterialTheme.colorScheme
+/**
+ * 行首图标：方片底与图标都用该图标自己的主色（与 icons.kubai.design 的 mixed 模式一致），
+ * 所以一排图标是有色的，但饱和度压在底片里，不会抢标题。
+ */
+@Composable private fun SettingTag(icon: KubaiIcon, interaction: MutableInteractionSource? = null) {
     val dark = LocalAppDarkTheme.current
-    Box(Modifier.size(32.dp).background(colors.primary.copy(alpha = if (dark) .16f else .09f), appShape(10.dp)),
+    val accent = icon.accent
+    Box(Modifier.size(32.dp).background(accent.copy(alpha = if (dark) .20f else .12f), appShape(10.dp)),
         contentAlignment = Alignment.Center) {
-        KubaiGlyphIcon(icon, colors.primary, Modifier.size(19.dp))
+        KubaiGlyphIcon(icon, modifier = Modifier.size(19.dp), interaction = interaction)
     }
 }
 
@@ -314,20 +319,26 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
 
 @Composable private fun SettingsToggle(title: String, summary: String, checked: Boolean, onChecked: (Boolean) -> Unit,
     tag: String, icon: KubaiIcon) {
+    // 开关本身是点击目标，行不额外可点；图标跟随开关的按压做动作。
+    val interaction = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        SettingTag(icon)
+        SettingTag(icon, interaction)
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 14.sp)
             Text(summary, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
-        Switch(checked, onChecked, modifier = Modifier.testTag(tag))
+        Switch(checked, onChecked, interactionSource = interaction, modifier = Modifier.testTag(tag))
     }
 }
 
 @Composable private fun SettingsLink(icon: KubaiIcon, title: String, value: String, tag: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).testTag(tag).padding(horizontal = 16.dp, vertical = 12.dp),
+    // 整行共用一个 interaction：点在行内任何位置，图标都会在抬手后做自己的动作。
+    val interaction = remember { MutableInteractionSource() }
+    Row(Modifier.fillMaxWidth()
+        .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+        .testTag(tag).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        SettingTag(icon)
+        SettingTag(icon, interaction)
         Text(title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (value.isNotBlank()) Text(value, Modifier.widthIn(max = 110.dp).padding(start = 8.dp), color = Muted, fontSize = 12.sp,

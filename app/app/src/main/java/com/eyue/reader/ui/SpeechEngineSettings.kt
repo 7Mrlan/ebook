@@ -81,7 +81,7 @@ internal fun safeAiSpeechTestMessage(message: String, secrets: List<String>): St
             }
             if (engine == SpeechEngine.AI) IconButton(onClick = { editing = config; showConfig = true },
                 modifier = Modifier.testTag("ai_speech_settings").semantics { contentDescription = "AI 语音配置" }) {
-                KubaiGlyphIcon(KubaiIcon.SETTINGS, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+                KubaiGlyphIcon(KubaiIcon.SETTINGS, modifier = Modifier.size(22.dp))
             }
         }
         if (engine == SpeechEngine.AI) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),

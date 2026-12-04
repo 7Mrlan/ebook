@@ -194,7 +194,7 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                 Box(Modifier.size(30.dp, 40.dp).clip(appShape(6.dp)).clickable {
                     onSettings(settings.copy(brightness = -1f))
                 }.semantics { contentDescription = "亮度跟随系统" }, contentAlignment = Alignment.Center) {
-                    KubaiGlyphIcon(KubaiIcon.SUN, colors.primary, Modifier.size(18.dp))
+                    KubaiGlyphIcon(KubaiIcon.SUN, modifier = Modifier.size(18.dp))
                 }
             })
     }
@@ -206,7 +206,7 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                     Triple(ReadingMode.VERTICAL_PAGED, "上下", KubaiIcon.READ)).forEach { (mode, label, icon) ->
                     ReaderSettingChoice(label, settings.readingMode == mode, { onSettings(settings.copy(readingMode = mode)) },
                         Modifier.weight(1f).testTag("reader_mode_${mode.name.lowercase()}"),
-                        leading = { KubaiGlyphIcon(icon, colors.primary, Modifier.size(15.dp)) })
+                        leading = { KubaiGlyphIcon(icon, modifier = Modifier.size(15.dp)) })
                 }
             }
             if (pageTurnEffects && settings.readingMode == ReadingMode.PAGED) ReaderSettingOptions("效果") {

@@ -86,7 +86,7 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
                     modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
                 OutlinedTextField(query, { query = it }, singleLine = true,
                     placeholder = { Text("查找书名、摘录或笔记", fontSize = 12.sp) },
-                    leadingIcon = { KubaiGlyphIcon(KubaiIcon.SEARCH, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp)) },
+                    leadingIcon = { KubaiGlyphIcon(KubaiIcon.SEARCH, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.fillMaxWidth())
                 AnnotationFilterRow(kind, { kind = it }, Modifier.padding(vertical = 4.dp), tagPrefix = "notebook_annotation_filter")
             }
