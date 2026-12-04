@@ -1,9 +1,9 @@
 {
-  "versionCode": 89,
-  "versionName": "3.0.0+build.89",
-  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v3.0.0+build.89",
-  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v3.0.0+build.89/Luoshu-3.0.0+build.89-release.apk",
-  "changelog": "本次代码更新：\n\n- Merge branch 'develop' into main: 界面连续性动画改造\n- feat(ui): 界面连续性动画改造\n- fix(reader): EPUB 跨段整编的即时预览与安全回滚\n- chore: point update manifest at published release\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
-  "sha256": "089ce8bad7a152081427a92b4811cb5aa51deb8d796db1b4d2f37863135c26d6",
-  "sizeBytes": 32065697
+  "versionCode": 90,
+  "versionName": "3.0.0+build.90",
+  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v3.0.0+build.90",
+  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v3.0.0+build.90/Luoshu-3.0.0+build.90-release.apk",
+  "changelog": "本次代码更新：\n\n- chore: 合并 develop 的界面修复以发布\n- fix(ui): 修复连续性改造遗留缺陷并引入液态玻璃材质\n- chore: point update manifest at published release\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
+  "sha256": "945069e6a18946f4c94a03a1ad107c10e6b11b63295359f3fba3a8708a45e569",
+  "sizeBytes": 32082077
 }
