@@ -88,6 +88,7 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
     onCleanup: ((LibraryCleanupKind, Boolean) -> Unit)? = null, speechCacheRevision: Int = 0,
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
+    onIconAppearance: (IconAppearance) -> Unit = {},
     onNavigate: () -> Unit = {}) {
     // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
     var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
@@ -132,7 +133,8 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
                 SettingsPageContent {
                     when (target) {
                         null -> {
-                            HomeSettings(state, onThemeMode, onEinkMode, onTabletDualPage, ::open, cloudConfigured)
+                            HomeSettings(state, onThemeMode, onEinkMode, onTabletDualPage,
+                                onIconAppearance, ::open, cloudConfigured)
                         }
                         SettingsPage.SPEECH -> {
                             SettingsCard { SpeechEngineSettings(state.speechEngine, aiSpeechConfig, onSpeechEngine, onSaveAiSpeech,
@@ -244,6 +246,7 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
 
 @Composable private fun HomeSettings(state: LibraryState, onThemeMode: (ThemeMode) -> Unit,
     onEinkMode: (Boolean) -> Unit, onTabletDualPage: (Boolean) -> Unit,
+    onIconAppearance: (IconAppearance) -> Unit,
     open: (SettingsPage) -> Unit, cloudConfigured: Boolean) {
     SettingsSectionLabel("外观")
     SettingsCard {
@@ -252,6 +255,7 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
             NightModeSegment(state.themeMode, onThemeMode)
         }
     }
+    SettingsCard { IconColorSettings(state.iconAppearance, onIconAppearance, "settings_icon_color") }
     SettingsSectionLabel("阅读")
     SettingsCard {
         SettingsToggle("墨水屏模式", "高对比度显示，关闭翻页动画", state.einkMode, onEinkMode,
@@ -305,7 +309,8 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
  */
 @Composable private fun SettingTag(icon: KubaiIcon, interaction: MutableInteractionSource? = null) {
     val dark = LocalAppDarkTheme.current
-    val accent = icon.accent
+    // 方片底跟图标当前配色走（混合/单色/自定义），不只取图标自带色。
+    val accent = kubaiAccent(icon, null)
     Box(Modifier.size(32.dp).background(accent.copy(alpha = if (dark) .20f else .12f), appShape(10.dp)),
         contentAlignment = Alignment.Center) {
         KubaiGlyphIcon(icon, modifier = Modifier.size(19.dp), interaction = interaction)
@@ -380,8 +385,13 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
             val on = value == mode
             val ink by animateColorAsState(if (on) colors.primary else colors.onSurfaceVariant,
                 tween(220, easing = MotionTokens.EaseInOut), label = "theme_segment_ink")
+            // 关掉 Material 涟漪：它在整格上画一块方形灰罩（截图里那个灰框就是这个），
+            // 改为在格子自己的 8dp 圆角里做极淡的主色按压。
+            val interaction = rememberPressInteraction()
             Box(Modifier.weight(1f).fillMaxHeight()
-                .selectable(on, role = Role.RadioButton, onClick = { onChange(mode) })
+                .pressTint(interaction, 8.dp)
+                .selectable(on, interactionSource = interaction, indication = null,
+                    role = Role.RadioButton, onClick = { onChange(mode) })
                 .testTag("settings_theme_${mode.name.lowercase()}"), contentAlignment = Alignment.Center) {
                 Text(label, fontSize = 12.sp, maxLines = 1, color = ink,
                     fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)

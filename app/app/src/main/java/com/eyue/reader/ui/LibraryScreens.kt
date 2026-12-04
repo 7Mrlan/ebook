@@ -158,7 +158,10 @@ import java.util.Locale
 @Composable private fun ShelfListRow(book: Book, onOpen: () -> Unit, onLongClick: () -> Unit,
     cloudInProgress: Boolean = false, cloudTaskLabel: String = "", cloudFraction: Float? = null,
     onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false) {
-    Row(Modifier.fillMaxWidth().combinedClickable(enabled = !book.cloudOnly, onClick = onOpen, onLongClick = onLongClick)
+    val interaction = rememberPressInteraction()
+    Row(Modifier.fillMaxWidth().pressScale(interaction)
+        .combinedClickable(interactionSource = interaction, indication = null,
+            enabled = !book.cloudOnly, onClick = onOpen, onLongClick = onLongClick)
         .testTag("shelf_list_row_${book.id}")) {
         BookCover(book, Modifier.width(56.dp).height(78.dp), null, cloudInProgress, cloudInProgress,
             cloudTaskLabel, cloudFraction, onCancelCloud, cloudCanCancel, cloudDirty)
@@ -219,8 +222,11 @@ import java.util.Locale
         Column(modifier.testTag("shelf_grid_cell_${book.id}")) {
             Box {
                 // 封面不再挂 ⋯ 与上传钮：单击阅读，长按弹操作面板。
+                val coverInteraction = rememberPressInteraction()
                 BookCover(book, Modifier.fillMaxWidth().aspectRatio(.80f)
-                    .combinedClickable(enabled = selectingBackup || !book.cloudOnly,
+                    .pressScale(coverInteraction)
+                    .combinedClickable(interactionSource = coverInteraction, indication = null,
+                        enabled = selectingBackup || !book.cloudOnly,
                         onClick = { if (selectingBackup) selectBackup(book) else onOpen(book) },
                         onLongClick = { if (!selectingBackup) onLongClick() }),
                     null, cloudProgress != null, cloudProgress != null, cloudProgress?.stage.orEmpty(),
@@ -233,7 +239,9 @@ import java.util.Locale
                     Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp)
                         .liquidGlass(10.dp, fill = if (picked) Olive else null)
                         .border(1.dp, if (picked) Olive else MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                        .clickable { selectBackup(book) }.testTag("backup_select_${book.id}"),
+                        .clickable(interactionSource = rememberPressInteraction(), indication = null) {
+                            selectBackup(book)
+                        }.testTag("backup_select_${book.id}"),
                         contentAlignment = Alignment.Center) {
                         if (picked) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(13.dp)
                             .semantics { contentDescription = "已选择《${book.title}》" })
@@ -246,7 +254,8 @@ import java.util.Locale
             Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, lineHeight = 19.sp,
                 modifier = Modifier.padding(top = 8.dp).testTag("shelf_book_title_${book.id}")
-                    .combinedClickable(enabled = selectingBackup || !book.cloudOnly,
+                    .combinedClickable(interactionSource = rememberPressInteraction(), indication = null,
+                        enabled = selectingBackup || !book.cloudOnly,
                         onClick = { if (selectingBackup) selectBackup(book) else onOpen(book) },
                         onLongClick = { if (!selectingBackup) onLongClick() }))
             if (book.author.isNotEmpty()) Text(book.author, fontSize = 11.sp, color = Muted,
@@ -668,7 +677,8 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                     }, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("shelf_batch_remove_space"))
                 }
                 item {
-                    Row(Modifier.fillMaxWidth().clickable(enabled = cloudConfigured) { includeCloud = !includeCloud; allowMetered = false },
+                    Row(Modifier.fillMaxWidth().clickable(interactionSource = rememberPressInteraction(), indication = null,
+                        enabled = cloudConfigured) { includeCloud = !includeCloud; allowMetered = false },
                         verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(cloud, { includeCloud = it; allowMetered = false }, enabled = cloudConfigured,
                             modifier = Modifier.testTag("shelf_batch_remove_cloud"))
@@ -726,7 +736,10 @@ private const val UNGROUPED_FILTER = "@ungrouped"
 }
 
 @Composable private fun ShelfMoveChoice(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Row(modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    val interaction = rememberPressInteraction()
+    Row(modifier.fillMaxWidth().pressTint(interaction, 10.dp)
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(20.dp))
     }
@@ -818,7 +831,8 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
                 }
                 if (cloudCanCancel && onCancelCloud != null) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
                     .background(MaterialTheme.colorScheme.surface, CircleShape)
-                    .clickable(onClick = onCancelCloud).testTag("cloud_book_cancel_${book.id}")
+                    .clickable(interactionSource = rememberPressInteraction(), indication = null, onClick = onCancelCloud)
+                    .testTag("cloud_book_cancel_${book.id}")
                     .semantics { contentDescription = "取消上传《${book.title}》" }, contentAlignment = Alignment.Center) {
                     KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(14.dp))
                 }
@@ -961,9 +975,11 @@ private data class SheetAction(val icon: KubaiIcon, val title: String, val value
                 }
             }
             StaggeredReveal(order = 3) {
+                val removeInteraction = rememberPressInteraction()
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
                     .clip(appShape(14.dp)).background(MaterialTheme.colorScheme.error.copy(alpha = .08f))
-                    .clickable(onClick = onDelete).padding(horizontal = 14.dp, vertical = 13.dp).testTag("sheet_remove_book"),
+                    .clickable(interactionSource = removeInteraction, indication = null, onClick = onDelete)
+                    .padding(horizontal = 14.dp, vertical = 13.dp).testTag("sheet_remove_book"),
                     verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.error.copy(alpha = .12f), appShape(10.dp)),
                         contentAlignment = Alignment.Center) {
@@ -980,7 +996,10 @@ private data class SheetAction(val icon: KubaiIcon, val title: String, val value
 @Composable private fun SheetQuick(icon: KubaiIcon, label: String, modifier: Modifier = Modifier,
     onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(modifier.clip(appShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
+    val interaction = rememberPressInteraction()
+    Column(modifier.clip(appShape(12.dp)).pressTint(interaction, 12.dp)
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(44.dp).background(colors.primary.copy(alpha = .09f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center) {
@@ -992,7 +1011,9 @@ private data class SheetAction(val icon: KubaiIcon, val title: String, val value
 
 @Composable private fun SheetRow(action: SheetAction) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().clickable(onClick = action.onClick)
+    val interaction = rememberPressInteraction()
+    Row(Modifier.fillMaxWidth().pressTint(interaction, 12.dp)
+        .clickable(interactionSource = interaction, indication = null, onClick = action.onClick)
         .padding(start = 14.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(32.dp).background(colors.onSurface.copy(alpha = .05f), appShape(9.dp)),

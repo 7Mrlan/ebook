@@ -68,8 +68,11 @@ internal fun ReaderSettingChoice(label: String, selected: Boolean, onClick: () -
     val ink by animateColorAsState(
         if (selected) colors.primary else colors.onSurfaceVariant,
         tween(180, easing = MotionTokens.EaseInOut), label = "setting_choice_ink")
+    // 关掉 Material 涟漪：它在选项块上铺一块方形灰罩。改成与选项同圆角的极淡主色按压。
+    val interaction = rememberPressInteraction()
     Surface(color = fill, contentColor = ink, shape = shape,
-        modifier = modifier.clip(shape).selectable(selected, onClick = onClick, role = role)) {
+        modifier = modifier.clip(shape).pressTint(interaction, 8.dp)
+            .selectable(selected, interactionSource = interaction, indication = null, onClick = onClick, role = role)) {
         Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             leading?.let { it(); Spacer(Modifier.width(5.dp)) }
@@ -82,7 +85,10 @@ internal fun ReaderSettingChoice(label: String, selected: Boolean, onClick: () -
 @Composable
 internal fun ReaderSettingToggle(label: String, checked: Boolean, modifier: Modifier = Modifier,
     description: String? = null, onChange: (Boolean) -> Unit) {
-    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
+    val interaction = rememberPressInteraction()
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .pressTint(interaction, 10.dp)
+        .toggleable(checked, interactionSource = interaction, indication = null, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
             Text(label, fontSize = 13.sp)
@@ -98,7 +104,11 @@ internal fun ReaderSettingAction(label: String, onClick: () -> Unit, modifier: M
     description: String? = null, selected: Boolean = false, leading: KubaiIcon? = null,
     content: (@Composable () -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(vertical = 5.dp),
+    val interaction = rememberPressInteraction()
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .pressTint(interaction, 10.dp)
+        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        .padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         leading?.let { KubaiGlyphIcon(it, modifier = Modifier.size(18.dp)) }
         Column(Modifier.weight(1f)) {

@@ -29,7 +29,8 @@ internal fun CleanupDialog(title: String, description: String, localBytes: Long?
                 localBytes == null -> "统计中…"
                 else -> Formatter.formatShortFileSize(LocalContext.current, localBytes)
             }, modifier = Modifier.testTag("${tag}_space"), style = MaterialTheme.typography.bodyMedium)
-            Row(Modifier.fillMaxWidth().clickable(enabled = cloudConfigured) { includeCloud = !includeCloud; allowMetered = false },
+            Row(Modifier.fillMaxWidth().clickable(interactionSource = rememberPressInteraction(), indication = null,
+                enabled = cloudConfigured) { includeCloud = !includeCloud; allowMetered = false },
                 verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(cloud, { includeCloud = it; allowMetered = false }, enabled = cloudConfigured,
                     modifier = Modifier.testTag("${tag}_cloud"))

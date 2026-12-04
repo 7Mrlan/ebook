@@ -119,7 +119,8 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
                     Spacer(Modifier.weight(1f))
                     Text("删除所选", fontSize = 14.sp, color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.clip(appShape(10.dp)).background(Color(0xFFFDECEA))
-                            .clickable(enabled = selected.isNotEmpty()) {
+                            .clickable(interactionSource = rememberPressInteraction(), indication = null,
+                        enabled = selected.isNotEmpty()) {
                                 selected.forEach(onDelete); exitSelection()
                             }.padding(horizontal = 18.dp, vertical = 10.dp).testTag("notebook_delete_selected"))
                 }
@@ -138,7 +139,7 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
             Row(Modifier.width(reach).fillMaxHeight().padding(vertical = 4.dp)
-                .clip(appShape(12.dp)).background(KindCoral).clickable(onClick = onDelete)
+                .clip(appShape(12.dp)).background(KindCoral).clickable(interactionSource = rememberPressInteraction(), indication = null, onClick = onDelete)
                 .testTag("annotation_delete_${annotation.id}"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 KubaiGlyphIcon(KubaiIcon.TRASH, Color.White, Modifier.size(18.dp))
@@ -159,7 +160,8 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
             .clip(appShape(12.dp))
             .background(if (picked) MaterialTheme.colorScheme.primaryContainer
                 else if (offset < -1f) MaterialTheme.colorScheme.background else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(interactionSource = rememberPressInteraction(), indication = null,
+                onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 10.dp, horizontal = 8.dp),
             verticalAlignment = Alignment.Top) {
             if (selecting) {

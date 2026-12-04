@@ -27,7 +27,10 @@ internal fun AnnotationFilterRow(kind: AnnotationKind?, onKind: (AnnotationKind?
             listOf(null to "全部", AnnotationKind.BOOKMARK to "书签", AnnotationKind.NOTE to "笔记",
                 AnnotationKind.HIGHLIGHT to "标记", AnnotationKind.UNDERLINE to "划线").forEach { (value, label) ->
                 val active = kind == value
-                Surface(onClick = { onKind(value) }, modifier = Modifier.heightIn(min = 32.dp).widthIn(min = 40.dp)
+                val interaction = rememberPressInteraction()
+                Surface(onClick = { onKind(value) }, interactionSource = interaction,
+                    modifier = Modifier.heightIn(min = 32.dp).widthIn(min = 40.dp)
+                    .pressTint(interaction, 9.dp)
                     .semantics { selected = active }.testTag("${tagPrefix}_${value?.name ?: "ALL"}"),
                     shape = RoundedCornerShape(9.dp),
                     border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),

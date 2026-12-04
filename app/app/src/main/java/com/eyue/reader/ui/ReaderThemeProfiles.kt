@@ -1,6 +1,7 @@
 package com.eyue.reader.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -89,9 +90,12 @@ internal fun ReaderThemeProfiles(settings: ReaderSettings, onSettings: (ReaderSe
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.weight(1f)) {
+                val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
                 LazyRow(Modifier.fillMaxWidth(), state = rowState, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     items(settings.appearanceProfiles, key = { it.id }) { profile ->
+                        // 新增/删除配置是列表重排（规范 h）：其余芯片从旧位置滑到新位置，
+                        // 新芯片淡入、被删的淡出。只做 transform，不重排布局。
                         ReaderThemeChip(profile, settings.activeAppearanceProfileId == profile.id, editing,
                             onClick = {
                                 onEditProfile(null)
@@ -99,7 +103,11 @@ internal fun ReaderThemeProfiles(settings: ReaderSettings, onSettings: (ReaderSe
                             }, onLongClick = {
                                 onSettings(settings.applyAppearanceProfile(profile))
                                 onEditProfile(profile.id)
-                            }, onDelete = { deleting = profile })
+                            }, onDelete = { deleting = profile },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                                fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                                placementSpec = if (motion) MotionTokens.reflow else snap()))
                     }
                 }
                 // A faded edge reads as "there is more" instead of looking like a clipped card.
@@ -126,7 +134,7 @@ internal fun ReaderThemeProfiles(settings: ReaderSettings, onSettings: (ReaderSe
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, editing: Boolean,
-    onClick: () -> Unit, onLongClick: () -> Unit, onDelete: () -> Unit) {
+    onClick: () -> Unit, onLongClick: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val shape = appShape(6.dp)
     val background = profile.appearance.background
@@ -134,12 +142,15 @@ private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, edit
     val previewColors = appColors(dark = false, eink = einkMode)
     val palette = readerPalette(background, background == ReaderBackground.DARK, previewColors, einkMode)
     val paper = if (background == ReaderBackground.IMAGE) colors.surfaceVariant else palette.background
+    val interaction = rememberPressInteraction()
     // 与阅读面板其它选项同一语言：选中是主色淡染块，未选中透明；描边只留发丝级。
     val selectedFill = colors.primary.copy(alpha = if (LocalAppDarkTheme.current) .24f else .13f)
     Surface(color = if (selected) selectedFill else Color.Transparent, shape = shape,
         border = BorderStroke(.5.dp, if (selected) colors.primary.copy(alpha = .55f) else colors.outlineVariant),
-        modifier = Modifier.clip(shape)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "编辑${profile.name}")
+        modifier = modifier.clip(shape)
+            .pressTint(interaction, 6.dp)
+            .combinedClickable(interactionSource = interaction, indication = null,
+                onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "编辑${profile.name}")
             .semantics { this.selected = selected }
             .testTag("reader_theme_${profile.id}")) {
         Row(Modifier.heightIn(min = 34.dp).padding(start = 8.dp, end = if (editing) 2.dp else 8.dp),
@@ -150,7 +161,8 @@ private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, edit
                 overflow = TextOverflow.Ellipsis,
                 color = if (selected) colors.primary else colors.onSurface,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-            if (editing) Box(Modifier.size(26.dp).clip(shape).clickable(onClick = onDelete)
+            if (editing) Box(Modifier.size(26.dp).clip(shape)
+                .clickable(interactionSource = rememberPressInteraction(), indication = null, onClick = onDelete)
                 .semantics { contentDescription = "删除${profile.name}" }.testTag("reader_delete_theme_${profile.id}"),
                 contentAlignment = Alignment.Center) {
                 KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(13.dp))
@@ -165,8 +177,11 @@ private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, edit
 private fun ReaderNewProfileChip(onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = appShape(6.dp)
+    val interaction = rememberPressInteraction()
     Surface(color = Color.Transparent, shape = shape, border = BorderStroke(.5.dp, colors.outlineVariant),
-        modifier = Modifier.clip(shape).clickable(onClick = onClick).testTag("reader_new_theme")) {
+        modifier = Modifier.clip(shape).pressTint(interaction, 6.dp)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .testTag("reader_new_theme")) {
         Row(Modifier.heightIn(min = 34.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             KubaiGlyphIcon(KubaiIcon.PLUS_SQUARE, modifier = Modifier.size(14.dp))

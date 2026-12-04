@@ -869,6 +869,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (storageReady) changed(state.copy(tabletDualPage = enabled))
     }
 
+    fun setIconAppearance(appearance: IconAppearance) {
+        if (storageReady) changed(state.copy(iconAppearance = appearance))
+    }
+
     fun toggleNightMode() = setThemeMode(if (state.settings.nightMode) ThemeMode.LIGHT else ThemeMode.DARK)
 
     private fun applySettings(settings: ReaderSettings, selectedMode: LibraryMode) {

@@ -13,6 +13,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -196,6 +198,21 @@ private fun DrawScope.kubaiDrawLayer(
  * 点击动效：给 interaction 就跟随整行/整钮的按压（推荐，行内点哪里都播）；
  * 不给则在图标自身的点击上播。两者都不消费事件，外层点击照常工作。
  */
+/** 当前界面的图标配色。应用界面与书内设置各提供一份，互不影响。 */
+internal val LocalIconAppearance = staticCompositionLocalOf { com.eyue.reader.data.IconAppearance.Default }
+
+/** 按配色模式解析一个图标的实际主色；tint 显式传入时优先。 */
+@Composable
+internal fun kubaiAccent(icon: KubaiIcon, tint: Color?): Color {
+    if (tint != null) return tint
+    val appearance = LocalIconAppearance.current
+    return when (appearance.mode) {
+        com.eyue.reader.data.IconColorMode.MIXED -> icon.accent
+        com.eyue.reader.data.IconColorMode.MONO -> MaterialTheme.colorScheme.onSurfaceVariant
+        com.eyue.reader.data.IconColorMode.CUSTOM -> Color(appearance.color)
+    }
+}
+
 @Composable
 internal fun KubaiGlyphIcon(
     icon: KubaiIcon,
@@ -205,7 +222,7 @@ internal fun KubaiGlyphIcon(
     interaction: MutableInteractionSource? = null,
 ) {
     val def = defs.getValue(icon)
-    val accent = tint ?: def.accent
+    val accent = kubaiAccent(icon, tint)
     val light = lerp(accent, Color.White, 0.6f)
     val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     val progress = remember(icon) { Animatable(0f) }

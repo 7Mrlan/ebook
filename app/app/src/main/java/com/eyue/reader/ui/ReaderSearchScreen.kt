@@ -433,7 +433,8 @@ private fun SearchResultCard(
         .background(Brush.linearGradient(palette.card))) {
         ReaderSearchEtching(dark, Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp))
         Column {
-            Column(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onNavigate)
+            Column(Modifier.fillMaxWidth().clickable(interactionSource = rememberPressInteraction(), indication = null,
+                enabled = enabled, onClick = onNavigate)
                 .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 12.dp)) {
                 Text(metadata, modifier = Modifier.padding(end = 30.dp, bottom = 9.dp),
                     color = palette.muted, fontSize = 10.5.sp, lineHeight = 17.sp,
