@@ -63,7 +63,7 @@ android {
         minSdk = 28
         targetSdk = 37
         versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 46
-        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "3.0.0"
+        versionName = providers.gradleProperty("releaseVersionName").orNull ?: "4.0.0"
     }
     signingConfigs {
         if (productionSigning.isNotEmpty()) create("production") {

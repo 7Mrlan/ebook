@@ -92,16 +92,21 @@ private fun kubaiTrack(from: Float, values: FloatArray, q: Float, ease: (Float) 
         values.copyInto(it, 1)
     }
     val m = points.size - 1
+    if (m <= 0) return from
     if (m == 1) return from + (points[1] - from) * ease(q)
-    val k = min(m - 1e-9f, max(0f, q * m))
+    // 上限必须真的小于 m。官方 JS 用 double，m-1e-9 能表示；Kotlin 的 Float 精度不够，
+    // m-1e-9f 会被舍入成 m，q=1 时 floor(k)=m，随后 way(m) 读 points[m+1] 越界。
+    // 这里用 double 算索引，并在取整后再夹一次，保证 a ≤ m-1、b ≤ m。
+    val kd = min(m - 1e-9, max(0.0, q.toDouble() * m))
     fun way(j: Int) = sign(points[j + 1] - points[j])
-    var a = floor(k).toInt()
-    var b = a + 1
+    var a = min(floor(kd).toInt(), m - 1)
+    var b = min(a + 1, m)
     val direction = way(a)
     if (direction != 0f) {
         while (a > 0 && way(a - 1) == direction) a--
         while (b < m && way(b) == direction) b++
     }
+    val k = kd.toFloat()
     val t = (k - a) / (b - a)
     return points[a] + (points[b] - points[a]) * (if (b == m) ease(t) else kubaiInOut(t))
 }
@@ -117,6 +122,13 @@ private fun kubaiPose(move: KubaiMove, q: Float): Map<String, Float> {
     }
     return out
 }
+
+/**
+ * 透明度与描边进度按官方 unit() 夹到 0..1。
+ * 回弹曲线（.34,1.56,.64,1）会让插值超过 1：w>1 时路径长度越界，
+ * 透明度 >1 在部分机型上也会被拒。缩放类不能夹（1.5 的放大是设计的一部分）。
+ */
+private fun kubaiUnit(v: Float): Float = min(1f, max(0f, v))
 
 private fun kubaiDuration(def: KubaiDef): Int {
     if (def.ms > 0) return def.ms
@@ -139,9 +151,9 @@ private fun DrawScope.kubaiDrawLayer(
     move: KubaiMove?,
     alpha: Float,
 ) {
-    val a = pose["a"] ?: 1f
+    val a = kubaiUnit(pose["a"] ?: 1f)
     if (a <= 0.01f) return
-    val w = pose["w"] ?: 1f
+    val w = kubaiUnit(pose["w"] ?: 1f)
     val ox = move?.originX ?: 8f
     val oy = move?.originY ?: 8f
     val matrix = Matrix().apply {
@@ -161,7 +173,9 @@ private fun DrawScope.kubaiDrawLayer(
                     if (length > 0f) {
                         if (w > 0.01f) {
                             val part = Path()
-                            PathMeasure().apply { setPath(path, false) }.getSegment(0f, length * w, part, true)
+                            // 终点必须落在 [0, length]：回弹超调时 w 会 >1。
+                            PathMeasure().apply { setPath(path, false) }
+                                .getSegment(0f, (length * w).coerceIn(0f, length), part, true)
                             drawPath(part, ink, alpha = tint,
                                 style = Stroke(layer.stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         }
