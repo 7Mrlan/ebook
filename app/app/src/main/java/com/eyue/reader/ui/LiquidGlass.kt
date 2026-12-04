@@ -205,10 +205,11 @@ internal fun DrawScope.drawGlassBar(style: GlassStyle, barTint: Color, radiusPx:
         size = Size(size.width, lift)
     )
     // 玻璃本体向下多画一个圆角半径，让下方两个圆角落在屏幕外——导航条只露上边两道圆角。
-    // 着色用调用方给的主题色（不是纯白）：导航下面就是纯纸面，白玻璃叠白纸等于没有边界，
-    // 带一点浅主色才读得出一块浮起来的板。
+    // 先铺主题底色（导航下面是 Scaffold 的空位，没有内容可透），再叠玻璃着色，
+    // 这样设置里的着色强度滑块对导航条同样生效。
     val body = Size(size.width, size.height + radiusPx)
     drawRoundRect(barTint, size = body, cornerRadius = topCorner)
+    if (style.tint.alpha > 0f) drawRoundRect(style.tint, size = body, cornerRadius = topCorner)
     // 竖向薄光：上浓下淡，读作一块有厚度的板而不是一层平涂底色。
     drawRoundRect(
         brush = Brush.verticalGradient(
