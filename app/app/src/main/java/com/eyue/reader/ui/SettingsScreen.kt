@@ -46,10 +46,10 @@ private fun annotationTint(kind: AnnotationKind) = when (kind) {
 }
 
 private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
-    AnnotationKind.BOOKMARK -> Icons.Outlined.BookmarkBorder
-    AnnotationKind.NOTE -> Icons.Outlined.EditNote
-    AnnotationKind.HIGHLIGHT -> Icons.Outlined.BorderColor
-    AnnotationKind.UNDERLINE -> Icons.Outlined.FormatUnderlined
+    AnnotationKind.BOOKMARK -> KubaiIcon.BOOKMARK
+    AnnotationKind.NOTE -> KubaiIcon.STICKY_NOTE
+    AnnotationKind.HIGHLIGHT -> KubaiIcon.PAINTBRUSH
+    AnnotationKind.UNDERLINE -> KubaiIcon.UNDERLINE
 }
 
 /**
@@ -86,7 +86,7 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
                     modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
                 OutlinedTextField(query, { query = it }, singleLine = true,
                     placeholder = { Text("查找书名、摘录或笔记", fontSize = 12.sp) },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)) },
+                    leadingIcon = { KubaiGlyphIcon(KubaiIcon.SEARCH, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp)) },
                     modifier = Modifier.fillMaxWidth())
                 AnnotationFilterRow(kind, { kind = it }, Modifier.padding(vertical = 4.dp), tagPrefix = "notebook_annotation_filter")
             }
@@ -141,7 +141,7 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
                 .clip(appShape(12.dp)).background(KindCoral).clickable(onClick = onDelete)
                 .testTag("annotation_delete_${annotation.id}"),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                Icon(appIcon(AppIcon.TRASH), "删除标注", Modifier.size(18.dp), tint = Color.White)
+                KubaiGlyphIcon(KubaiIcon.TRASH, Color.White, Modifier.size(18.dp))
                 Text("删除", fontSize = 11.sp, color = Color.White, modifier = Modifier.padding(top = 2.dp))
             }
         }
@@ -166,12 +166,12 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
                 Box(Modifier.padding(end = 10.dp, top = 2.dp).size(20.dp)
                     .background(if (picked) Olive else MaterialTheme.colorScheme.surface, CircleShape)
                     .border(1.dp, if (picked) Olive else Line, CircleShape), contentAlignment = Alignment.Center) {
-                    if (picked) Icon(Icons.Outlined.Check, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                    if (picked) KubaiGlyphIcon(KubaiIcon.CHECK, MaterialTheme.colorScheme.onPrimary, Modifier.size(13.dp))
                 }
             }
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(annotationGlyph(annotation.kind), null, tint = annotationTint(annotation.kind), modifier = Modifier.size(17.dp))
+                    KubaiGlyphIcon(annotationGlyph(annotation.kind), annotationTint(annotation.kind), Modifier.size(17.dp))
                     Text(bookTitle, fontSize = 12.sp, color = Muted,
                         modifier = Modifier.weight(1f).padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (annotation.kind == AnnotationKind.HIGHLIGHT) {

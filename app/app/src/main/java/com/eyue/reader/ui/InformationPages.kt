@@ -20,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
@@ -53,7 +55,8 @@ internal fun openAuthorLink(context: Context, url: String) {
     val context = LocalContext.current
     OutlinedButton(onClick = { openAuthorLink(context, url) }, modifier = Modifier.fillMaxWidth().testTag(tag)) {
         Text(label, Modifier.weight(1f))
-        Icon(Icons.Outlined.OpenInNew, "在浏览器打开", Modifier.size(18.dp))
+        KubaiGlyphIcon(KubaiIcon.EXTERNAL, MaterialTheme.colorScheme.primary, Modifier.size(18.dp)
+            .semantics { contentDescription = "在浏览器打开" })
     }
 }
 

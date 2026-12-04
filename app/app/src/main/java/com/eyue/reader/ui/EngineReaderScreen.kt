@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -694,22 +695,9 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
         EngineReaderContents(session, entry, book, onGenerateSpeech, speechGenerationBusy,
             speechGeneration, onCancelSpeech, cache, { navigate(it) })
     }
-    if (panel == "interface" || panel == "preferences" || panel == "annotations") ReaderFixedHalfSheet(settings, onDismiss = { panel = null }) {
-        if (book.format == BookFormat.EPUB && panel == "preferences") {
-            ReaderSourceReloadPolicySettings()
-            TextButton(onClick = { if (sourceChange != null) reloadPrompt = true else sourceReload.requestCheck() }, enabled = !reloading) { Text("检查并重载外部原件") }
-            when (val result = sourceReload.result) {
-                is ReaderSourceReloadCheck.Failed -> Text(result.message, color = MaterialTheme.colorScheme.error)
-                ReaderSourceReloadCheck.Checking -> Text("正在检查原件")
-                ReaderSourceReloadCheck.Unchanged -> Text("原件没有变化")
-                else -> Unit
-            }
-        }
-        if (editablePublication && panel == "preferences") TextButton(onClick = {
-            val current = sessionRef ?: return@TextButton
-            val target = current.metadata.readingOrder.getOrNull(current.entryIndex(current.location.value))?.anchor as? ReaderAnchor.Publication
-            target?.let { openEditor(it) }
-        }) { Text("编辑当前章节原文") }
+    if (panel == "interface" || panel == "preferences" || panel == "annotations") ReaderFixedHalfSheet(settings,
+        title = when (panel) { "interface" -> "界面设置"; "preferences" -> "阅读设置"; else -> "书签与笔记" },
+        onDismiss = { panel = null }) {
         when (panel) {
             "interface" -> ReaderCompactSettings(settings, book.format == BookFormat.PDF || session?.metadata?.fixedLayout == true,
                 onSettings, onImportFont, onImportBackground, { panel = "fonts" }, fontSelection,
@@ -718,9 +706,51 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                 // 页边距/翻页方式对整页排版的书没有意义，但「铺满宽度 / 完整显示」只对它们有意义。
                 fixedLayoutControls = book.format != BookFormat.PDF && session?.metadata?.fixedLayout == true)
             "preferences" -> ReaderPreferencesPanel(settings, onSettings, onResetDefaults,
-                sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true)
+                sourceCssAvailable = book.format != BookFormat.PDF && session?.metadata?.fixedLayout != true,
+                extraContent = {
+                    if (book.format == BookFormat.EPUB) {
+                        ReaderSourceReloadPolicySettings()
+                        ReaderSettingSection("原件操作") {
+                            ReaderSettingAction("检查并重载外部原件", onClick = {
+                                if (sourceChange != null) reloadPrompt = true else sourceReload.requestCheck()
+                            }, description = if (reloading) "正在重载…" else null,
+                                leading = KubaiIcon.ROTATE_CW)
+                            when (val result = sourceReload.result) {
+                                is ReaderSourceReloadCheck.Failed -> Text(result.message, Modifier.padding(start = 32.dp, top = 2.dp),
+                                    color = MaterialTheme.colorScheme.error, fontSize = 11.5.sp)
+                                ReaderSourceReloadCheck.Checking -> Text("正在检查原件", Modifier.padding(start = 32.dp, top = 2.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                                ReaderSourceReloadCheck.Unchanged -> Text("原件没有变化", Modifier.padding(start = 32.dp, top = 2.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.5.sp)
+                                else -> Unit
+                            }
+                            if (editablePublication) ReaderSettingAction("编辑当前章节原文", onClick = {
+                                val current = sessionRef
+                                if (current != null) {
+                                    val target = current.metadata.readingOrder.getOrNull(
+                                        current.entryIndex(current.location.value))?.anchor as? ReaderAnchor.Publication
+                                    target?.let { openEditor(it) }
+                                }
+                            }, description = "只改当前章节的源文件，保存后重新排版", leading = KubaiIcon.PEN)
+                        }
+                    } else if (editablePublication) {
+                        ReaderSettingSection("原件操作") {
+                            ReaderSettingAction("编辑当前章节原文", onClick = {
+                                val current = sessionRef
+                                if (current != null) {
+                                    val target = current.metadata.readingOrder.getOrNull(
+                                        current.entryIndex(current.location.value))?.anchor as? ReaderAnchor.Publication
+                                    target?.let { openEditor(it) }
+                                }
+                            }, description = "只改当前章节的源文件，保存后重新排版", leading = KubaiIcon.PEN)
+                        }
+                    }
+                })
             "annotations" -> {
-                TextButton(onClick = { panel = null; selectedPassage() }) { Text("标记当前选区") }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                    TextButton(onClick = { panel = null; selectedPassage() },
+                        contentPadding = PaddingValues(horizontal = 4.dp)) { Text("标记当前选区") }
+                }
                 ReaderAnnotationsPanel(book, book.format == BookFormat.PDF, annotations, annotationFilter, { annotationFilter = it },
                     annotationQuery, { annotationQuery = it }, { annotation ->
                     val target = annotation.readerAnchor?.let(ReaderAnchor::decode)

@@ -1,5 +1,7 @@
 package com.eyue.reader.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
@@ -224,8 +227,17 @@ internal fun ReaderSearchScreen(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
+        // Dialog 没有内置进场：搜索是全屏面板（spec c），做一次短淡入 + 轻微上移，
+        // 与目录全屏面板同一节奏；减弱动效下由 reducedOr 退化为 snap。
+        val enter = remember { Animatable(if (motion) 0f else 1f) }
+        LaunchedEffect(Unit) {
+            if (motion) enter.animateTo(1f, MotionTokens.expandSheet)
+        }
+        val risePx = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
         MaterialTheme(colorScheme = colorScheme) {
-            Surface(modifier = Modifier.fillMaxSize(), color = palette.background) {
+            Surface(modifier = Modifier.fillMaxSize()
+                .graphicsLayer { alpha = enter.value; translationY = risePx * (1f - enter.value) },
+                color = palette.background) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 5.dp),
                         verticalAlignment = Alignment.CenterVertically) {

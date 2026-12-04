@@ -51,7 +51,6 @@ internal fun ReaderCompactSettings(
     LaunchedEffect(themedSettings) {
         if (themedSettings != settings) onSettings(themedSettings)
     }
-    val editingProfile = themedSettings.appearanceProfiles.firstOrNull { it.id == editingProfileId }
     val updateSettings: (ReaderSettings) -> Unit = {
         // Invalidate at the action boundary as well as disposal: P -> Q -> P can
         // occur before composition observes Q, but its pending font is already stale.
@@ -62,8 +61,6 @@ internal fun ReaderCompactSettings(
         onSettings(it.autosaveAppearanceProfile())
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-        ReaderSettingsHeading("阅读外观", if (editingProfile == null) "调整会保存到当前阅读配置" else "正在编辑 ${editingProfile.name}",
-            Modifier.testTag("reader_interface_title"))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             ReaderThemeProfiles(themedSettings, updateSettings, editingProfileId, { editingProfileId = it }, onNewProfile = {
                 editingProfileId = null
@@ -85,10 +82,11 @@ internal fun ReaderCompactSettings(
 
 @Composable
 internal fun ReaderPreferencesPanel(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit,
-    onResetDefaults: () -> Unit = {}, sourceCssAvailable: Boolean = false) {
+    onResetDefaults: () -> Unit = {}, sourceCssAvailable: Boolean = false,
+    extraContent: (@Composable ColumnScope.() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-        ReaderSettingsHeading("阅读设置", "屏幕、操作与朗读")
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            extraContent?.invoke(this)
             ReaderPreferenceSettings(settings, onSettings, onResetDefaults, sourceCssAvailable)
             Spacer(Modifier.height(8.dp))
         }
@@ -196,19 +194,19 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                 Box(Modifier.size(30.dp, 40.dp).clip(appShape(6.dp)).clickable {
                     onSettings(settings.copy(brightness = -1f))
                 }.semantics { contentDescription = "亮度跟随系统" }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.BrightnessAuto, null, Modifier.size(18.dp), tint = colors.primary)
+                    KubaiGlyphIcon(KubaiIcon.SUN, colors.primary, Modifier.size(18.dp))
                 }
             })
     }
     if (layoutControls) {
         ReaderSettingSection("翻页方式") {
             ReaderSettingOptions(null) {
-                listOf(Triple(ReadingMode.SCROLL, "滚动", Icons.Outlined.UnfoldMore),
-                    Triple(ReadingMode.PAGED, "翻页", Icons.Outlined.SwapHoriz),
-                    Triple(ReadingMode.VERTICAL_PAGED, "上下", Icons.Outlined.SwapVert)).forEach { (mode, label, icon) ->
+                listOf(Triple(ReadingMode.SCROLL, "滚动", KubaiIcon.ARROW_UP_DOWN),
+                    Triple(ReadingMode.PAGED, "翻页", KubaiIcon.ARROW_LEFT_RIGHT),
+                    Triple(ReadingMode.VERTICAL_PAGED, "上下", KubaiIcon.READ)).forEach { (mode, label, icon) ->
                     ReaderSettingChoice(label, settings.readingMode == mode, { onSettings(settings.copy(readingMode = mode)) },
                         Modifier.weight(1f).testTag("reader_mode_${mode.name.lowercase()}"),
-                        leading = { Icon(icon, null, Modifier.size(15.dp)) })
+                        leading = { KubaiGlyphIcon(icon, colors.primary, Modifier.size(15.dp)) })
                 }
             }
             if (pageTurnEffects && settings.readingMode == ReadingMode.PAGED) ReaderSettingOptions("效果") {

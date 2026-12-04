@@ -11,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -69,8 +72,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             } else vm.settings(next)
         }
     }
-    EReadTheme(dark, vm.state.einkMode, motionEnabled,
-        tintLight = vm.state.glassTintLight, tintDark = vm.state.glassTintDark, skin = vm.state.skin) {
+    EReadTheme(dark, vm.state.einkMode, motionEnabled) {
       AppThemeMotionHost(appearanceMotion) {
         val state = vm.state.withResolvedTheme(systemDark)
         val settings = vm.readerSettings.copy(nightMode = dark)
@@ -290,13 +292,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         // 书架只在没有书打开时组合。开书后阅读页自己负责加载动画，书架不再留在下面，
         // 避免加载态与书架内容同时出现在画面上。
         if (book == null) {
-            // 玻璃皮肤把柔光渐变铺在 Scaffold 之下；Scaffold 容器透明，导航条、
-            // 搜索框、卡片才透得出背后的颜色。蓝色皮肤保持原来的纸面。
-            // 墨水屏不铺彩色底：玻璃皮肤在墨水屏下退化为黑白灰（材质 token 里另有回退）。
-            val glassSkin = vm.state.skin == AppSkin.GLASS && !vm.state.einkMode
+            // 只有一套纸面：Scaffold 用纸色，玻璃只作为浮在纸面上的材质出现在
+            // 导航条、顶栏按钮与卡片上，不再有第二套渐变背景皮肤。
             Box(Modifier.fillMaxSize()) {
-            if (glassSkin) GlassBackdrop(dark)
-            Scaffold(containerColor = if (glassSkin) Color.Transparent else Paper,
+            Scaffold(containerColor = Paper,
                 snackbarHost = { SnackbarHost(snack) }, bottomBar = {
                 AppNavigationBar(tab) { tab = it }
             }) { padding ->
@@ -304,9 +303,28 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                     Column(Modifier.fillMaxSize().widthIn(max = 720.dp)) {
                         if (tab != 2) ModeTabs(vm.mode, { vm.mode = it }, { showNotes = true }, { showImport = true },
                             importEnabled = !vm.loading, nightMode = dark, onToggleNight = toggleNight)
+                        // 底部 tab 切换：只有新页面单向淡入 + 轻微上移，不交叉淡化。
+                        // 交叉淡化要求旧页面在过渡期间仍被组合，会破坏"隐藏页不持有弹窗/副作用"的
+                        // 不变量；单向淡入同样给出方向感，又不需要两页同时存活。
+                        val tabMotion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+                        val tabEnter = remember { Animatable(1f) }
+                        var tabPlaced by remember { mutableStateOf(false) }
+                        LaunchedEffect(tab) {
+                            // 首次进入不播：只有真正换 tab 时才让新页面淡入。
+                            if (!tabPlaced) { tabPlaced = true; return@LaunchedEffect }
+                            if (tabMotion) {
+                                tabEnter.snapTo(0f)
+                                tabEnter.animateTo(1f, tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseOutExpo))
+                            } else tabEnter.snapTo(1f)
+                        }
+                        val tabRisePx = with(LocalDensity.current) { 8.dp.toPx() }
                         // Descendant graphics layers (covers, press feedback, overscroll) may
                         // draw outside lazy-list bounds; this viewport owns the chrome boundary.
-                        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("main_page_viewport")) {
+                        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("main_page_viewport")
+                            .graphicsLayer {
+                                alpha = tabEnter.value
+                                translationY = tabRisePx * (1f - tabEnter.value)
+                            }) {
                         if (vm.loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Olive) }
                         } else {
@@ -377,7 +395,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                             }
                                         }
                                         else -> SettingsScreen(state, { vm.settings(vm.readerSettings.copy(nightMode = it.nightMode)) }, vm::saveChapterRule,
-                                            ::importFont, vm::clearHistory, mode = LibraryMode.NOVEL, cloudAccount = vm.cloudAccount,
+                                            ::importFont, vm::clearHistory, cloudAccount = vm.cloudAccount,
                                             cloudServerUrl = vm.cloudServerUrl,
                                             cloudConfigured = vm.cloudConfigured, cloudBusy = vm.cloudBusy, cloudTaskLabel = vm.cloudTaskLabel,
                                             cloudFraction = vm.cloudFraction, onSaveCloudAccount = { account, password, server ->
@@ -405,10 +423,6 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                             }, speechCacheRevision = vm.aiSpeechCacheRevision,
                                             meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
                                             onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage,
-                                            onGlassTint = vm::setGlassTint, skin = vm.state.skin,
-                                            // 皮肤切换同样走一次旧帧光圈过渡：底色从纸面换成柔光渐变，
-                                            // 硬切会把整屏颜色与玻璃浓淡一起闪一下。
-                                            onSkin = { next -> appearanceMotion.change(themeView, motionEnabled) { vm.setSkin(next) } },
                                             onNavigate = appearanceMotion::finishForInteraction)
                                     }
                                 }
@@ -439,10 +453,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                 files.launch(arrayOf("*/*"))
                             }.padding(horizontal = 18.dp).testTag("import_from_files"),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Description, null, Modifier.size(22.dp), tint = Color.White)
+                            KubaiGlyphIcon(KubaiIcon.FILE_TEXT, Color.White, Modifier.size(22.dp))
                             Text("从文件导入", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                                 modifier = Modifier.weight(1f).padding(start = 12.dp))
-                            Icon(appIcon(AppIcon.CHEVRON), null, Modifier.size(18.dp), tint = Color.White.copy(alpha = .85f))
+                            RowChevron(Color.White.copy(alpha = .85f), Modifier.size(18.dp))
                         }
                     }
                     StaggeredReveal(order = 2) {
@@ -455,11 +469,11 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                     showImport = false; tab = 1; vm.mode = LibraryMode.COMIC; folder.launch(null)
                                 }.padding(horizontal = 18.dp).testTag("import_from_folder"),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Icon(appIcon(AppIcon.FOLDER), null, Modifier.size(22.dp), tint = Color(0xFFFFC24B))
+                                KubaiGlyphIcon(KubaiIcon.FOLDER, MaterialTheme.colorScheme.primary, Modifier.size(22.dp))
                                 Text("从文件夹批量导入", fontSize = 14.5.sp, fontWeight = FontWeight.Medium,
                                     modifier = Modifier.weight(1f).padding(start = 12.dp))
                                 Text("漫画", fontSize = 11.sp, color = Muted)
-                                Icon(appIcon(AppIcon.CHEVRON), null, Modifier.size(16.dp), tint = Muted)
+                                RowChevron(Muted, Modifier.size(16.dp))
                             }
                         }
                     }

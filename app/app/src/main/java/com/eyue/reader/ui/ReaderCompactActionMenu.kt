@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -73,8 +74,8 @@ internal fun ReaderCompactActionMenu(actions: List<ReaderCompactAction>, modifie
                 if (visibleCount < actions.size) Box {
                     IconButton(onClick = { expanded = true }, modifier = Modifier
                         .width(with(density) { moreWidth.coerceAtMost(available).coerceAtLeast(1).toDp() })
-                        .heightIn(min = 32.dp).testTag(moreTag)) {
-                        Icon(Icons.Outlined.MoreVert, "更多操作", Modifier.size(18.dp))
+                        .heightIn(min = 32.dp).testTag(moreTag).semantics { contentDescription = "更多操作" }) {
+                        KubaiGlyphIcon(KubaiIcon.MORE, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded, { expanded = false }, modifier = Modifier.widthIn(max = menuWidth)) {
                         actions.drop(visibleCount).forEach { action ->

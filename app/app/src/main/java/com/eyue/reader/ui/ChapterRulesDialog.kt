@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,7 +48,8 @@ import java.util.UUID
                                 onDelete(preset.id)
                             }, enabled = preset.id != "default" && preset.id != activeId,
                                 modifier = Modifier.testTag("chapter_rule_delete_${preset.id}")) {
-                                Icon(Icons.Outlined.DeleteOutline, "删除规则 ${preset.name}", Modifier.size(18.dp))
+                                KubaiGlyphIcon(KubaiIcon.TRASH, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp)
+                                    .semantics { contentDescription = "删除规则 ${preset.name}" })
                             }
                         }
                     }
