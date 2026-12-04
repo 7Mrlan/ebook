@@ -1,9 +1,9 @@
 {
-  "versionCode": 96,
-  "versionName": "4.1.0+build.96",
-  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v4.1.0+build.96",
-  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v4.1.0+build.96/Luoshu-4.1.0+build.96-release.apk",
-  "changelog": "本次代码更新：\n\n- chore: 合并图标配色与按压反馈到发布分支\n- chore(release): 版本升到 4.1.0 并更新日志\n- feat(ui): 全局去掉 Material 灰色涟漪，新增图标配色设置\n- chore: point update manifest at published release\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
-  "sha256": "e07f3433da823cd4db37b2bc11ace1ef93dd96ff483d54266dc3279fb477ed6c",
-  "sizeBytes": 32114849
+  "versionCode": 97,
+  "versionName": "4.2.0+build.97",
+  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v4.2.0+build.97",
+  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v4.2.0+build.97/Luoshu-4.2.0+build.97-release.apk",
+  "changelog": "本次代码更新：\n\n- chore: 合并选项滑动胶囊到发布分支\n- chore(release): 版本升到 4.2.0 并更新日志\n- chore: point update manifest at published release\n- feat(ui): 字体与简繁选项共用滑动胶囊\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
+  "sha256": "79a8eb237444b7f2566b531a85330b8b0f71525d2ca5e9bbdd6d0d45ea5388bb",
+  "sizeBytes": 32131233
 }
