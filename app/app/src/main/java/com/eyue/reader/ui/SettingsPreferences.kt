@@ -5,8 +5,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -31,11 +34,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -77,7 +84,8 @@ private enum class SettingsPage(val title: String) {
     onCleanup: ((LibraryCleanupKind, Boolean) -> Unit)? = null, speechCacheRevision: Int = 0,
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
-    onGlassTint: (Boolean, Float) -> Unit = { _, _ -> },
+    onGlassTint: (Boolean, Float) -> Unit = { _, _ -> }, skin: AppSkin = AppSkin.BLUE,
+    onSkin: (AppSkin) -> Unit = {},
     onNavigate: () -> Unit = {}) {
     // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
     var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
@@ -113,7 +121,7 @@ private enum class SettingsPage(val title: String) {
             when (page) {
                 null -> {
                     SettingsCard {
-                        AppSkinSelector()
+                        AppSkinSelector(state.skin, onSkin)
                         SettingsSeparator()
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("settings_theme"),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -123,10 +131,21 @@ private enum class SettingsPage(val title: String) {
                     }
                     // 玻璃着色强度：浅色与深色各存一份（原文第 5 节）。0 只剩描边与投影，
                     // 1 为设计值，1.5 最浓；切换主题时玻璃过渡到该主题自己的值。
+                    // 用自绘的细轨滑块，不用 M3 Slider：后者在这个尺寸下轨道过粗、拇指过大，
+                    // 和设置页其它行的密度对不上。
                     SettingsCard {
-                        GlassTintRow("浅色玻璃着色", state.glassTintLight, false, onGlassTint, "settings_glass_tint_light")
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            SettingTag(Icons.Outlined.Tune, TagViolet)
+                            Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("玻璃着色", fontSize = 14.sp)
+                                Text("0 只剩边缘光，100% 为设计值，150% 最浓", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                            }
+                        }
                         SettingsSeparator()
-                        GlassTintRow("深色玻璃着色", state.glassTintDark, true, onGlassTint, "settings_glass_tint_dark")
+                        GlassTintRow("浅色", state.glassTintLight, false, onGlassTint, "settings_glass_tint_light")
+                        SettingsSeparator()
+                        GlassTintRow("深色", state.glassTintDark, true, onGlassTint, "settings_glass_tint_dark")
                     }
                     SettingsCard {
                         SettingsToggle("墨水屏模式", "高对比度显示，关闭翻页动画", state.einkMode, onEinkMode, "settings_eink_mode",
@@ -239,7 +258,7 @@ private val TagCoral = Color(0xFFFF8B7B)
 private val TagViolet = Color(0xFFA78BFA)
 
 /** 30dp 圆角纸签：统一的不对称圆角与白色内图形。 */
-@Composable private fun SettingTag(icon: ImageVector, color: Color) {
+@Composable internal fun SettingTag(icon: ImageVector, color: Color) {
     Box(Modifier.size(30.dp).background(color, RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp, bottomEnd = 9.dp, bottomStart = 4.dp)),
         contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.size(18.dp), tint = Color.White)
@@ -260,19 +279,44 @@ private val TagViolet = Color(0xFFA78BFA)
 
 /**
  * 玻璃着色滑块。数值是倍率而不是百分比：0 = 只剩描边与投影，1 = 设计值，1.5 = 最浓。
- * 旁边同时画出这块玻璃的预览，拖的时候能直接看到浓淡，不用回书架。
+ *
+ * 用自绘细轨而不是 M3 Slider：后者在 2026 版里轨道粗、拇指大，和设置页其余行对不上。
+ * 卡片本身就是玻璃，拖动时整张卡片跟着变浓变淡，不需要再摆一个预览块。
  */
 @Composable private fun GlassTintRow(title: String, value: Float, dark: Boolean,
     onChange: (Boolean, Float) -> Unit, tag: String) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Text("${(value * 100).toInt()}%", fontSize = 12.sp, color = Muted)
-            }
-            Slider(value, { onChange(dark, it) }, valueRange = 0f..1.5f, modifier = Modifier.testTag(tag))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text("${(value * 100).toInt()}%", fontSize = 12.sp, color = Muted)
         }
-        Box(Modifier.padding(start = 14.dp).size(width = 56.dp, height = 32.dp).liquidGlass(11.dp))
+        TintSlider(value, { onChange(dark, it) }, tag, Modifier.padding(top = 10.dp))
+    }
+}
+
+/** 4dp 细轨 + 16dp 圆钮；位置只做绘图层，拖动即时跟手。 */
+@Composable private fun TintSlider(value: Float, onChange: (Float) -> Unit, tag: String, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    var width by remember { mutableFloatStateOf(1f) }
+    fun setFromX(x: Float) { onChange(((x / width) * 1.5f).coerceIn(0f, 1.5f)) }
+    Box(modifier.fillMaxWidth().height(28.dp)
+        .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
+        .pointerInput(Unit) { detectTapGestures { setFromX(it.x) } }
+        .pointerInput(Unit) { detectHorizontalDragGestures(onDragStart = { setFromX(it.x) }) { change, _ -> change.consume(); setFromX(change.position.x) } }
+        .semantics { progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1.5f) }
+        .testTag(tag)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val cy = size.height / 2f
+            val trackH = 4.dp.toPx()
+            val r = trackH / 2f
+            drawRoundRect(colors.outlineVariant, Offset(0f, cy - r), Size(size.width, trackH), CornerRadius(r, r))
+            val frac = (value / 1.5f).coerceIn(0f, 1f)
+            if (frac > 0f) drawRoundRect(colors.primary, Offset(0f, cy - r), Size(size.width * frac, trackH), CornerRadius(r, r))
+            val thumbR = 8.dp.toPx()
+            val thumbX = (size.width * frac).coerceIn(thumbR, size.width - thumbR)
+            drawCircle(colors.surface, thumbR, Offset(thumbX, cy))
+            drawCircle(colors.primary, thumbR, Offset(thumbX, cy), style = Stroke(2.dp.toPx()))
+        }
     }
 }
 

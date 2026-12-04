@@ -38,8 +38,13 @@ private fun DrawScope.drawScaled(path: String, color: Color) {
     withTransform({ scale(scale, scale, pivot = Offset.Zero) }) { drawPath(p, color) }
 }
 
-/** 日夜切换：夜间=紫罗兰月牙 + 琥珀星；日间=琥珀太阳。 */
+/** 日夜切换：夜间=紫罗兰月牙 + 琥珀星；日间=琥珀太阳。玻璃皮肤换 kubai 双色日/月。 */
 @Composable internal fun NightModeGlyph(night: Boolean, glyphSize: Dp = 24.dp, modifier: Modifier = Modifier) {
+    if (LocalAppSkin.current == com.eyue.reader.data.AppSkin.GLASS) {
+        KubaiGlyphIcon(if (night) KubaiIcon.MOON else KubaiIcon.SUN,
+            if (night) Violet else Amber, modifier.size(glyphSize))
+        return
+    }
     Canvas(modifier.size(glyphSize)) {
         if (night) {
             drawScaled(MOON_PATH, Violet)
@@ -61,8 +66,12 @@ private fun DrawScope.drawScaled(path: String, color: Color) {
     }
 }
 
-/** 书签与笔记：珊瑚实心书签 + 白色圆点。 */
+/** 书签与笔记：珊瑚实心书签 + 白色圆点。玻璃皮肤换 kubai 双色书签。 */
 @Composable internal fun NotesGlyph(glyphSize: Dp = 24.dp, modifier: Modifier = Modifier) {
+    if (LocalAppSkin.current == com.eyue.reader.data.AppSkin.GLASS) {
+        KubaiGlyphIcon(KubaiIcon.NOTES, Coral, modifier.size(glyphSize))
+        return
+    }
     Canvas(modifier.size(glyphSize)) {
         drawScaled(BOOKMARK_PATH, Coral)
         val s = size.minDimension / 24f
@@ -70,11 +79,15 @@ private fun DrawScope.drawScaled(path: String, color: Color) {
     }
 }
 
-/** 导入：主色加号。玻璃底由外层的 GlassIconButton 提供，这里只画图形。 */
+/** 导入：主色加号（玻璃皮肤换 kubai 双色加号方）。玻璃底由外层 GlassIconButton 提供。 */
 @Composable internal fun ImportGlyph(enabled: Boolean = true, modifier: Modifier = Modifier) {
+    val color = if (enabled) Accent else Accent.copy(alpha = .45f)
+    if (LocalAppSkin.current == com.eyue.reader.data.AppSkin.GLASS) {
+        KubaiGlyphIcon(KubaiIcon.IMPORT, color, modifier.size(24.dp))
+        return
+    }
     Canvas(modifier.size(24.dp)) {
         val s = size.minDimension / 24f
-        val color = if (enabled) Accent else Accent.copy(alpha = .45f)
         val stroke = 2.1f * s
         drawLine(color, Offset(12f * s, 5f * s), Offset(12f * s, 19f * s), stroke)
         drawLine(color, Offset(5f * s, 12f * s), Offset(19f * s, 12f * s), stroke)

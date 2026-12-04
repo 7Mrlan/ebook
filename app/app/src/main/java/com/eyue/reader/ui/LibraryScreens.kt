@@ -3,6 +3,7 @@ package com.eyue.reader.ui
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -49,6 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -99,9 +103,13 @@ import java.util.Locale
     val scale by animateFloatAsState(if (pressed) .98f else 1f,
         if (motion) spring(dampingRatio = .75f, stiffness = 700f) else snap(), label = "featured-cover")
     val pct = (book.progress.coerceIn(0f, 1f) * 100).toInt()
-    // 首书卡片：保留浅主色身份，但表面是液态玻璃（边缘光 + 内高光 + 投影），
-    // 与底部导航、顶栏按钮同一套材质，不是一块平涂色块。
-    Column(Modifier.fillMaxWidth().liquidGlass(20.dp, fill = MaterialTheme.colorScheme.primaryContainer)
+    // 首书卡片：保留浅主色身份，但表面是液态玻璃（边缘光 + 内高光 + 投影）。
+    // 玻璃皮肤下不用实心 primaryContainer——那会把背后的渐变完全挡住；
+    // 改成半透明白，让柔光从卡片底下透出来。
+    val glassSkin = LocalAppSkin.current == com.eyue.reader.data.AppSkin.GLASS
+    Column(Modifier.fillMaxWidth().liquidGlass(20.dp,
+        fill = if (glassSkin) Color.White.copy(alpha = if (LocalAppDarkTheme.current) .16f else .42f)
+        else MaterialTheme.colorScheme.primaryContainer)
         .padding(16.dp)) {
         Row(Modifier.fillMaxWidth()) {
             BookCover(book, Modifier.width(72.dp).height(108.dp).graphicsLayer { scaleX = scale; scaleY = scale }
@@ -348,11 +356,7 @@ private const val UNGROUPED_FILTER = "@ungrouped"
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 12.dp).testTag("shelf_status_filters"), verticalAlignment = Alignment.CenterVertically) {
-            listOf("全部", "在读", "读完").forEachIndexed { i, label ->
-                Text(label, fontSize = 12.sp, color = if (filter == i) Olive else Muted,
-                    fontWeight = if (filter == i) FontWeight.SemiBold else FontWeight.Normal,
-                    modifier = Modifier.clip(appShape(9.dp)).clickable { filter = i }.padding(end = 19.dp, top = 8.dp, bottom = 8.dp))
-            }
+            ShelfStatusFilter(filter, { filter = it })
             Spacer(Modifier.weight(1f))
             if (onCloudBatch != null || onRemoveBatch != null) {
                 IconButton(onClick = { selectingBackup = true },
@@ -850,6 +854,45 @@ private fun relativeTime(time: Long): String {
 }
 
 /* ---------------- 长按操作面板 ---------------- */
+
+/**
+ * 书架状态筛选：全部 / 在读 / 读完。
+ *
+ * 原来只是三个可点文字，按下时默认涟漪会在整行铺一层灰底，切选项也没有任何过渡。
+ * 现在是一排等宽格 + 一块滑动的浅色胶囊：选中块随 filter 连续滑动，文字颜色渐变，
+ * 默认涟漪关掉。玻璃皮肤下胶囊是更亮的白玻璃层，不另造一套视觉。
+ */
+@Composable private fun ShelfStatusFilter(filter: Int, onFilter: (Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val glassSkin = LocalAppSkin.current == com.eyue.reader.data.AppSkin.GLASS
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    val options = listOf("全部", "在读", "读完")
+    val slot by animateFloatAsState(filter.toFloat(), if (motion) MotionTokens.pill else snap(), label = "shelf_filter_slot")
+    val cellW = 56.dp
+    val cellH = 30.dp
+    val pillFill = if (glassSkin) Color.White.copy(alpha = if (LocalAppDarkTheme.current) .16f else .62f)
+        else colors.primaryContainer
+    Row(Modifier.height(cellH).clip(appShape(10.dp))
+        .drawBehind {
+            val w = cellW.toPx()
+            drawRoundRect(pillFill, Offset(slot * w, 0f), Size(w, size.height),
+                CornerRadius(10.dp.toPx()))
+        }, verticalAlignment = Alignment.CenterVertically) {
+        options.forEachIndexed { i, label ->
+            val selected = filter == i
+            val ink by animateColorAsState(if (selected) colors.primary else colors.onSurfaceVariant,
+                tween(200, easing = MotionTokens.EaseInOut), label = "shelf_filter_ink_$i")
+            val interaction = remember { MutableInteractionSource() }
+            Box(Modifier.width(cellW).fillMaxHeight()
+                .selectable(selected, interactionSource = interaction, indication = null,
+                    role = Role.Tab, onClick = { if (!selected) onFilter(i) })
+                .testTag("shelf_filter_$i"), contentAlignment = Alignment.Center) {
+                Text(label, fontSize = 12.sp, color = ink,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+}
 
 private val SheetSky = Color(0xFF5FA8F0)
 private val SheetAmber = Color(0xFFFFC24B)
