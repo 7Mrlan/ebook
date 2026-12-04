@@ -134,8 +134,10 @@ private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, edit
     val previewColors = appColors(dark = false, eink = einkMode)
     val palette = readerPalette(background, background == ReaderBackground.DARK, previewColors, einkMode)
     val paper = if (background == ReaderBackground.IMAGE) colors.surfaceVariant else palette.background
-    Surface(color = if (selected) colors.primaryContainer else Color.Transparent, shape = shape,
-        border = BorderStroke(if (selected) 1.5.dp else .5.dp, if (selected) colors.primary else colors.outlineVariant),
+    // 与阅读面板其它选项同一语言：选中是主色淡染块，未选中透明；描边只留发丝级。
+    val selectedFill = colors.primary.copy(alpha = if (LocalAppDarkTheme.current) .24f else .13f)
+    Surface(color = if (selected) selectedFill else Color.Transparent, shape = shape,
+        border = BorderStroke(.5.dp, if (selected) colors.primary.copy(alpha = .55f) else colors.outlineVariant),
         modifier = Modifier.clip(shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "编辑${profile.name}")
             .semantics { this.selected = selected }
@@ -146,13 +148,14 @@ private fun ReaderThemeChip(profile: ReaderThemeProfile, selected: Boolean, edit
                 .border(.5.dp, colors.outlineVariant, appShape(3.dp)))
             Text(profile.name, Modifier.widthIn(max = 84.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                color = if (selected) colors.primary else colors.onSurface,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
             if (editing) Box(Modifier.size(26.dp).clip(shape).clickable(onClick = onDelete)
                 .semantics { contentDescription = "删除${profile.name}" }.testTag("reader_delete_theme_${profile.id}"),
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Close, null, Modifier.size(13.dp), tint = colors.onSurfaceVariant)
-            } else if (selected) Icon(Icons.Outlined.Check, "当前配置", Modifier.size(13.dp), tint = colors.primary)
+                KubaiGlyphIcon(KubaiIcon.CLOSE, colors.onSurfaceVariant, Modifier.size(13.dp))
+            } else if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, colors.primary, Modifier.size(13.dp)
+                .semantics { contentDescription = "当前配置" })
         }
     }
 }
@@ -166,7 +169,7 @@ private fun ReaderNewProfileChip(onClick: () -> Unit) {
         modifier = Modifier.clip(shape).clickable(onClick = onClick).testTag("reader_new_theme")) {
         Row(Modifier.heightIn(min = 34.dp).padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(Icons.Outlined.Add, null, Modifier.size(14.dp), tint = colors.primary)
+            KubaiGlyphIcon(KubaiIcon.PLUS_SQUARE, colors.primary, Modifier.size(14.dp))
             Text("新建", style = MaterialTheme.typography.labelMedium, color = colors.primary)
         }
     }

@@ -24,8 +24,8 @@ internal fun ReaderSpeechStatusIcon(complete: Boolean, description: String? = nu
     Box(modifier.size(24.dp).semantics(mergeDescendants = true) {
         description?.let { contentDescription = it }
     }, contentAlignment = Alignment.Center) {
-        Icon(Icons.Outlined.Headphones, null, Modifier.fillMaxSize(), tint = tint)
-        if (complete) Icon(Icons.Outlined.Check, null, Modifier.size(10.dp).offset(y = 3.dp)
-            .testTag("reader_speech_complete_mark"), tint = tint)
+        KubaiGlyphIcon(KubaiIcon.HEADPHONES, tint, Modifier.fillMaxSize())
+        if (complete) KubaiGlyphIcon(KubaiIcon.CHECK, tint, Modifier.size(10.dp).offset(y = 3.dp)
+            .testTag("reader_speech_complete_mark"))
     }
 }

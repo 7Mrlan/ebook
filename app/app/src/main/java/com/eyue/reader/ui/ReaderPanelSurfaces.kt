@@ -24,23 +24,33 @@ import com.eyue.reader.data.ReaderSettings
 @Composable
 internal fun ReaderFixedHalfSheet(
     settings: ReaderSettings,
+    title: String,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    // The default drag handle occupies 48dp. Constrain the content rather than the modal's
-    // anchor modifier, so nested scrolling cannot grow or move the half-screen surface.
+    // The default drag handle occupies 48dp. The sheet now opens taller than half-screen:
+    // the settings list is long, and a 50% sheet forced every panel into a narrow inner
+    // scroll while its first section sat outside it. One height, one scroll per panel.
     val contentHeight = with(LocalDensity.current) {
-        (LocalWindowInfo.current.containerSize.height.toDp() * .5f - 48.dp).coerceAtLeast(1.dp)
+        (LocalWindowInfo.current.containerSize.height.toDp() * .74f - 48.dp).coerceAtLeast(1.dp)
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        sheetGesturesEnabled = false,
         containerColor = MaterialTheme.colorScheme.surface,
         shape = appShape(24.dp),
     ) {
         ReaderDialogAppearance(settings)
-        Column(Modifier.fillMaxWidth().height(contentHeight).testTag("reader_fixed_half_sheet"), content = content)
+        Column(Modifier.fillMaxWidth().height(contentHeight).testTag("reader_fixed_half_sheet")) {
+            Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 20.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = onDismiss, modifier = Modifier.testTag("reader_panel_close")) {
+                    KubaiGlyphIcon(KubaiIcon.CLOSE, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+                }
+            }
+            content()
+        }
     }
 }
 

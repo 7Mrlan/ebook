@@ -869,15 +869,6 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         if (storageReady) changed(state.copy(tabletDualPage = enabled))
     }
 
-    fun setGlassTint(dark: Boolean, value: Float) {
-        val clamped = value.coerceIn(0f, 1.5f)
-        if (storageReady) changed(if (dark) state.copy(glassTintDark = clamped) else state.copy(glassTintLight = clamped))
-    }
-
-    fun setSkin(skin: AppSkin) {
-        if (storageReady) changed(state.copy(skin = skin))
-    }
-
     fun toggleNightMode() = setThemeMode(if (state.settings.nightMode) ThemeMode.LIGHT else ThemeMode.DARK)
 
     private fun applySettings(settings: ReaderSettings, selectedMode: LibraryMode) {

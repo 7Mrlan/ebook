@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -79,8 +80,8 @@ internal fun safeAiSpeechTestMessage(message: String, secrets: List<String>): St
                 Text(if (engine == SpeechEngine.SYSTEM) "系统语音" else "AI 语音")
             }
             if (engine == SpeechEngine.AI) IconButton(onClick = { editing = config; showConfig = true },
-                modifier = Modifier.testTag("ai_speech_settings")) {
-                Icon(Icons.Outlined.Settings, contentDescription = "AI 语音配置")
+                modifier = Modifier.testTag("ai_speech_settings").semantics { contentDescription = "AI 语音配置" }) {
+                KubaiGlyphIcon(KubaiIcon.SETTINGS, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
             }
         }
         if (engine == SpeechEngine.AI) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -142,10 +143,11 @@ internal fun safeAiSpeechTestMessage(message: String, secrets: List<String>): St
                             modifier = Modifier.testTag("ai_speech_test_running").semantics { liveRegion = LiveRegionMode.Polite })
                     } else Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(if (testFailed) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
-                            if (testFailed) "测试连接失败" else "测试连接成功", Modifier.size(24.dp)
-                                .testTag(if (testFailed) "ai_speech_test_failed_icon" else "ai_speech_test_success_icon"),
-                            tint = if (testFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                        KubaiGlyphIcon(if (testFailed) KubaiIcon.TRIANGLE_ALERT else KubaiIcon.CHECK,
+                            if (testFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            Modifier.size(24.dp)
+                                .testTag(if (testFailed) "ai_speech_test_failed_icon" else "ai_speech_test_success_icon")
+                                .semantics { contentDescription = if (testFailed) "测试连接失败" else "测试连接成功" })
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(if (testFailed) "连接失败" else "连接成功", fontWeight = FontWeight.Bold,
                                 color = if (testFailed) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,

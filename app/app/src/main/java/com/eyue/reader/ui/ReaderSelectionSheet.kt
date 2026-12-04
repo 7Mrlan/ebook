@@ -75,7 +75,7 @@ internal data class ReaderSelectionRequest(
 private data class ReaderSheetAction(
     val id: String,
     val label: String,
-    val icon: ImageVector,
+    val icon: KubaiIcon,
     val accent: Color? = null,
     val onClick: () -> Unit,
 )
@@ -115,18 +115,18 @@ internal fun ReaderSelectionSheet(
     }
 
     val actions = buildList {
-        add(ReaderSheetAction("note", "笔记", Icons.Outlined.StickyNote2) { onNote() })
-        add(ReaderSheetAction("highlight", "标记", Icons.Outlined.FormatColorFill,
+        add(ReaderSheetAction("note", "笔记", KubaiIcon.STICKY_NOTE) { onNote() })
+        add(ReaderSheetAction("highlight", "标记", KubaiIcon.PAINTBRUSH,
             ReaderMarkColors.first().second.let { Color(it) }) { step = ReaderSelectionStep.MARK_COLORS })
         // 划线 commits immediately: it is a single visual mark, not a colour choice. It uses the
         // reader's default ink rather than whatever colour was last picked for 标记, so tapping
         // 划线 never produces a surprise hue.
-        add(ReaderSheetAction("underline", "划线", Icons.Outlined.FormatUnderlined) {
+        add(ReaderSheetAction("underline", "划线", KubaiIcon.UNDERLINE) {
             onUnderline(style, ReaderMarkColors.first().second)
         })
-        if (onEdit != null) add(ReaderSheetAction("edit", "编辑", Icons.Outlined.Edit) { onEdit() })
-        if (onRole != null) add(ReaderSheetAction("role", "角色", Icons.Outlined.RecordVoiceOver) { onRole() })
-        add(ReaderSheetAction("copy", "复制", Icons.Outlined.ContentCopy) { onCopy() })
+        if (onEdit != null) add(ReaderSheetAction("edit", "编辑", KubaiIcon.PEN) { onEdit() })
+        if (onRole != null) add(ReaderSheetAction("role", "角色", KubaiIcon.USERS) { onRole() })
+        add(ReaderSheetAction("copy", "复制", KubaiIcon.COPY) { onCopy() })
     }
 
     ReaderSelectionPopup(request.rect ?: fallback, motion, onDismiss, dismissOnClickOutside) { enter ->
@@ -198,8 +198,7 @@ private fun ReaderSheetActionButton(action: ReaderSheetAction, appear: Float) {
             onClick = action.onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center) {
-        Icon(action.icon, contentDescription = null, modifier = Modifier.size(20.dp),
-            tint = action.accent ?: ReaderSheetInk)
+        KubaiGlyphIcon(action.icon, action.accent ?: ReaderSheetInk, Modifier.size(20.dp))
         Spacer(Modifier.height(3.dp))
         Text(action.label, color = ReaderSheetInk, fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
             maxLines = 1, softWrap = false)
@@ -214,8 +213,7 @@ private fun ReaderSheetCloseButton(onDismiss: () -> Unit) {
         .testTag("reader_selection_close")
         .semantics { contentDescription = "关闭选区菜单" },
         contentAlignment = Alignment.Center) {
-        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp),
-            tint = ReaderSheetMuted)
+        KubaiGlyphIcon(KubaiIcon.CLOSE, ReaderSheetMuted, Modifier.size(13.dp))
     }
 }
 

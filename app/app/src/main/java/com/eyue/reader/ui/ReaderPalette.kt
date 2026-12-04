@@ -26,8 +26,8 @@ private val WarmNightPalette = ReaderPalette(Color(0xFF333333), Color(0xFFB4ADA3
 
 /**
  * Reading ink and paper belong to one palette, shared by both rendering paths and their previews.
- * PAPER/WHITE retain the app skin's existing daytime behavior; explicit reading pairs stay
- * independent of that skin. Night is an override, so leaving it restores the saved daytime paper.
+ * PAPER/WHITE follow the app's daytime paper; explicit reading pairs stay independent of it.
+ * Night is an override, so leaving it restores the saved daytime paper.
  * DARK remains a legacy serialized value; new night selections change nightMode, not that paper.
  */
 internal fun readerPalette(background: ReaderBackground, nightMode: Boolean, colors: ColorScheme,

@@ -1,15 +1,18 @@
 package com.eyue.reader.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -17,9 +20,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -36,18 +36,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.*
@@ -59,15 +55,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-private enum class SettingsPage(val title: String) {
-    SPEECH("朗读引擎"), CLOUD("WebDAV 备份与还原"), CACHE("清理缓存"),
-    FEEDBACK("问题反馈"), ABOUT("关于"),
-    PRIVACY("隐私政策"), TERMS("用户协议"), OPEN_SOURCE("开源相关"), CHANGELOG("更新日志")
+private enum class SettingsPage(val title: String, val subtitle: String) {
+    SPEECH("朗读引擎", "系统语音与 AI 语音"),
+    CLOUD("WebDAV 备份与还原", "连接、备份与恢复"),
+    CACHE("清理缓存", "释放本机空间"),
+    FEEDBACK("问题反馈", "告诉我们哪里不对"),
+    ABOUT("关于", "版本与许可"),
+    PRIVACY("隐私政策", "数据如何被使用"),
+    TERMS("用户协议", "使用洛书的约定"),
+    OPEN_SOURCE("开源相关", "上游项目与许可证"),
+    CHANGELOG("更新日志", "每个版本改了什么")
 }
 
 @Suppress("UNUSED_PARAMETER")
 @Composable fun SettingsScreen(state: LibraryState, onSettings: (ReaderSettings) -> Unit,
-    onChapterRule: (String) -> Unit, onImportFont: () -> Unit, onClearHistory: () -> Unit, mode: LibraryMode = LibraryMode.NOVEL,
+    onChapterRule: (String) -> Unit, onImportFont: () -> Unit, onClearHistory: () -> Unit,
     cloudAccount: String = "", cloudServerUrl: String = DEFAULT_WEBDAV_SERVER,
     cloudConfigured: Boolean = false, cloudBusy: Boolean = false, cloudTaskLabel: String = "",
     cloudFraction: Float? = null, onSaveCloudAccount: (String, String, String) -> Unit = { _, _, _ -> },
@@ -84,149 +86,118 @@ private enum class SettingsPage(val title: String) {
     onCleanup: ((LibraryCleanupKind, Boolean) -> Unit)? = null, speechCacheRevision: Int = 0,
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
-    onGlassTint: (Boolean, Float) -> Unit = { _, _ -> }, skin: AppSkin = AppSkin.BLUE,
-    onSkin: (AppSkin) -> Unit = {},
     onNavigate: () -> Unit = {}) {
     // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
     var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
         save = { stack -> stack.map { it.name } },
         restore = { names -> names.mapNotNull { name -> SettingsPage.entries.find { it.name == name } } }
     )) { mutableStateOf(emptyList<SettingsPage>()) }
+    var direction by remember { mutableIntStateOf(1) }
     var cleanup by remember { mutableStateOf<LibraryCleanupKind?>(null) }
     val page = pages.lastOrNull()
     val pageStates = rememberSaveableStateHolder()
     val context = LocalContext.current
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     val cleanupUsage by produceState<Result<LibraryCleanupUsage>?>(null, state, speechCacheRevision, page == SettingsPage.CACHE) {
         value = if (page != SettingsPage.CACHE) null else try {
             Result.success(withContext(Dispatchers.IO) { measureLibraryCleanup(context, state) })
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { Result.failure(failure) }
     }
-    fun open(value: SettingsPage) { onNavigate(); pages = pages + value }
-    fun back() { onNavigate(); pages = pages.dropLast(1) }
+    fun open(value: SettingsPage) { onNavigate(); direction = 1; pages = pages + value }
+    fun back() { onNavigate(); direction = -1; pages = pages.dropLast(1) }
     BackHandler(enabled = page != null, onBack = ::back)
     Column(Modifier.fillMaxSize().testTag("settings_screen")) {
-        if (page != null) Row(Modifier.fillMaxWidth().height(52.dp).semantics(mergeDescendants = true) {}.testTag("settings_subpage_header"),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back, modifier = Modifier.testTag("settings_back")) {
-                SwordArrow(SwordDirection.Left, contentDescription = "返回")
-            }
-            Text(page.title, style = MaterialTheme.typography.titleMedium)
-        }
+        SettingsHeader(page, onBack = ::back)
         // Each destination owns its scroll anchor. Reusing the home offset can hide
         // the first actions on a shorter child page after adding appearance choices.
-        pageStates.SaveableStateProvider(page?.name ?: "settings_home") {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            when (page) {
-                null -> {
-                    SettingsCard {
-                        AppSkinSelector(state.skin, onSkin)
-                        SettingsSeparator()
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("settings_theme"),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("夜间模式", Modifier.weight(1f), fontSize = 14.sp)
-                            NightModeSegment(state.themeMode, onThemeMode)
+        val pageTransition = if (motion) {
+            val forward = direction >= 0
+            val slideSpec = tween<IntOffset>(MotionTokens.SheetMs, easing = MotionTokens.EaseOutExpo)
+            val enter = slideInHorizontally(slideSpec) { width ->
+                (width / 10) * if (forward) 1 else -1
+            } + fadeIn(tween(220, easing = MotionTokens.EaseOutExpo))
+            val exit = slideOutHorizontally(slideSpec) { width ->
+                (width / 14) * if (forward) -1 else 1
+            } + fadeOut(tween(150))
+            enter togetherWith exit
+        } else fadeIn(snap()) togetherWith fadeOut(snap())
+        // 页面内容自己占满可用高度；AnimatedContent 的尺寸变化不做动画，
+        // 只让位移与透明度承担过渡，避免每帧重排整个设置页。
+        AnimatedContent(targetState = page, modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = { pageTransition }, label = "settings_page") { target ->
+            pageStates.SaveableStateProvider(target?.name ?: "settings_home") {
+                SettingsPageContent {
+                    when (target) {
+                        null -> {
+                            HomeSettings(state, onThemeMode, onEinkMode, onTabletDualPage, ::open, cloudConfigured)
                         }
-                    }
-                    // 玻璃着色强度：浅色与深色各存一份（原文第 5 节）。0 只剩描边与投影，
-                    // 1 为设计值，1.5 最浓；切换主题时玻璃过渡到该主题自己的值。
-                    // 用自绘的细轨滑块，不用 M3 Slider：后者在这个尺寸下轨道过粗、拇指过大，
-                    // 和设置页其它行的密度对不上。
-                    SettingsCard {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            SettingTag(Icons.Outlined.Tune, TagViolet)
-                            Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("玻璃着色", fontSize = 14.sp)
-                                Text("0 只剩边缘光，100% 为设计值，150% 最浓", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+                        SettingsPage.SPEECH -> {
+                            SettingsCard { SpeechEngineSettings(state.speechEngine, aiSpeechConfig, onSpeechEngine, onSaveAiSpeech,
+                                profiles = aiSpeechProfiles, onSelectProfile = onSelectAiSpeechProfile, onSaveProfile = onSaveAiSpeechProfile,
+                                onTestConnection = onTestAiSpeechConnection,
+                                fallbackEnabled = state.aiSpeechFallback, onFallbackEnabled = onAiSpeechFallback) }
+                            SettingsCard {
+                                SettingsLink(KubaiIcon.USERS, "通用角色", "${state.commonVoiceRoles.size} 个角色",
+                                    "settings_common_voice_roles", onCommonVoiceRoles)
+                            }
+                            SettingsCard {
+                                Text("各书角色音色", Modifier.padding(start = 16.dp, top = 14.dp, bottom = 2.dp),
+                                    fontSize = 12.sp, color = Muted, fontWeight = FontWeight.Medium)
+                                val books = state.books.filter { it.mode == LibraryMode.NOVEL && it.voiceRoles.isNotEmpty() }
+                                books.forEachIndexed { index, book ->
+                                    if (index > 0) SettingsSeparator()
+                                    SettingsLink(KubaiIcon.USERS, book.title, "${book.voiceRoles.size} 个角色",
+                                        "settings_book_roles_${book.id}", { onBookVoiceRoles(book.id) })
+                                }
+                                if (books.isEmpty()) Text("暂无角色信息", Modifier.padding(16.dp),
+                                    fontSize = 12.sp, color = Muted)
                             }
                         }
-                        SettingsSeparator()
-                        GlassTintRow("浅色", state.glassTintLight, false, onGlassTint, "settings_glass_tint_light")
-                        SettingsSeparator()
-                        GlassTintRow("深色", state.glassTintDark, true, onGlassTint, "settings_glass_tint_dark")
-                    }
-                    SettingsCard {
-                        SettingsToggle("墨水屏模式", "高对比度显示，关闭翻页动画", state.einkMode, onEinkMode, "settings_eink_mode",
-                            Icons.Outlined.Contrast, TagAmber)
-                        SettingsSeparator()
-                        SettingsToggle("平板横屏双页", "宽屏横向翻页时并排显示两页", state.tabletDualPage, onTabletDualPage, "settings_tablet_dual_page",
-                            Icons.AutoMirrored.Outlined.MenuBook, TagSoft)
-                        SettingsSeparator()
-                        SettingsLink(Icons.Outlined.Headphones, "朗读引擎", if (state.speechEngine == SpeechEngine.AI) "AI 语音" else "系统语音",
-                            "settings_speech", { open(SettingsPage.SPEECH) }, TagMint)
-                    }
-                    SettingsCard {
-                        SettingsLink(Icons.Outlined.Cloud, "WebDAV 备份与还原", if (cloudConfigured) "已连接" else "未配置",
-                            "settings_cloud", { open(SettingsPage.CLOUD) }, TagSky)
-                        SettingsSeparator()
-                        SettingsLink(Icons.Outlined.CleaningServices, "清理缓存", "", "settings_cache", { open(SettingsPage.CACHE) }, TagCoral)
-                        SettingsSeparator()
-                        SettingsLink(Icons.Outlined.Feedback, "问题反馈", "", "settings_feedback", { open(SettingsPage.FEEDBACK) }, TagViolet)
-                        SettingsSeparator()
-                        SettingsLink(Icons.Outlined.Info, "关于", "", "settings_about", { open(SettingsPage.ABOUT) }, TagAmber)
-                    }
-                    Text("全部数据与网络操作均为演示", Modifier.fillMaxWidth().padding(top = 4.dp),
-                        fontSize = 11.sp, color = Muted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
-                SettingsPage.SPEECH -> {
-                    SpeechEngineSettings(state.speechEngine, aiSpeechConfig, onSpeechEngine, onSaveAiSpeech,
-                    profiles = aiSpeechProfiles, onSelectProfile = onSelectAiSpeechProfile, onSaveProfile = onSaveAiSpeechProfile,
-                    onTestConnection = onTestAiSpeechConnection,
-                    fallbackEnabled = state.aiSpeechFallback, onFallbackEnabled = onAiSpeechFallback)
-                    SettingsCard {
-                        SettingsLink(Icons.Outlined.RecordVoiceOver, "通用角色", "${state.commonVoiceRoles.size} 个角色",
-                            "settings_common_voice_roles", onCommonVoiceRoles)
-                    }
-                    SettingsCard {
-                        Text("各书角色音色", Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
-                        state.books.filter { it.mode == LibraryMode.NOVEL && it.voiceRoles.isNotEmpty() }.forEach { book ->
-                            SettingsLink(Icons.Outlined.RecordVoiceOver, book.title, "${book.voiceRoles.size} 个角色",
-                                "settings_book_roles_${book.id}", { onBookVoiceRoles(book.id) })
+                        SettingsPage.CLOUD -> CloudBackupSettings(cloudAccount, cloudConfigured, state.cloudAutoBackup, cloudBusy,
+                            cloudTaskLabel, cloudFraction, onSaveCloudAccount, onTestCloudConnection, onCloudAutoBackup,
+                            onRestoreCloudBookInfo, onDisconnectCloud, cloudServerUrl, state.cloudAutoBackupMetered,
+                            onCloudAutoBackupMetered, onTestCloudDraftConnection)
+                        SettingsPage.CACHE -> SettingsCard {
+                            LibraryCleanupKind.entries.forEachIndexed { index, kind ->
+                                if (index > 0) SettingsSeparator()
+                                SettingsLink(when (kind) {
+                                    LibraryCleanupKind.HISTORY -> KubaiIcon.HISTORY
+                                    LibraryCleanupKind.AI_AUDIO -> KubaiIcon.HEADPHONES
+                                    LibraryCleanupKind.ANNOTATIONS -> KubaiIcon.STICKY_NOTE
+                                    LibraryCleanupKind.ROLES -> KubaiIcon.USERS
+                                }, cleanupTitle(kind), when {
+                                    cleanupUsage == null -> "统计中…"
+                                    cleanupUsage!!.isFailure -> "统计失败"
+                                    else -> android.text.format.Formatter.formatShortFileSize(context, cleanupUsage!!.getOrThrow().bytes(kind))
+                                }, cleanupTag(kind), { cleanup = kind })
+                            }
                         }
-                        if (state.books.none { it.mode == LibraryMode.NOVEL && it.voiceRoles.isNotEmpty() }) Text("暂无角色信息", Modifier.padding(16.dp))
-                    }
-                }
-                SettingsPage.CLOUD -> CloudBackupSettings(cloudAccount, cloudConfigured, state.cloudAutoBackup, cloudBusy,
-                    cloudTaskLabel, cloudFraction, onSaveCloudAccount, onTestCloudConnection, onCloudAutoBackup,
-                    onRestoreCloudBookInfo, onDisconnectCloud, cloudServerUrl, state.cloudAutoBackupMetered,
-                    onCloudAutoBackupMetered, onTestCloudDraftConnection)
-                SettingsPage.CACHE -> {
-                    SettingsCard {
-                        LibraryCleanupKind.entries.forEachIndexed { index, kind ->
-                            if (index > 0) SettingsSeparator()
-                            SettingsLink(when (kind) {
-                                LibraryCleanupKind.HISTORY -> Icons.Outlined.History
-                                LibraryCleanupKind.AI_AUDIO -> Icons.Outlined.Headphones
-                                LibraryCleanupKind.ANNOTATIONS -> Icons.Outlined.EditNote
-                                LibraryCleanupKind.ROLES -> Icons.Outlined.RecordVoiceOver
-                            }, cleanupTitle(kind), when {
-                                cleanupUsage == null -> "统计中…"
-                                cleanupUsage!!.isFailure -> "统计失败"
-                                else -> android.text.format.Formatter.formatShortFileSize(context, cleanupUsage!!.getOrThrow().bytes(kind))
-                            }, cleanupTag(kind), { cleanup = kind })
+                        SettingsPage.ABOUT -> {
+                            SettingsCard { AboutIntro(onOpenChangelog = { open(SettingsPage.CHANGELOG) }) }
+                            SettingsCard {
+                                listOf(SettingsPage.PRIVACY, SettingsPage.TERMS, SettingsPage.OPEN_SOURCE)
+                                    .forEachIndexed { index, destination ->
+                                        if (index > 0) SettingsSeparator()
+                                        SettingsLink(
+                                            when (destination) {
+                                                SettingsPage.PRIVACY -> KubaiIcon.SHIELD
+                                                SettingsPage.TERMS -> KubaiIcon.FILE_TEXT
+                                                else -> KubaiIcon.FILE_CODE
+                                            },
+                                            destination.title, "", "settings_about_${destination.name.lowercase()}"
+                                        ) { open(destination) }
+                                    }
+                            }
                         }
+                        SettingsPage.FEEDBACK -> SettingsCard { PageTextCard { FeedbackContent() } }
+                        SettingsPage.PRIVACY -> SettingsCard { PageTextCard { LegalDocumentContent("privacy") } }
+                        SettingsPage.TERMS -> SettingsCard { PageTextCard { LegalDocumentContent("terms") } }
+                        SettingsPage.OPEN_SOURCE -> SettingsCard { PageTextCard { OpenSourceContent() } }
+                        SettingsPage.CHANGELOG -> SettingsCard { PageTextCard { CurrentChangelogContent() } }
                     }
                 }
-                SettingsPage.ABOUT -> {
-                    SettingsCard {
-                        AboutIntro(onOpenChangelog = { open(SettingsPage.CHANGELOG) })
-                    }
-                    SettingsCard {
-                        listOf(SettingsPage.PRIVACY, SettingsPage.TERMS, SettingsPage.OPEN_SOURCE).forEachIndexed { index, destination ->
-                            if (index > 0) SettingsSeparator()
-                            SettingsLink(Icons.Outlined.ChevronRight, destination.title, "", "settings_about_${destination.name.lowercase()}", { open(destination) })
-                        }
-                    }
-                }
-                SettingsPage.FEEDBACK -> FeedbackContent()
-                SettingsPage.PRIVACY -> LegalDocumentContent("privacy")
-                SettingsPage.TERMS -> LegalDocumentContent("terms")
-                SettingsPage.OPEN_SOURCE -> OpenSourceContent()
-                SettingsPage.CHANGELOG -> CurrentChangelogContent()
             }
-        }
         }
     }
     cleanup?.let { kind ->
@@ -250,25 +221,101 @@ private enum class SettingsPage(val title: String) {
     }
 }
 
-private val TagAmber = Color(0xFFFFC24B)
-private val TagSoft = Color(0xFF7FA9F0)
-private val TagMint = Color(0xFF5FD0A0)
-private val TagSky = Color(0xFF5FA8F0)
-private val TagCoral = Color(0xFFFF8B7B)
-private val TagViolet = Color(0xFFA78BFA)
-
-/** 30dp 圆角纸签：统一的不对称圆角与白色内图形。 */
-@Composable internal fun SettingTag(icon: ImageVector, color: Color) {
-    Box(Modifier.size(30.dp).background(color, RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp, bottomEnd = 9.dp, bottomStart = 4.dp)),
-        contentAlignment = Alignment.Center) {
-        Icon(icon, null, Modifier.size(18.dp), tint = Color.White)
+@Composable private fun SettingsHeader(page: SettingsPage?, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 8.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (page != null) {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back")) {
+                SwordArrow(SwordDirection.Left, contentDescription = "返回")
+            }
+        } else Spacer(Modifier.width(12.dp))
+        AnimatedContent(targetState = page, transitionSpec = {
+            fadeIn(tween(180, easing = MotionTokens.EaseOutExpo)) togetherWith fadeOut(tween(120))
+        }, label = "settings_header") { target ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(target?.title ?: "设置", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(target?.subtitle ?: "外观、阅读与数据", fontSize = 11.5.sp, color = Muted)
+            }
+        }
     }
 }
 
-@Composable private fun SettingsToggle(title: String, summary: String, checked: Boolean, onChecked: (Boolean) -> Unit, tag: String,
-    icon: ImageVector = Icons.Outlined.Info, color: Color = TagSoft) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        SettingTag(icon, color)
+@Composable private fun HomeSettings(state: LibraryState, onThemeMode: (ThemeMode) -> Unit,
+    onEinkMode: (Boolean) -> Unit, onTabletDualPage: (Boolean) -> Unit,
+    open: (SettingsPage) -> Unit, cloudConfigured: Boolean) {
+    SettingsSectionLabel("外观")
+    SettingsCard {
+        SettingsRow {
+            Text("夜间模式", Modifier.weight(1f), fontSize = 14.sp)
+            NightModeSegment(state.themeMode, onThemeMode)
+        }
+    }
+    SettingsSectionLabel("阅读")
+    SettingsCard {
+        SettingsToggle("墨水屏模式", "高对比度显示，关闭翻页动画", state.einkMode, onEinkMode,
+            "settings_eink_mode", KubaiIcon.MONITOR)
+        SettingsSeparator()
+        SettingsToggle("平板横屏双页", "宽屏横向翻页时并排显示两页", state.tabletDualPage, onTabletDualPage,
+            "settings_tablet_dual_page", KubaiIcon.TABLET)
+        SettingsSeparator()
+        SettingsLink(KubaiIcon.HEADPHONES, "朗读引擎",
+            if (state.speechEngine == SpeechEngine.AI) "AI 语音" else "系统语音",
+            "settings_speech", { open(SettingsPage.SPEECH) })
+    }
+    SettingsSectionLabel("数据")
+    SettingsCard {
+        SettingsLink(KubaiIcon.CLOUD, "WebDAV 备份与还原",
+            if (cloudConfigured) "已连接" else "未配置", "settings_cloud", { open(SettingsPage.CLOUD) })
+        SettingsSeparator()
+        SettingsLink(KubaiIcon.ERASER, "清理缓存", "", "settings_cache", { open(SettingsPage.CACHE) })
+    }
+    SettingsSectionLabel("其他")
+    SettingsCard {
+        SettingsLink(KubaiIcon.MESSAGE, "问题反馈", "", "settings_feedback", { open(SettingsPage.FEEDBACK) })
+        SettingsSeparator()
+        SettingsLink(KubaiIcon.INFO, "关于", "", "settings_about", { open(SettingsPage.ABOUT) })
+    }
+}
+
+@Composable private fun SettingsPageContent(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+}
+
+@Composable private fun SettingsSectionLabel(text: String) {
+    Text(text, Modifier.padding(start = 6.dp, top = 6.dp), fontSize = 12.sp,
+        fontWeight = FontWeight.Medium, color = Muted)
+}
+
+/** 设置页的卡片也是玻璃面：浅色纸上靠投影、上缘光与发丝边读出厚度，而不是整块浅蓝。 */
+@Composable private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().liquidGlass(20.dp), content = content)
+}
+
+@Composable private fun SettingsSeparator() = HorizontalDivider(
+    color = Line.copy(alpha = .75f),
+    modifier = Modifier.padding(horizontal = 16.dp)
+)
+
+/** 行首图标统一成同一种浅主色方片，颜色只由主色推导，不再一排六种彩色。 */
+@Composable private fun SettingTag(icon: KubaiIcon) {
+    val colors = MaterialTheme.colorScheme
+    val dark = LocalAppDarkTheme.current
+    Box(Modifier.size(32.dp).background(colors.primary.copy(alpha = if (dark) .16f else .09f), appShape(10.dp)),
+        contentAlignment = Alignment.Center) {
+        KubaiGlyphIcon(icon, colors.primary, Modifier.size(19.dp))
+    }
+}
+
+@Composable private fun SettingsRow(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+@Composable private fun SettingsToggle(title: String, summary: String, checked: Boolean, onChecked: (Boolean) -> Unit,
+    tag: String, icon: KubaiIcon) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        SettingTag(icon)
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 14.sp)
             Text(summary, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
@@ -277,53 +324,25 @@ private val TagViolet = Color(0xFFA78BFA)
     }
 }
 
-/**
- * 玻璃着色滑块。数值是倍率而不是百分比：0 = 只剩描边与投影，1 = 设计值，1.5 = 最浓。
- *
- * 用自绘细轨而不是 M3 Slider：后者在 2026 版里轨道粗、拇指大，和设置页其余行对不上。
- * 卡片本身就是玻璃，拖动时整张卡片跟着变浓变淡，不需要再摆一个预览块。
- */
-@Composable private fun GlassTintRow(title: String, value: Float, dark: Boolean,
-    onChange: (Boolean, Float) -> Unit, tag: String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text("${(value * 100).toInt()}%", fontSize = 12.sp, color = Muted)
-        }
-        TintSlider(value, { onChange(dark, it) }, tag, Modifier.padding(top = 10.dp))
+@Composable private fun SettingsLink(icon: KubaiIcon, title: String, value: String, tag: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).testTag(tag).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        SettingTag(icon)
+        Text(title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 14.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (value.isNotBlank()) Text(value, Modifier.widthIn(max = 110.dp).padding(start = 8.dp), color = Muted, fontSize = 12.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        RowChevron(Muted.copy(alpha = .8f), Modifier.padding(start = 8.dp))
     }
 }
 
-/** 4dp 细轨 + 16dp 圆钮；位置只做绘图层，拖动即时跟手。 */
-@Composable private fun TintSlider(value: Float, onChange: (Float) -> Unit, tag: String, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    var width by remember { mutableFloatStateOf(1f) }
-    fun setFromX(x: Float) { onChange(((x / width) * 1.5f).coerceIn(0f, 1.5f)) }
-    Box(modifier.fillMaxWidth().height(28.dp)
-        .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
-        .pointerInput(Unit) { detectTapGestures { setFromX(it.x) } }
-        .pointerInput(Unit) { detectHorizontalDragGestures(onDragStart = { setFromX(it.x) }) { change, _ -> change.consume(); setFromX(change.position.x) } }
-        .semantics { progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1.5f) }
-        .testTag(tag)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val cy = size.height / 2f
-            val trackH = 4.dp.toPx()
-            val r = trackH / 2f
-            drawRoundRect(colors.outlineVariant, Offset(0f, cy - r), Size(size.width, trackH), CornerRadius(r, r))
-            val frac = (value / 1.5f).coerceIn(0f, 1f)
-            if (frac > 0f) drawRoundRect(colors.primary, Offset(0f, cy - r), Size(size.width * frac, trackH), CornerRadius(r, r))
-            val thumbR = 8.dp.toPx()
-            val thumbX = (size.width * frac).coerceIn(thumbR, size.width - thumbR)
-            drawCircle(colors.surface, thumbR, Offset(thumbX, cy))
-            drawCircle(colors.primary, thumbR, Offset(thumbX, cy), style = Stroke(2.dp.toPx()))
-        }
-    }
+@Composable private fun PageTextCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), content = content)
 }
 
 /**
  * 夜间模式三段：浅色 / 深色 / 系统。
- * 选中块是一枚会滑动的小玻璃（模式 g），主题切换时它从旧项滑到新项，与玻璃换色同时发生，
- * 不是选中底色瞬切。
+ * 选中块是一枚会滑动的小玻璃（模式 g），主题切换时它从旧项滑到新项，与玻璃换色同时发生。
  */
 @Composable private fun NightModeSegment(value: ThemeMode, onChange: (ThemeMode) -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -336,11 +355,10 @@ private val TagViolet = Color(0xFFA78BFA)
     val padPx = with(LocalDensity.current) { 3.dp.toPx() }
     Row(Modifier.width(168.dp).height(32.dp).clip(RoundedCornerShape(10.dp))
         // 顺序要紧：背景先画，选中块后画，否则 background 会盖住 drawBehind 里的胶囊。
-        .background(colors.primaryContainer.copy(alpha = .55f))
+        .background(colors.primaryContainer.copy(alpha = .58f))
         .drawBehind {
-            // 选中块：滑动的浅主色玻璃，位置随 slot 连续变化。
             val left = padPx + slot * pillW
-            drawRoundRect(colors.surface.copy(alpha = .96f), topLeft = Offset(left, padPx),
+            drawRoundRect(colors.surface.copy(alpha = .97f), topLeft = Offset(left, padPx),
                 size = Size(pillW, size.height - padPx * 2f), cornerRadius = CornerRadius(8.dp.toPx()))
             drawRoundRect(glass.highlightRim, topLeft = Offset(left, padPx),
                 size = Size(pillW, size.height - padPx * 2f), cornerRadius = CornerRadius(8.dp.toPx()),
@@ -371,26 +389,6 @@ private fun cleanupTitle(kind: LibraryCleanupKind) = when (kind) {
 private fun cleanupTag(kind: LibraryCleanupKind) = "settings_clear_" + when (kind) {
     LibraryCleanupKind.HISTORY -> "history"; LibraryCleanupKind.AI_AUDIO -> "ai_speech"
     LibraryCleanupKind.ANNOTATIONS -> "annotations"; LibraryCleanupKind.ROLES -> "roles"
-}
-
-@Composable private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    // 设置页的卡片也是玻璃面：拖动下面的着色滑块时，卡片本身就跟着变浓变淡，
-    // 不用跳回书架才能看到效果。圆角、内边距与文字排布不变。
-    Column(Modifier.fillMaxWidth().liquidGlass(18.dp), content = content)
-}
-
-@Composable private fun SettingsSeparator() = HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 16.dp))
-
-@Composable private fun SettingsLink(icon: ImageVector, title: String, value: String, tag: String, onClick: () -> Unit,
-    color: Color = TagSoft) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).testTag(tag).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        SettingTag(icon, color)
-        Text(title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 14.sp)
-        if (value.isNotBlank()) Text(value, Modifier.widthIn(max = 100.dp).padding(start = 8.dp), color = Muted, fontSize = 12.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.Outlined.ChevronRight, null, Modifier.padding(start = 6.dp).size(18.dp), tint = Muted)
-    }
 }
 
 @Composable internal fun CloudBackupSettings(account: String, configured: Boolean, autoBackup: Boolean, busy: Boolean,

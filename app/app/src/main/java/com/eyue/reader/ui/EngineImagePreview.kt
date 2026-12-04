@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -55,8 +57,9 @@ internal fun EngineImagePreview(session: ReaderSession, image: ReaderInteraction
             }
             if (bitmap == null && error == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
             error?.let { Text(it, Modifier.align(Alignment.Center).padding(24.dp), color = Color.White) }
-            IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)) {
-                Icon(Icons.Outlined.Close, "关闭图片预览", tint = Color.White)
+            IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)
+                .semantics { contentDescription = "关闭图片预览" }) {
+                KubaiGlyphIcon(KubaiIcon.CLOSE, Color.White, Modifier.size(24.dp))
             }
         }
     }

@@ -1,15 +1,13 @@
 package com.eyue.reader.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,6 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,7 +29,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
@@ -39,9 +37,9 @@ internal fun readerSliderValue(value: Float, range: ClosedFloatingPointRange<Flo
     (range.start + ((value.coerceIn(range) - range.start) / step).roundToInt() * step).coerceIn(range)
 
 /**
- * One row per setting: label, −, track, +, value. The reading panel holds nine sliders, so a
- * separate label/value line above every track cost ~48dp each and pushed the rest off-screen.
- * A track tap does nothing. A deliberate horizontal drag previews locally and submits once on release.
+ * 一行滑杆：标签与当前值在上，轨道占满整行。阅读面板里有九条滑杆，
+ * 旧的"标签 + − + 轨道 + + + 数值"五个元素挤在一行，轨道只剩中间一小段；
+ * 现在把步进按钮去掉，改用整行拖动与点击定位，数值放在标签右侧。
  */
 @Composable
 internal fun ReaderAdjustableSlider(label: String, description: String, value: Float,
@@ -63,25 +61,37 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
     }
     val color = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.outlineVariant
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(40.dp), fontSize = 12.sp, maxLines = 1,
-            color = MaterialTheme.colorScheme.onSurface)
-        ReaderSliderStep("−", "$description 减小", draft > range.start) {
-            commit(draft - step)
+    val thumbFill = MaterialTheme.colorScheme.surface
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+            Text(display(readerSliderValue(draft, range, step)), fontSize = 11.5.sp,
+                color = color, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            trailing?.invoke()
         }
-        Canvas(Modifier.weight(1f).height(40.dp)
+        Canvas(Modifier.fillMaxWidth().height(34.dp)
             .progressSemantics(readerSliderValue(draft, range, step), range,
                 (((range.endInclusive - range.start) / step).roundToInt() - 1).coerceAtLeast(0))
             .semantics {
                 contentDescription = description
                 setProgress { proposed -> commit(proposed); true }
-            }.pointerInput(range, step) {
+            }
+            .pointerInput(range, step) {
+                fun setFromX(x: Float) {
+                    val inset = 10.dp.toPx()
+                    val usable = (size.width - inset * 2f).coerceAtLeast(1f)
+                    val fraction = ((x - inset) / usable).coerceIn(0f, 1f)
+                    commit(range.start + fraction * (range.endInclusive - range.start))
+                }
+                detectTapGestures { setFromX(it.x) }
+            }
+            .pointerInput(range, step) {
                 var unrounded = latestValue
                 detectHorizontalDragGestures(onDragStart = { dragging = true; unrounded = draft },
                     onHorizontalDrag = { change, amount ->
                         change.consume()
-                        val padding = 10.dp.toPx()
-                        unrounded = (unrounded + amount / (size.width - 2 * padding).coerceAtLeast(1f) *
+                        val inset = 10.dp.toPx()
+                        unrounded = (unrounded + amount / (size.width - 2 * inset).coerceAtLeast(1f) *
                             (range.endInclusive - range.start)).coerceIn(range)
                         // Track the finger continuously; only the displayed number and final
                         // setting snap to steps. No persistence or reader reflow runs per pixel.
@@ -93,29 +103,17 @@ internal fun ReaderAdjustableSlider(label: String, description: String, value: F
             }) {
             val inset = 10.dp.toPx()
             val fraction = ((draft - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
-            val thumb = inset + (size.width - inset * 2).coerceAtLeast(0f) * fraction
-            val thickness = 3.dp.toPx()
-            drawLine(trackColor, Offset(inset, center.y), Offset(size.width - inset, center.y), thickness)
-            drawLine(color, Offset(inset, center.y), Offset(thumb, center.y), thickness)
-            drawCircle(color, 7.dp.toPx(), Offset(thumb, center.y))
+            val thumbX = inset + (size.width - inset * 2f).coerceAtLeast(0f) * fraction
+            val cy = size.height / 2f
+            val thickness = 5.dp.toPx()
+            val radius = thickness / 2f
+            drawRoundRect(trackColor, Offset(inset, cy - radius), Size(size.width - inset * 2f, thickness),
+                CornerRadius(radius, radius))
+            if (thumbX > inset + .5f) drawRoundRect(color, Offset(inset, cy - radius),
+                Size(thumbX - inset, thickness), CornerRadius(radius, radius))
+            val thumbR = 8.dp.toPx()
+            drawCircle(thumbFill, thumbR, Offset(thumbX, cy))
+            drawCircle(color, thumbR, Offset(thumbX, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
         }
-        ReaderSliderStep("+", "$description 增大", draft < range.endInclusive) {
-            commit(draft + step)
-        }
-        Text(display(readerSliderValue(draft, range, step)), Modifier.width(if (trailing == null) 38.dp else 32.dp), fontSize = 11.sp,
-            textAlign = TextAlign.End, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        trailing?.invoke()
-    }
-}
-
-@Composable
-private fun ReaderSliderStep(glyph: String, description: String, enabled: Boolean, onClick: () -> Unit) {
-    // Merged semantics keep the label and the click action on one node for both touch and TalkBack.
-    Box(Modifier.size(width = 30.dp, height = 40.dp)
-        .semantics(mergeDescendants = true) { contentDescription = description }
-        .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center) {
-        Text(glyph, fontSize = 17.sp,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant)
     }
 }

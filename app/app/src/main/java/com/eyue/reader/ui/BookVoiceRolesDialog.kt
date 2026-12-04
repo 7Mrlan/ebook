@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -105,7 +107,8 @@ internal fun BookVoiceRolesDialog(book: Book, onSave: (List<BookVoiceRole>) -> U
                                         modifier = Modifier.testTag("role_target_enabled_${role.id}"))
                                     IconButton(onClick = { menu = false; deleting = role },
                                         modifier = Modifier.size(32.dp).testTag("role_target_delete_${role.id}")) {
-                                        Icon(Icons.Outlined.Close, "删除角色《${role.name}》", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                                        KubaiGlyphIcon(KubaiIcon.CLOSE, MaterialTheme.colorScheme.error, Modifier.size(18.dp)
+                                            .semantics { contentDescription = "删除角色《${role.name}》" })
                                     }
                                     }
                                 }) }
@@ -159,7 +162,8 @@ internal fun BookVoiceRolesDialog(book: Book, onSave: (List<BookVoiceRole>) -> U
                             Switch(role.enabled, { value -> onSave(book.voiceRoles.map { if (it.id == role.id) it.copy(enabled = value) else it }) },
                                 modifier = Modifier.testTag("role_enabled_${role.id}"))
                             IconButton(onClick = { deleting = role }, modifier = Modifier.size(36.dp).testTag("role_list_delete_${role.id}")) {
-                                Icon(Icons.Outlined.Close, "删除角色《${role.name}》", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                                KubaiGlyphIcon(KubaiIcon.CLOSE, MaterialTheme.colorScheme.error, Modifier.size(18.dp)
+                                    .semantics { contentDescription = "删除角色《${role.name}》" })
                             }
                         }
                     }

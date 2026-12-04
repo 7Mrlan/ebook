@@ -1,16 +1,18 @@
 package com.eyue.reader.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -18,38 +20,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-
-@Composable
-internal fun ReaderSettingsHeading(title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth().padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }
-}
+import androidx.compose.ui.unit.sp
 
 /** The surface a settings group sits on. Shared so scrolled edges can fade into the same colour. */
 @Composable
 internal fun readerSectionFill(): Color {
-    return MaterialTheme.colorScheme.surface
+    val colors = MaterialTheme.colorScheme
+    return if (LocalAppDarkTheme.current) colors.surfaceContainerHigh.copy(alpha = .62f)
+    else colors.background.copy(alpha = .72f)
 }
 
 /**
- * Group geometry follows the app skin; spacing and reading order stay identical across skins.
- * Spacing stays tight on purpose: this sheet is scanned top to bottom, so the divider separates
- * groups instead of padded emptiness.
+ * 设置分组：圆角卡片，标题、说明与内容在一张面上。
+ * 阅读面板的内容多，卡片把分组边界交代清楚，滚动时不会一长条全是分隔线。
  */
 @Composable
 internal fun ReaderSettingSection(title: String, subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    val shape = appShape(16.dp)
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(shape)
+        .background(readerSectionFill())
+        .border(1.dp, colors.outlineVariant.copy(alpha = .72f), shape)
+        .padding(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             trailing?.invoke()
         }
-        subtitle?.let { Text(it, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+        subtitle?.let {
+            Text(it, Modifier.padding(top = 3.dp), fontSize = 11.5.sp, lineHeight = 17.sp, color = colors.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(7.dp))
         content()
-        HorizontalDivider(Modifier.padding(top = 12.dp), color = colors.outlineVariant)
     }
 }
 
@@ -57,15 +59,20 @@ internal fun ReaderSettingSection(title: String, subtitle: String? = null,
 internal fun ReaderSettingChoice(label: String, selected: Boolean, onClick: () -> Unit,
     modifier: Modifier = Modifier, role: Role = Role.RadioButton, leading: (@Composable () -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
-    val shape = appShape(6.dp)
-    Surface(color = if (selected) colors.primaryContainer else colors.surface,
-        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-        shape = shape, border = BorderStroke(if (selected) 1.5.dp else .5.dp, if (selected) colors.primary else colors.outlineVariant),
+    val dark = LocalAppDarkTheme.current
+    val shape = appShape(8.dp)
+    val fill by animateColorAsState(
+        if (selected) colors.primary.copy(alpha = if (dark) .24f else .13f) else Color.Transparent,
+        tween(180, easing = MotionTokens.EaseInOut), label = "setting_choice_fill")
+    val ink by animateColorAsState(
+        if (selected) colors.primary else colors.onSurfaceVariant,
+        tween(180, easing = MotionTokens.EaseInOut), label = "setting_choice_ink")
+    Surface(color = fill, contentColor = ink, shape = shape,
         modifier = modifier.clip(shape).selectable(selected, onClick = onClick, role = role)) {
-        Row(Modifier.heightIn(min = 34.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+        Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             leading?.let { it(); Spacer(Modifier.width(5.dp)) }
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+            Text(label, fontSize = 11.5.sp, maxLines = 1,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
         }
     }
@@ -74,11 +81,12 @@ internal fun ReaderSettingChoice(label: String, selected: Boolean, onClick: () -
 @Composable
 internal fun ReaderSettingToggle(label: String, checked: Boolean, modifier: Modifier = Modifier,
     description: String? = null, onChange: (Boolean) -> Unit) {
-    Row(modifier.fillMaxWidth().heightIn(min = 40.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
+            Text(label, fontSize = 13.sp)
+            description?.let { Text(it, Modifier.padding(top = 1.dp), fontSize = 11.5.sp, lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         Switch(checked, onCheckedChange = null)
     }
@@ -86,28 +94,38 @@ internal fun ReaderSettingToggle(label: String, checked: Boolean, modifier: Modi
 
 @Composable
 internal fun ReaderSettingAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    description: String? = null, selected: Boolean = false, content: (@Composable () -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = onClick).padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    description: String? = null, selected: Boolean = false, leading: KubaiIcon? = null,
+    content: (@Composable () -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        leading?.let { KubaiGlyphIcon(it, colors.primary, Modifier.size(18.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-            description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Text(label, fontSize = 13.sp,
+                color = if (selected) colors.primary else colors.onSurface)
+            description?.let { Text(it, Modifier.padding(top = 1.dp), fontSize = 11.5.sp, lineHeight = 16.sp,
+                color = colors.onSurfaceVariant) }
         }
         if (content != null) content()
-        else Icon(if (selected) Icons.Outlined.Check else Icons.Outlined.ChevronRight,
-            if (selected) "已选择" else null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        else if (selected) KubaiGlyphIcon(KubaiIcon.CHECK, colors.primary, Modifier.size(18.dp))
+        else RowChevron(colors.onSurfaceVariant.copy(alpha = .75f))
     }
 }
 
-/** A labeled row of equal-width segments, for mutually exclusive options that should read as one control. */
+/**
+ * 一组互斥选项共用一条浅色轨道，选中的一段是主色淡染的圆角块。
+ * 标签单独占左侧，选项等宽，点击目标比原来的小边框块更高。
+ */
 @Composable
 internal fun ReaderSettingOptions(label: String?, content: @Composable RowScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (label != null) Text(label, Modifier.width(40.dp), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (label != null) Text(label, Modifier.width(44.dp), fontSize = 11.5.sp,
+            color = colors.onSurfaceVariant, maxLines = 1)
+        Row(Modifier.weight(1f).clip(appShape(10.dp))
+            .background(colors.onSurface.copy(alpha = .05f)).padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), content = content)
     }
 }
 
@@ -117,8 +135,8 @@ internal fun ReaderSettingOptions(label: String?, content: @Composable RowScope.
 @Composable
 internal fun ReaderSettingRow(label: String?, content: @Composable FlowRowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
-        if (label != null) Text(label, Modifier.width(40.dp).padding(top = 9.dp), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+        if (label != null) Text(label, Modifier.width(44.dp).padding(top = 8.dp), fontSize = 11.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }

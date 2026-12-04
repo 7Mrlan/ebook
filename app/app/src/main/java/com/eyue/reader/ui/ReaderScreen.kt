@@ -4,6 +4,13 @@ import android.app.Activity
 import android.content.*
 import android.os.BatteryManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -396,7 +403,8 @@ internal fun ReaderScreen(
             } == true
     }
     val windowHeight = LocalWindowInfo.current.containerSize.height
-    val halfScreen = with(density) { windowHeight.toDp() / 2f }
+    // 阅读设置面板与引擎阅读页保持同一高度：设置项多，半屏会把内容压成一条窄缝。
+    val settingsSheetHeight = with(density) { windowHeight.toDp() * .74f }
 
     fun publishChapter(index: Int, loaded: ReaderLoadedChapter, owner: ReaderChapterStore = chapterStore) {
         if (latestChapterStore !== owner) return
@@ -1511,9 +1519,19 @@ internal fun ReaderScreen(
         if (!chromeVisible) Text("${(progress * 100).toInt()}%  ·  " + if (directScroll) scrollPageProgress!!.label else
             "本章 $visiblePageEnd / $chapterPageCount 页",
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 8.dp).testTag("reader_page_progress"), fontSize = 11.sp, color = muted)
-        if (chromeVisible) {
+        // 顶栏/底栏同进同出：用 AnimatedVisibility 做一次短淡入 + 边缘滑入，
+        // 不再瞬间铺满。减弱动效下由 reducedOr 退化为 snap。
+        val chromeMotion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+        val chromeEnter = if (chromeMotion) fadeIn(tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseOutExpo)) +
+            slideInVertically(tween(MotionTokens.SheetMs, easing = MotionTokens.EaseOutExpo)) { -it / 6 }
+            else fadeIn(snap())
+        val chromeExit = if (chromeMotion) fadeOut(tween(MotionTokens.ReducedMotionFadeMs)) +
+            slideOutVertically(tween(MotionTokens.FilterFadeMs)) { -it / 8 }
+            else fadeOut(snap())
+        AnimatedVisibility(chromeVisible, enter = chromeEnter, exit = chromeExit,
+            modifier = Modifier.align(Alignment.TopCenter)) {
             Surface(color = colors.surface.copy(alpha = 0.97f), contentColor = colors.onSurface,
-                modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
+                modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val actionSize = Modifier.size(if (showTextSave) 40.dp else 48.dp)
                     IconButton(onClick = { closeReader() }, modifier = actionSize) { SwordArrow(SwordDirection.Left, contentDescription = "返回书架") }
@@ -1521,19 +1539,32 @@ internal fun ReaderScreen(
                     QuickBookmarkAction(currentBookmarks.isNotEmpty(), ::toggleBookmark, actionSize)
                     if (editable) IconButton(onClick = {
                         openTxtEditor(ReaderSelectedPassage(chapterIndex, pageIndex, 0, currentText.length, currentText))
-                    }, enabled = document != null && !reflowing && !restoring && !textEditBusy, modifier = actionSize) { Icon(Icons.Outlined.Edit, "编辑当前章节") }
-                    IconButton(onClick = { onSettings(requestedSettings.copy(nightMode = !settings.nightMode)) }, modifier = actionSize) {
-                        Icon(if (settings.nightMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode, "切换夜间模式")
+                    }, enabled = document != null && !reflowing && !restoring && !textEditBusy,
+                        modifier = actionSize.semantics { contentDescription = "编辑当前章节" }) {
+                        KubaiGlyphIcon(KubaiIcon.PEN, colors.onSurface, Modifier.size(22.dp))
                     }
-                    IconButton(onClick = { openPanel(ReaderPanel.SEARCH) }, modifier = actionSize) { Icon(Icons.Outlined.Search, "全文搜索与替换") }
+                    IconButton(onClick = { onSettings(requestedSettings.copy(nightMode = !settings.nightMode)) },
+                        modifier = actionSize.semantics { contentDescription = "切换夜间模式" }) {
+                        KubaiGlyphIcon(if (settings.nightMode) KubaiIcon.SUN else KubaiIcon.MOON, colors.onSurface, Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = { openPanel(ReaderPanel.SEARCH) },
+                        modifier = actionSize.semantics { contentDescription = "全文搜索与替换" }) {
+                        KubaiGlyphIcon(KubaiIcon.SEARCH, colors.onSurface, Modifier.size(22.dp))
+                    }
                     if (showTextSave) ReaderDraftSaveAction(saveProgress, textEditBusy, onSaveText)
                 }
             }
         }
-        if (chromeVisible) {
+        AnimatedVisibility(chromeVisible,
+            enter = if (chromeMotion) fadeIn(tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseOutExpo)) +
+                slideInVertically(tween(MotionTokens.SheetMs, easing = MotionTokens.EaseOutExpo)) { it / 6 }
+                else fadeIn(snap()),
+            exit = if (chromeMotion) fadeOut(tween(MotionTokens.ReducedMotionFadeMs)) +
+                slideOutVertically(tween(MotionTokens.FilterFadeMs)) { it / 8 }
+                else fadeOut(snap()),
+            modifier = Modifier.align(Alignment.BottomCenter)) {
             Surface(color = colors.surface.copy(alpha = 0.97f), contentColor = colors.onSurface,
-                modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                .onSizeChanged { toolbarHeight = it.height }) {
+                modifier = Modifier.fillMaxWidth().onSizeChanged { toolbarHeight = it.height }) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(progressTitle, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), color = colors.onSurfaceVariant)
@@ -1542,8 +1573,9 @@ internal fun ReaderScreen(
                             "本章 $visiblePageEnd / $chapterPageCount 页", fontSize = 11.sp, color = colors.onSurfaceVariant)
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { jumpChapter(-1) }, enabled = chapterIndex > 0 && !reflowing && !restoring) {
-                        Icon(Icons.Outlined.SkipPrevious, "上一章", Modifier.size(22.dp))
+                    IconButton(onClick = { jumpChapter(-1) }, enabled = chapterIndex > 0 && !reflowing && !restoring,
+                        modifier = Modifier.semantics { contentDescription = "上一章" }) {
+                        KubaiGlyphIcon(KubaiIcon.SKIP_BACK, colors.onSurface, Modifier.size(22.dp))
                     }
                     ReaderProgressSlider(progressDraft ?: if (!raster) progress else if (totalPages <= 1) 0f else (globalPage - 1).toFloat() / (totalPages - 1),
                         onValueChange = { highlightQuery = ""; highlightMatch = null; pauseSpeechForNavigation(); progressDraft = it }, onValueChangeFinished = {
@@ -1551,18 +1583,19 @@ internal fun ReaderScreen(
                             progressDraft = null
                         }, enabled = (!raster || totalPages > 1) && !reflowing && !restoring,
                         modifier = Modifier.weight(1f).height(56.dp).testTag("reader_progress").semantics { contentDescription = "全书阅读进度" })
-                    IconButton(onClick = { jumpChapter(1) }, enabled = chapterIndex < book.chapters.lastIndex && !reflowing && !restoring) {
-                        Icon(Icons.Outlined.SkipNext, "下一章", Modifier.size(22.dp))
+                    IconButton(onClick = { jumpChapter(1) }, enabled = chapterIndex < book.chapters.lastIndex && !reflowing && !restoring,
+                        modifier = Modifier.semantics { contentDescription = "下一章" }) {
+                        KubaiGlyphIcon(KubaiIcon.SKIP_FORWARD, colors.onSurface, Modifier.size(22.dp))
                     }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        ReaderToolbarAction("目录", Icons.AutoMirrored.Outlined.MenuBook) { openPanel(ReaderPanel.CONTENTS) }
-                        ReaderToolbarAction("朗读", Icons.Outlined.Headphones, tint = if (speechSessionActive) Color(0xFFE35858) else colors.onSurface) {
+                        ReaderToolbarAction("目录", KubaiIcon.LAYOUT_LIST) { openPanel(ReaderPanel.CONTENTS) }
+                        ReaderToolbarAction("朗读", KubaiIcon.HEADPHONES, tint = if (speechSessionActive) Color(0xFFE35858) else colors.onSurface) {
                             if (speechSessionActive) stopSpeech() else startSpeech()
                         }
-                        ReaderToolbarAction("书签", Icons.Outlined.BookmarkBorder) { annotationKind = null; openPanel(ReaderPanel.ANNOTATIONS) }
-                        ReaderToolbarAction("界面设置", Icons.Outlined.Palette, "界面", tint = colors.onSurface) { openPanel(ReaderPanel.INTERFACE) }
-                        ReaderToolbarAction("阅读设置", Icons.Outlined.Settings, "设置", tint = colors.onSurface) { openPanel(ReaderPanel.SETTINGS) }
+                        ReaderToolbarAction("书签", KubaiIcon.BOOKMARK) { annotationKind = null; openPanel(ReaderPanel.ANNOTATIONS) }
+                        ReaderToolbarAction("界面设置", KubaiIcon.SLIDERS, "界面", tint = colors.onSurface) { openPanel(ReaderPanel.INTERFACE) }
+                        ReaderToolbarAction("阅读设置", KubaiIcon.SETTINGS, "设置", tint = colors.onSurface) { openPanel(ReaderPanel.SETTINGS) }
                     }
                 }
             }
@@ -1571,21 +1604,33 @@ internal fun ReaderScreen(
             Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), color = colors.surfaceContainerHigh,
                 contentColor = colors.onSurface,
                 shadowElevation = 6.dp, modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp)
-                    .padding(bottom = if (panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS || panel == ReaderPanel.FONTS) halfScreen + 12.dp
+                    .padding(bottom = if (panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS || panel == ReaderPanel.FONTS) settingsSheetHeight + 12.dp
                         else if (chromeVisible) with(density) { toolbarHeight.toDp() } + 12.dp else 36.dp)
                     .onSizeChanged { speechBarHeight = it.height }
                     .testTag("reader_speech_bar")) {
                 Column(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Headphones, "朗读开启", tint = Color(0xFFE35858), modifier = Modifier.size(18.dp))
-                        IconButton(onClick = { stepSpeech(-1) }) { Icon(Icons.Outlined.FastRewind, "回退一段") }
-                        IconButton(onClick = { toggleSpeech() }) { Icon(if (speaking) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (speaking) "暂停朗读" else "继续朗读") }
-                        IconButton(onClick = { stepSpeech(1) }) { Icon(Icons.Outlined.FastForward, "快进一段") }
+                        KubaiGlyphIcon(KubaiIcon.HEADPHONES, Color(0xFFE35858), Modifier.size(18.dp)
+                            .semantics { contentDescription = "朗读开启" })
+                        IconButton(onClick = { stepSpeech(-1) }, modifier = Modifier.semantics { contentDescription = "回退一段" }) {
+                            KubaiGlyphIcon(KubaiIcon.ROTATE_CCW, colors.onSurface, Modifier.size(22.dp))
+                        }
+                        IconButton(onClick = { toggleSpeech() }, modifier = Modifier.semantics {
+                            contentDescription = if (speaking) "暂停朗读" else "继续朗读"
+                        }) {
+                            KubaiGlyphIcon(if (speaking) KubaiIcon.PAUSE else KubaiIcon.PLAY, colors.onSurface, Modifier.size(22.dp))
+                        }
+                        IconButton(onClick = { stepSpeech(1) }, modifier = Modifier.semantics { contentDescription = "快进一段" }) {
+                            KubaiGlyphIcon(KubaiIcon.ROTATE_CW, colors.onSurface, Modifier.size(22.dp))
+                        }
                         FilterChip(settings.ttsFollowPage, { onSettings(requestedSettings.copy(ttsFollowPage = !settings.ttsFollowPage)) }, { Text("同步", fontSize = 11.sp) },
                             colors = FilterChipDefaults.filterChipColors(selectedLabelColor = Color(0xFFE35858), selectedContainerColor = Color(0xFFE35858).copy(alpha = .15f)))
-                        IconButton(onClick = ::stopSpeech) { Icon(Icons.Outlined.Close, "关闭朗读") }
-                        IconButton(onClick = onSpeechSettings, modifier = Modifier.size(40.dp).testTag("reader_speech_settings")) {
-                            Icon(Icons.Outlined.Settings, "朗读设置", tint = colors.onSurface)
+                        IconButton(onClick = ::stopSpeech, modifier = Modifier.semantics { contentDescription = "关闭朗读" }) {
+                            KubaiGlyphIcon(KubaiIcon.CLOSE, colors.onSurface, Modifier.size(22.dp))
+                        }
+                        IconButton(onClick = onSpeechSettings, modifier = Modifier.size(40.dp).testTag("reader_speech_settings")
+                            .semantics { contentDescription = "朗读设置" }) {
+                            KubaiGlyphIcon(KubaiIcon.SLIDERS, colors.onSurface, Modifier.size(22.dp))
                         }
                     }
                     Row(Modifier.fillMaxWidth().height(36.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1640,17 +1685,38 @@ internal fun ReaderScreen(
                 drawPath(path, ribbonColor)
             }
         }
-        if (panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS || panel == ReaderPanel.FONTS) {
-            Surface(color = colors.surface, shadowElevation = 4.dp,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(halfScreen).testTag("reader_settings_sheet")) {
-                if (panel != ReaderPanel.SETTINGS) ReaderCompactSettings(requestedSettings, raster, onSettings,
-                    onImportFont, onImportBackground, onFonts = { panel = ReaderPanel.FONTS }, fontSelection = fontSelection)
-                else ReaderPreferencesPanel(requestedSettings, onSettings, {
-                    // Reset keeps the active profile ID, so cancel its pending font before replacing appearance.
-                    fontSelection.invalidate()
-                    onResetDefaults()
-                },
-                    sourceCssAvailable = !raster && book.format in setOf(BookFormat.EPUB, BookFormat.MOBI))
+        // 书内设置面板：从底边升起（spec c），不再瞬间占掉下半屏。
+        AnimatedVisibility(
+            visible = panel == ReaderPanel.INTERFACE || panel == ReaderPanel.SETTINGS || panel == ReaderPanel.FONTS,
+            enter = if (chromeMotion) slideInVertically(tween(MotionTokens.SheetMs, easing = MotionTokens.EaseOutExpo)) { it } +
+                fadeIn(tween(MotionTokens.ReducedMotionFadeMs))
+                else fadeIn(snap()),
+            exit = if (chromeMotion) slideOutVertically(tween(MotionTokens.SheetMs, easing = MotionTokens.EaseOutExpo)) { it } +
+                fadeOut(tween(MotionTokens.ReducedMotionFadeMs)) else fadeOut(snap()),
+            modifier = Modifier.align(Alignment.BottomCenter)) {
+            Surface(color = colors.surface, shadowElevation = 8.dp,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                modifier = Modifier.fillMaxWidth().height(settingsSheetHeight).testTag("reader_settings_sheet")) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 20.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (panel == ReaderPanel.SETTINGS) "阅读设置" else "界面设置",
+                            Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        IconButton(onClick = { panel = null }, modifier = Modifier.semantics { contentDescription = "关闭设置面板" }) {
+                            KubaiGlyphIcon(KubaiIcon.CLOSE, colors.onSurfaceVariant, Modifier.size(22.dp))
+                        }
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (panel != ReaderPanel.SETTINGS) ReaderCompactSettings(requestedSettings, raster, onSettings,
+                            onImportFont, onImportBackground, onFonts = { panel = ReaderPanel.FONTS }, fontSelection = fontSelection)
+                        else ReaderPreferencesPanel(requestedSettings, onSettings, {
+                            // Reset keeps the active profile ID, so cancel its pending font before replacing appearance.
+                            fontSelection.invalidate()
+                            onResetDefaults()
+                        },
+                            sourceCssAvailable = !raster && book.format in setOf(BookFormat.EPUB, BookFormat.MOBI))
+                    }
+                }
             }
         }
         searchReturn?.takeIf { !chromeVisible && panel == null && selectedPassage == null && txtSelection == null }?.let { previous ->
@@ -1783,7 +1849,7 @@ internal fun ReaderScreen(
                 onReplace = if (editable) ::applySearchEdit else null, busy = textEditBusy)
         }
         ReaderPanel.ANNOTATIONS -> {
-            ReaderFixedHalfSheet(settings, onDismiss = { panel = null }) {
+            ReaderFixedHalfSheet(settings, title = "书签与笔记", onDismiss = { panel = null }) {
                 ReaderAnnotationsPanel(book, raster, annotations, annotationKind, { annotationKind = it },
                     annotationQuery, { annotationQuery = it }, onJump = { item -> jump(item.chapterIndex, item.pageIndex, item.characterOffset, item.imagePath); panel = null }, onDelete = onDeleteAnnotation)
             }
@@ -1793,11 +1859,11 @@ internal fun ReaderScreen(
 }
 
 @Composable
-internal fun ReaderToolbarAction(description: String, icon: ImageVector, label: String = description,
+internal fun ReaderToolbarAction(description: String, icon: KubaiIcon, label: String = description,
     tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
     Column(Modifier.width(48.dp).clickable(onClick = onClick).padding(vertical = 8.dp).semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(icon, null, Modifier.size(22.dp), tint = tint); Text(label, fontSize = 10.sp, color = tint)
+        KubaiGlyphIcon(icon, tint, Modifier.size(22.dp)); Text(label, fontSize = 10.sp, color = tint)
     }
 }
 

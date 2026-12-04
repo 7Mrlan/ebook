@@ -190,7 +190,9 @@ private fun ReaderDialogFrame(title: String, settings: ReaderSettings, onClose: 
             Column(Modifier.padding(20.dp).heightIn(max = 600.dp)) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "关闭$title") }
+                    IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "关闭$title" }) {
+                        KubaiGlyphIcon(KubaiIcon.CLOSE, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(22.dp))
+                    }
                 }
                 Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) { content() }
                 TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End)) { Text("完成") }
@@ -271,36 +273,39 @@ internal fun ReaderAnnotationsPanel(
     modifier: Modifier = Modifier,
 ) = Column(modifier.fillMaxWidth()) {
     val own = annotations.filter { it.bookId == book.id }
-    ReaderPanelTitle("书签与笔记", if (own.isEmpty()) "阅读时可以添加书签、笔记或标记" else "共 ${own.size} 条标注")
-    OutlinedTextField(query, onQuery, Modifier.fillMaxWidth().padding(horizontal = 24.dp), singleLine = true,
-        placeholder = { Text("搜索摘录、笔记或章节") }, leadingIcon = { Icon(Icons.Outlined.Search, null) })
-    AnnotationFilterRow(kind, onKind, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), tagPrefix = "reader_annotation_filter")
+    Text(if (own.isEmpty()) "阅读时可以添加书签、笔记或标记" else "共 ${own.size} 条标注",
+        Modifier.padding(horizontal = 20.dp, vertical = 2.dp), fontSize = 11.5.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedTextField(query, onQuery, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp), singleLine = true,
+        placeholder = { Text("搜索摘录、笔记或章节", fontSize = 12.sp) },
+        leadingIcon = { KubaiGlyphIcon(KubaiIcon.SEARCH, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp)) })
+    AnnotationFilterRow(kind, onKind, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), tagPrefix = "reader_annotation_filter")
     val matches = annotations.filter { item -> item.bookId == book.id && (kind == null || kind == item.kind) &&
         (query.isBlank() || "${item.quote} ${item.note} ${book.chapters.getOrNull(item.chapterIndex)?.title}".contains(query.trim(), ignoreCase = true))
     }.sortedByDescending { it.createdAt }
-    LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (matches.isEmpty()) item { Text("暂无匹配记录。长按正文可添加笔记或彩色标记。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (matches.isEmpty()) item { Text("暂无匹配记录。长按正文可添加笔记或彩色标记。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
         items(matches, key = { it.id }) { item ->
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f),
                 modifier = Modifier.fillMaxWidth().clickable { onJump(item) }) {
-                Row(Modifier.padding(16.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.padding(14.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item.color?.let { Box(Modifier.size(12.dp).background(Color(it), CircleShape)) }
+                            item.color?.let { Box(Modifier.size(10.dp).background(Color(it), CircleShape)) }
                             Text((book.chapters.getOrNull(item.chapterIndex)?.title ?: "第 ${item.chapterIndex + 1} 章") +
-                                if (item.imagePath != null) " · 正文插图" else if (raster) " · 第 ${item.pageIndex + 1} 页" else "", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                                if (item.imagePath != null) " · 正文插图" else if (raster) " · 第 ${item.pageIndex + 1} 页" else "", color = MaterialTheme.colorScheme.primary, fontSize = 11.5.sp)
                         }
                         if (item.quote.isNotBlank()) Text(item.quote, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                        if (item.note.isNotBlank()) Text(item.note, fontSize = 14.sp)
-                        if (item.quote.isBlank() && item.note.isBlank()) Text(if (item.kind == AnnotationKind.BOOKMARK) "页面书签" else "页面彩色标记", fontSize = 14.sp)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp, lineHeight = 19.sp)
+                        if (item.note.isNotBlank()) Text(item.note, fontSize = 13.sp, lineHeight = 20.sp)
+                        if (item.quote.isBlank() && item.note.isBlank()) Text(if (item.kind == AnnotationKind.BOOKMARK) "页面书签" else "页面彩色标记", fontSize = 13.sp)
                     }
                     // Fixed-size hit target: without it the icon competes with the quote for the
                     // row's remaining width and the ripple stretches into a coloured block.
                     IconButton(onClick = { onDelete(item.id) },
                         modifier = Modifier.size(40.dp).testTag("reader_annotation_delete")) {
-                        Icon(Icons.Outlined.DeleteOutline, "删除记录", Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        KubaiGlyphIcon(KubaiIcon.TRASH, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp))
                     }
                 }
             }
@@ -458,14 +463,14 @@ internal fun ReaderContentsPanel(book: Book, chapter: Int, page: Int, settings: 
                                         if (fraction == null) LinearProgressIndicator(Modifier.fillMaxSize())
                                         else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxSize())
                                     }
-                                    Icon(Icons.Outlined.Headphones, "本章 AI 语音转化中", Modifier.padding(top = 3.dp).size(12.dp)
-                                        .testTag("reader_contents_generating_speech_icon_${item.chapter}"), tint = colors.primary)
+                                    KubaiGlyphIcon(KubaiIcon.HEADPHONES, colors.primary, Modifier.padding(top = 3.dp).size(12.dp)
+                                        .testTag("reader_contents_generating_speech_icon_${item.chapter}"))
                                 } else if (generation != null && item.chapter in generation.selectedChapters &&
                                     item.chapter !in generation.completedChapters) Text("等待", Modifier.padding(horizontal = 6.dp)
                                     .testTag("reader_contents_speech_waiting_${item.chapter}"), fontSize = 11.sp, color = colors.onSurfaceVariant)
                                 else if (item.chapter in otherCachedSpeechChapters) Column(Modifier.padding(horizontal = 6.dp)
                                     .testTag("reader_contents_other_cached_speech_${item.chapter}"), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Outlined.Headphones, "本章其他配置语音已缓存", Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                                    KubaiGlyphIcon(KubaiIcon.HEADPHONES, colors.onSurfaceVariant, Modifier.size(16.dp))
                                     Text("其他配置", fontSize = 10.sp, color = colors.onSurfaceVariant)
                                 }
                             }
