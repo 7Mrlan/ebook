@@ -1,9 +1,9 @@
 {
-  "versionCode": 94,
-  "versionName": "3.0.0+build.94",
-  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v3.0.0+build.94",
-  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v3.0.0+build.94/Luoshu-3.0.0+build.94-release.apk",
-  "changelog": "本次代码更新：\n\n- chore: 合并双色图标动效与设置页修复到发布分支\n- docs(release): 更新 3.0.0 更新日志为图标动效与设置重排\n- feat(ui): 图标完整移植双色规范，点击播动效；修 tab 闪动与设置对齐\n- chore: point update manifest at published release\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
-  "sha256": "d5e4da872bef729051794d661b86395747d62b32c8b769e4bceef6b3fbc7d59e",
+  "versionCode": 95,
+  "versionName": "4.0.0+build.95",
+  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v4.0.0+build.95",
+  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v4.0.0+build.95/Luoshu-4.0.0+build.95-release.apk",
+  "changelog": "本次代码更新：\n\n- chore: 合并图标动效闪退修复与 4.0.0 版本号\n- fix(ui): 修复图标动效多关键帧插值越界闪退，版本升到 4.0.0\n- chore: point update manifest at published release\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
+  "sha256": "afb0f4bbe1b71db64949c8a7557d86baf7aa83dffd00132b448a937f0d3b2a09",
   "sizeBytes": 32114849
 }
