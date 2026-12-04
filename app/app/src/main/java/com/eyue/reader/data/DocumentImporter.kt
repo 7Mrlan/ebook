@@ -230,6 +230,17 @@ class DocumentImporter(private val context: Context) {
         val books = state.books.map { storedBook ->
             var book = storedBook
             currentCoroutineContext().ensureActive()
+            // 旧版封面缩略图被裁成 3:2 且只有 480 宽。这里用导入时保留的原图重生成一次，
+            // 换成整张封面 + 更高分辨率；找不到原图或失败就保留旧图，不阻塞启动。
+            if (!book.cloudOnly && BitmapLoader.isLegacyThumbnail(book.coverPath)) {
+                runCatching {
+                    val directory = File(context.filesDir, "books/${book.id}").apply { mkdirs() }
+                    // EPUB/MOBI 导入时会把封面原图写成 cover.png；图片类书籍则用第一页原图。
+                    val original = File(directory, "cover.png").takeIf { it.exists() }
+                        ?: book.chapters.firstOrNull()?.pages?.firstOrNull()?.path?.let(::File)?.takeIf { it.exists() }
+                    if (original != null) book = book.copy(coverPath = BitmapLoader.createThumbnail(original, directory))
+                }.onFailure { rethrowCancellation(it) }
+            }
             val requiredVersion = if (book.format == BookFormat.MOBI) 7 else 6
             if (!book.cloudOnly && book.format in setOf(BookFormat.EPUB, BookFormat.MOBI)) {
                 val cached = runCatching { classifyCachedBook(book, annotations, state.groups) }

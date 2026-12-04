@@ -1,7 +1,8 @@
 package com.eyue.reader.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -26,15 +27,18 @@ import kotlinx.coroutines.delay
  * - 位移/alpha 都走 graphicsLayer，不触发布局。
  * - 减弱动效 / 墨水屏下直接渲染原样（不闪不位移）。
  * - 不是行的常态包装，不要用它包会被反复重组/重 key 的普通列表项。
+ * - 必须作为 Column 的直接子项使用：graphicsLayer 的位移是绘制层偏移，不占布局空间。
+ *   多个子项叠在同一个 Box 里（原先 Box 的实现）时它们的布局位置完全重合，位移只能
+ *   稍微分开一点，文字就会压在一起——导入面板标题与副标题重叠即由此而来。
  */
 @Composable
 internal fun StaggeredReveal(
     order: Int,
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!(LocalAppMotionEnabled.current && !LocalAppEinkMode.current)) {
-        content()
+        Column(modifier) { content() }
         return
     }
     val progress = remember { Animatable(0f) }
@@ -45,7 +49,7 @@ internal fun StaggeredReveal(
         delay(order * MotionTokens.ItemStaggerMs.toLong())
         progress.animateTo(1f, MotionTokens.itemFade)
     }
-    Box(modifier.graphicsLayer {
+    Column(modifier.graphicsLayer {
         val p = progress.value.coerceIn(0f, 1f)
         alpha = p
         translationY = risePx * (1f - p)

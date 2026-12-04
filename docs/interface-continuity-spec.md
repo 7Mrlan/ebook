@@ -51,7 +51,16 @@
 - 自检清单（每个模式完成后手工/半自动核对）：极端内容（超长标题、空网格、单本书）；动画中途打断再触发；浅色/深色两种色彩方案；键盘焦点迁移（焦点不应跳到背景元素）；无障碍语义（放大后 aria/contentDescription 跟随实际内容）。
 - 性能验收：持久记录走 `docs/performance/README.md` 台账；帧率与内存结论必须有设备实测，未测不承诺。
 
-## 6. 平台实现（Compose 选型）
+## 6. 液态玻璃材质
+
+材质规范独立成文，实现集中在 `app/app/src/main/java/com/eyue/reader/ui/LiquidGlass.kt`，取自 vibedesign.tips 第 010 期（kubai-liquid-glass）。
+
+- 只给"浮在内容之上"的表面用：底部导航、顶栏按钮、书架搜索框、首书卡片、导入面板按钮、设置卡片。纸面上的普通列表与正文保持原样。
+- 本应用没有壁纸/视频层，所以按原文自己的边界省略背景模糊与边缘折射，保留着色、左上内高光、边缘光与细描边，外加软投影。
+- 着色强度在设置里分浅色/深色两份，0–1.5 倍；切换主题时玻璃过渡到该主题自己的值（`LocalAppDarkTheme` + `rememberGlassStyle`）。
+- 按下反馈只加亮玻璃本身，禁止 Material 涟漪在整格上铺灰罩。
+
+## 7. 平台实现（Compose 选型）
 
 - 开书封面延续、面板承接：`androidx.compose.animation.SharedTransitionLayout` + `Modifier.sharedElement`（同一数据 key 的双端注册）。注意：共享元素默认要求两端同树或嵌套在同一 `SharedTransitionLayout` 内，本应用阅读器接管是 `if (book != null)` 的兄弟分支，键值传递与占位一致即可跨分支衔接。
 - 数据摘要/列表条目进出：`Modifier.animateItem()`（Compose BOM `2026.09.00` 可用），重排由 key 驱动、禁止 size 动画。
