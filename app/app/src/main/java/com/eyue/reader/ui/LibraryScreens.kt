@@ -47,8 +47,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -101,12 +99,15 @@ import java.util.Locale
     val scale by animateFloatAsState(if (pressed) .98f else 1f,
         if (motion) spring(dampingRatio = .75f, stiffness = 700f) else snap(), label = "featured-cover")
     val pct = (book.progress.coerceIn(0f, 1f) * 100).toInt()
-    Column(Modifier.fillMaxWidth().clip(appShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(16.dp)) {
+    // 首书卡片：保留浅主色身份，但表面是液态玻璃（边缘光 + 内高光 + 投影），
+    // 与底部导航、顶栏按钮同一套材质，不是一块平涂色块。
+    Column(Modifier.fillMaxWidth().liquidGlass(20.dp, fill = MaterialTheme.colorScheme.primaryContainer)
+        .padding(16.dp)) {
         Row(Modifier.fillMaxWidth()) {
             BookCover(book, Modifier.width(72.dp).height(108.dp).graphicsLayer { scaleX = scale; scaleY = scale }
                 .clickable(interactionSource = interaction, indication = null, enabled = !book.cloudOnly) { onOpen() },
                 onCloud, cloudBusy, cloudInProgress, cloudTaskLabel, cloudFraction,
-                onCancelCloud, cloudCanCancel, cloudDirty, registerSlot = true)
+                onCancelCloud, cloudCanCancel, cloudDirty)
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
                 Text(if (book.cloudOnly) "云端待下载" else if (resume) "上次读到这里" else "从这里开始",
                     fontSize = 12.sp, color = Muted, maxLines = 1)
@@ -155,7 +156,7 @@ import java.util.Locale
     Row(Modifier.fillMaxWidth().combinedClickable(enabled = !book.cloudOnly, onClick = onOpen, onLongClick = onLongClick)
         .testTag("shelf_list_row_${book.id}")) {
         BookCover(book, Modifier.width(56.dp).height(78.dp), null, cloudInProgress, cloudInProgress,
-            cloudTaskLabel, cloudFraction, onCancelCloud, cloudCanCancel, cloudDirty, registerSlot = true)
+            cloudTaskLabel, cloudFraction, onCancelCloud, cloudCanCancel, cloudDirty)
         Column(Modifier.weight(1f).height(78.dp).padding(start = 14.dp)) {
             Text(book.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 21.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -219,11 +220,13 @@ import java.util.Locale
                         onLongClick = { if (!selectingBackup) onLongClick() }),
                     null, cloudProgress != null, cloudProgress != null, cloudProgress?.stage.orEmpty(),
                     cloudProgress?.fraction, onCancelCloud?.let { { it(book) } },
-                    cloudProgress?.cancellable == true, cloudDirty, registerSlot = true)
+                    cloudProgress?.cancellable == true, cloudDirty)
                 if (selectingBackup) {
                     val picked = book.id in backupSelection
+                    // 未选中的勾选圈用玻璃面 + 细描边，而不是纯 surface 圆：纯 surface 在深色封面
+                    // 上会糊成一块看不出边界的白/灰圆点。
                     Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(20.dp)
-                        .background(if (picked) Olive else MaterialTheme.colorScheme.surface, CircleShape)
+                        .liquidGlass(10.dp, fill = if (picked) Olive else null)
                         .border(1.dp, if (picked) Olive else MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         .clickable { selectBackup(book) }.testTag("backup_select_${book.id}"),
                         contentAlignment = Alignment.Center) {
@@ -315,12 +318,15 @@ private const val UNGROUPED_FILTER = "@ungrouped"
             (filter == 0 || filter == 1 && it.lastReadAt > 0 && it.progress < .999f || filter == 2 && it.progress >= .999f)
     }.let { list -> when (sort) { 1 -> list.sortedBy { it.title }; 2 -> list.sortedByDescending { it.progress }; else -> list.sortedByDescending { maxOf(it.addedAt, it.lastReadAt) } } }
     Column(Modifier.fillMaxSize().testTag("bookshelf")) {
+        // 搜索框是"叠在内容上的浮层"（原文第 0 节点名的类型），改成玻璃面：
+        // 容器与描边交给 liquidGlass，文本框自身只保留焦点色与光标。
         OutlinedTextField(query, onQuery, placeholder = { Text("搜索书名或作者", fontSize = 13.sp, color = Muted) }, singleLine = true,
             leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(19.dp)) },
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Outlined.Close, "清空") } },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).testTag("shelf_search"), shape = appShape(13.dp),
-            colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Line, focusedBorderColor = Olive,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedContainerColor = MaterialTheme.colorScheme.surface))
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)
+                .liquidGlass(13.dp).testTag("shelf_search"), shape = appShape(13.dp),
+            colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Color.Transparent, focusedBorderColor = Olive,
+                unfocusedContainerColor = Color.Transparent, focusedContainerColor = Color.Transparent))
         Row(Modifier.fillMaxWidth().padding(end = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(start = 24.dp, end = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -421,26 +427,31 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                     }
                 }
             } else {
-                // 统一宫格承载网格与列表两种布局：切 3 列 ↔ 1 列。两个方向都按 book.id 提供稳定
-                // key，toggle 时 Compose 靠 key 找到同一 item，animateItem 的重排（FLIP）与进出场
-                // 只对新位移/出现/消失做动画，不触发尺寸动画。
-                val columns = if (grid) 3 else 1
-                LazyVerticalGrid(GridCells.Fixed(columns),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (grid) 18.dp else 0.dp)) {
-                    items(pendingImports, key = { "import-${it.id}" }) {
-                        PendingShelfBook(it, modifier = Modifier.animateItem(
-                            fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
-                            fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
-                            placementSpec = if (motion) MotionTokens.reflow else snap()), grid = grid)
-                    }
-                    items(displayed, key = { it.id }) { book ->
-                        GridBook(book, grid, selectingBackup, backupSelection, ::selectBackup, onOpen, { sheetBook = book },
-                            transfer(book), onCancelCloud, book.id in cloudDirtyBookIds, modifier = Modifier.animateItem(
+                // 宫格 ↔ 列表是两个不同布局，不是同布局内的重排。原先只切 GridCells 列数，
+                // animateItem 会把每个条目从旧的 3 列位置沿 420ms 飞到新的 1 列位置，
+                // 旧封面临时压在新文字上（图二那种杂乱的重叠）。
+                // 现在按布局分支交叉淡化：旧布局整体淡出、新布局整体淡入，条目不做跨布局位移。
+                // animateItem 只保留给同布局内的排序/过滤重排，那才是它该管的范围。
+                Crossfade(targetState = grid,
+                    animationSpec = if (motion) tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseInOut) else snap(),
+                    label = "shelf_layout") { isGrid ->
+                    LazyVerticalGrid(GridCells.Fixed(if (isGrid) 3 else 1),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isGrid) 18.dp else 0.dp)) {
+                        items(pendingImports, key = { "import-${it.id}" }) {
+                            PendingShelfBook(it, modifier = Modifier.animateItem(
                                 fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
                                 fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
-                                placementSpec = if (motion) MotionTokens.reflow else snap()))
+                                placementSpec = if (motion) MotionTokens.reflow else snap()), grid = isGrid)
+                        }
+                        items(displayed, key = { it.id }) { book ->
+                            GridBook(book, isGrid, selectingBackup, backupSelection, ::selectBackup, onOpen, { sheetBook = book },
+                                transfer(book), onCancelCloud, book.id in cloudDirtyBookIds, modifier = Modifier.animateItem(
+                                    fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                                    fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                                    placementSpec = if (motion) MotionTokens.reflow else snap()))
+                        }
                     }
                 }
             }
@@ -749,8 +760,7 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
 /** 无封面时的几何封面配色（底色 / 山色 / 天体色），按书名稳定选取。 */
 @Composable fun BookCover(book: Book, modifier: Modifier = Modifier, onCloud: (() -> Unit)? = null,
     cloudBusy: Boolean = false, cloudInProgress: Boolean = false, cloudTaskLabel: String = "", cloudFraction: Float? = null,
-    onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false,
-    registerSlot: Boolean = false) {
+    onCancelCloud: (() -> Unit)? = null, cloudCanCancel: Boolean = false, cloudDirty: Boolean = false) {
     val suppliedCache = LocalBookCoverCache.current
     val cache = suppliedCache ?: remember { BookCoverBitmapCache() }
     val identity = remember(book.coverPath, book.cloudOnly, book.contentVersion, book.cloudBackupAt) {
@@ -768,13 +778,7 @@ internal class BookCoverBitmapCache(maxBytes: Int = 8 * 1024 * 1024) {
     val base = Color(paper)
     val inkColor = Color(ink)
     val coverShape = appShape(8.dp)
-    // 开书封面延续：把书架表面封面的窗口矩形登记进插槽表，点击瞬间 openFromLibrary 同步读取。
-    // 懒列表只组合可见格子，此回调会随滚动/布局持续更新，因此读到的一定是画面上的真实位置。
-    // 只 registerSlot=true 的书架表面封面参与登记：长按操作面板、导入弹窗、阅读页等同 id 的
-    // 封面是覆盖层，若也写入会把表里正确的书架位置覆盖成覆盖层位置，开书飞行将从错误起点飞出。
-    val slotTracker = LocalBookCoverSlot.current
-    Box(modifier.appPanel(coverShape, base).clip(coverShape).then(if (slotTracker != null && registerSlot)
-        Modifier.onGloballyPositioned { c -> slotTracker.put(book.id, c.boundsInWindow()) } else Modifier)) {
+    Box(modifier.appPanel(coverShape, base).clip(coverShape)) {
         if (bitmap != null) Image(bitmap!!.asImageBitmap(), "《${book.title}》封面", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Box(Modifier.fillMaxSize()) {
             Canvas(Modifier.fillMaxSize()) {

@@ -1,13 +1,13 @@
 package com.eyue.reader.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -47,12 +47,24 @@ private val NavSoft = Color(0xFF7FA9F0)
  * 胶囊连续性（见 interface-continuity-spec 模式 g）：行进方向的前缘先动、尾缘延迟 ~50ms 跟上，
  * 行程中胶囊被拉长、高度压缩约 15%，落位后回落。全程只做绘图层位移，不触发布局动画。
  * 减弱动效/墨水屏下直接 snap 到位。
+ *
+ * 材质：整条导航是一块液态玻璃（见 LiquidGlass.kt）。原先 divider + 纯 surface 的组合在深色
+ * 主题下会压出一条灰带；玻璃用自己的着色与顶部边缘光，不再依赖主题 surface 与分隔线。
  */
 @Composable internal fun AppNavigationBar(selected: Int, onSelect: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
-    Column(Modifier.fillMaxWidth().background(colors.surface).navigationBarsPadding()) {
-        HorizontalDivider(color = colors.outlineVariant)
+    val glass = rememberGlassStyle()
+    val barRadiusPx = with(LocalDensity.current) { 22.dp.toPx() }
+    // 导航条下面是 Scaffold 预留的空位，没有内容可透，所以着色取主题 surface（浅色白、深色深蓝），
+    // 靠边缘光、发丝线与向上投影交代"浮在正文之上的一块板"。选中胶囊用 primaryContainer 的浅主色，
+    // 与导航底色拉开一档；不再用 divider 压边，也不再让涟漪在整格上铺灰。
+    val barTint = colors.surface
+    // drawBehind 必须在 navigationBarsPadding 之前：padding 之后绘制的区域会停在内缩边之上，
+    // 底部导航栏那一条就会露出没有玻璃的纸底。
+    Column(Modifier.fillMaxWidth()
+        .drawBehind { drawGlassBar(glass, barTint, barRadiusPx) }
+        .navigationBarsPadding()) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(68.dp)) {
             val density = LocalDensity.current
             val slotWidthDp = maxWidth / 3f
@@ -61,7 +73,7 @@ private val NavSoft = Color(0xFF7FA9F0)
             val basePx = with(density) { baseDp.toPx() }
             val topPx = with(density) { 6.dp.toPx() }
             val heightPx = with(density) { 56.dp.toPx() }
-            val radiusPx = with(density) { 20.dp.toPx() }
+            val pillRadiusPx = with(density) { 20.dp.toPx() }
 
             fun slotCenter(i: Int) = (i + .5f) * slotPx
             fun slotBounds(i: Int) = (slotCenter(i) - basePx / 2f) to (slotCenter(i) + basePx / 2f)
@@ -99,28 +111,42 @@ private val NavSoft = Color(0xFF7FA9F0)
             }
 
             // 滑动胶囊画在最底层，随前/后缘与 pulse 逐帧重绘：纯绘图层，无尺寸动画。
+            // 着色用 primaryContainer（浅主色）而不是白玻璃：白玻璃叠在白导航条上等于没有选中态。
+            val pillFill = colors.primaryContainer
             Box(Modifier.matchParentSize().drawBehind {
                 val l = left.value
                 val r = right.value
                 val squash = 1f - MotionTokens.PillSquash * sin(PI.toFloat() * pulse.value.coerceIn(0f, 1f))
                 val h = heightPx * squash
                 val y = topPx + (heightPx - h) / 2f
-                drawRoundRect(colors.primaryContainer, Offset(l, y), Size(r - l, h), CornerRadius(radiusPx, radiusPx))
+                drawGlassPill(glass, pillFill, l, r, y, y + h, pillRadiusPx)
             })
             Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 listOf(Triple("阅读", AppIcon.READ, 0), Triple("书架", AppIcon.LIBRARY, 1), Triple("设置", AppIcon.SETTINGS, 2))
                     .forEach { (label, glyph, index) ->
                         val active = selected == index
+                        // 关掉默认涟漪：Material 涟漪画在整格 1/3 上、颜色取 onSurface，在浅色纸面上
+                        // 就是一块横跨整条导航的灰罩（图三的灰色背景即它按住的残影）。改用玻璃按压高亮。
+                        val interaction = remember { MutableInteractionSource() }
+                        // 标签颜色与图标色一起做短过渡：主题切换与选中变化时字色渐变，
+                        // 不会在玻璃换色的同一帧里硬切。
+                        val labelInk by animateColorAsState(
+                            if (active) colors.primary else colors.onSurfaceVariant,
+                            tween(220, easing = MotionTokens.EaseInOut), label = "nav_ink_$index")
+                        val iconAccent by animateColorAsState(colors.primary,
+                            tween(320, easing = MotionTokens.EaseOutExpo), label = "nav_accent_$index")
                         Box(Modifier.weight(1f).fillMaxHeight()
-                            .selectable(active, role = Role.Tab, onClick = { if (!active) onSelect(index) })
+                            .selectable(active, interactionSource = interaction, indication = null,
+                                role = Role.Tab, onClick = { if (!active) onSelect(index) })
+                            .glassPress(20.dp, interaction)
                             .testTag("app_nav_$index"), contentAlignment = Alignment.Center) {
                             Column(Modifier.width(76.dp).height(56.dp),
                                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                                AppNavIcon(glyph, active, colors.primary, Modifier.size(24.dp))
+                                AppNavIcon(glyph, active, iconAccent, Modifier.size(24.dp))
                                 Spacer(Modifier.height(4.dp))
                                 Text(label, fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (active) colors.primary else colors.onSurfaceVariant)
+                                    color = labelInk)
                             }
                         }
                     }

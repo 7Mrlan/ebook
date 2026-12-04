@@ -11,12 +11,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
@@ -26,10 +24,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -73,7 +69,8 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             } else vm.settings(next)
         }
     }
-    EReadTheme(dark, vm.state.einkMode, motionEnabled) {
+    EReadTheme(dark, vm.state.einkMode, motionEnabled,
+        tintLight = vm.state.glassTintLight, tintDark = vm.state.glassTintDark) {
       AppThemeMotionHost(appearanceMotion) {
         val state = vm.state.withResolvedTheme(systemDark)
         val settings = vm.readerSettings.copy(nightMode = dark)
@@ -92,7 +89,6 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         LaunchedEffect(tab, vm.mode, vm.activeBookId) { appearanceMotion.finishForInteraction() }
         val tabStates = rememberSaveableStateHolder()
         val coverCache = remember { BookCoverBitmapCache() }
-        val coverSlotTracker = remember { BookCoverSlotTracker() }
         var query by rememberSaveable { mutableStateOf("") }
         var showImport by remember { mutableStateOf(false) }
         var showNotes by remember { mutableStateOf(false) }
@@ -179,36 +175,13 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 if (vm.message == message) vm.message = null
             }
         }
-        var recentOpenId by remember { mutableStateOf<String?>(null) }
-        var libraryOpenGeneration by remember { mutableIntStateOf(0) }
-        // 开书封面延续：在点击边界捕获起点矩形，随 book 非空组成覆盖层；内容真正就绪前不淡出。
-        var coverFly by remember { mutableStateOf<BookCoverFly?>(null) }
         val book = vm.activeReaderBook
-        var presentedSignal by remember(book?.id) { mutableStateOf(false) }
-        var readinessGeneration by remember(book?.id) { mutableIntStateOf(libraryOpenGeneration) }
-        // TXT and an explicitly selected recent publication prepare under the live library.
-        // Capture recency at the click boundary: vm.open updates lastReadAt for every book.
-        var nativePageReady by remember(book?.id) {
-            mutableStateOf(book == null || book.format != BookFormat.TXT && book.id != recentOpenId)
-        }
+        // 开书交接：点击后书架立即让位给阅读页，阅读页在内容真正画出来之前显示加载动画。
+        // 原先的"封面飞升"覆盖层用的是书架缩略图（480×720），放大到全屏又糊又被圆角裁断，
+        // 而且和加载动画抢同一块区域，观感杂乱。现在只保留加载动画这一条过渡。
         fun openFromLibrary(target: Book) {
             if (target.cloudOnly) { vm.open(target); return }
-            libraryOpenGeneration++
-            presentedSignal = false
-            if (vm.activeBookId == target.id) {
-                // A second tap can arrive while the ready reader is still under its library frame.
-                // Renew the presentation acknowledgement without reopening or stranding that session.
-                readinessGeneration = libraryOpenGeneration
-                coverFly = null
-                return
-            }
-            val recent = state.books.filter { it.mode == target.mode && it.lastReadAt > 0 }.maxByOrNull { it.lastReadAt }
-            recentOpenId = target.id.takeIf { it == recent?.id && target.format in setOf(BookFormat.EPUB, BookFormat.MOBI) }
-            // 非最近书才做开书封面延续：recent 与 TXT 保持零动画交接（recent-open 契约）。起点在点击边界同步读取，
-            // 懒列表此刻的位置一定是最新的；readinessGeneration 在 openFromLibrary continue 的路径之外续期。
-            val slot = if (target.format in setOf(BookFormat.EPUB, BookFormat.MOBI) && target.id != recentOpenId && motionEnabled)
-                coverSlotTracker.slot(target.id) else null
-            coverFly = slot?.let { BookCoverFly(target.id, it) }
+            if (vm.activeBookId == target.id) return
             vm.open(target)
         }
         val view = LocalView.current
@@ -247,10 +220,6 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                 }
             }
         }
-        // 封面飞行只属于那一次点击：书发生变化或回到书架即清除，避免旧矩形驱动新覆盖层。
-        LaunchedEffect(book?.id) {
-            if (coverFly?.bookId != book?.id) coverFly = null
-        }
         if (book != null) {
             var showSpeechSettings by remember(book.id) { mutableStateOf(false) }
             var resumeSearch by remember(book.id) { mutableStateOf<ReaderSearchDraft?>(null) }
@@ -265,23 +234,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         beforeNetwork = networkPermission::ensureAccess) else ReaderSpeech(context) }
                 }
                 CompositionLocalProvider(LocalReaderSpeechFactory provides speechFactory) {
-                val expectedReadiness = readinessGeneration
-                val contentReady = remember(book.id, book.contentVersion, expectedReadiness) {
-                    {
-                        val active = vm.activeReaderBook
-                        if (libraryOpenGeneration == expectedReadiness && active?.id == book.id &&
-                            active.contentVersion == book.contentVersion) {
-                            nativePageReady = true
-                            // 封面飞行需要内容已通过同样的 generation/version 校验后才淡出，
-                            // 否则会让加载骨架提前显形。与 nativePageReady 同源、同条件。
-                            presentedSignal = true
-                        }
-                    }
-                }
+                // 加载动画完全由阅读页自己守到首帧（onContentReady 默认空实现）；
+                // 书架层在开书后已不再组合，不需要再向上层回报"内容就绪"。
                 ReaderScreen(book, settings, vm.readerAnnotations(book.id),
                     onClose = ::closeReader,
-                    onContentReady = contentReady,
-                    preparingBehindLibrary = !nativePageReady,
                     onReaderAnchor = { if (vm.activeReaderBook?.contentVersion == book.contentVersion) vm.engineProgress(book.id, it) },
                     onSavePublication = { draftId -> vm.previewPublicationDraft(book.id, draftId) },
                     onPreviewPublicationBatch = { draftIds -> vm.previewPublicationBatch(book.id, draftIds) },
@@ -330,14 +286,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 SnackbarHost(snack, Modifier.navigationBarsPadding().padding(12.dp))
             }
-            // 开书封面延续覆盖层：最后合成、盖在阅读页上，但坐标与书架插槽都在 window 系（根 Box 全屏），
-            // 起点矩形可直接使用。release 由校验过的 contentReady 翻转，淡出后经 onFinished 卸下自身。
-            coverFly?.takeIf { it.bookId == book.id }?.let { fly ->
-                // 残影必须使用与书架同一份缓存：同 book 命中同一 identity，用已解码的位图而非重新 IO。
-                BookCoverContinuation(book, fly.start, presentedSignal, { coverFly = null }, coverCache)
-            }
         }
-        if (book == null || !nativePageReady) {
+        // 书架只在没有书打开时组合。开书后阅读页自己负责加载动画，书架不再留在下面，
+        // 避免加载态与书架内容同时出现在画面上。
+        if (book == null) {
             Scaffold(containerColor = Paper, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
                 AppNavigationBar(tab) { tab = it }
             }) { padding ->
@@ -351,21 +303,32 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         if (vm.loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Olive) }
                         } else {
-                            val books = state.books.filter { it.mode == vm.mode }
                             // 保持"当前选中的 tab 才保持组合"的既有不变量：隐藏页面不得持有弹窗、
                             // 缓存扫描或其他副作用。持久化的导航/列表状态单独保存。
-                            // tab 1（书架）外层 key 不带模式：模式切换的动画由下方 Crossfade 负责。
-                            // 若外层 key 含模式，SaveableStateProvider 会重建整个书架子树，Crossfade
-                            // 首帧 target==current 永不播放（详见 branch 内注释）。
-                            val tabKey = if (tab == 2) "settings" else if (tab == 1) "library" else "$tab:${vm.mode.name}"
+                            // tab 0（阅读首页）与 tab 1（书架）的外层 key 都不含模式：模式切换的动画
+                            // 由各自的 Crossfade 负责。若外层 key 含模式，SaveableStateProvider 会重建
+                            // 整个子树，Crossfade 首帧 target==current 永不播放（详见书架分支内注释）。
+                            val tabKey = if (tab == 2) "settings" else if (tab == 1) "library" else "home"
                             tabStates.SaveableStateProvider(tabKey) {
-                                CompositionLocalProvider(LocalBookCoverCache provides coverCache, LocalBookCoverSlot provides coverSlotTracker) {
+                                CompositionLocalProvider(LocalBookCoverCache provides coverCache) {
                                     when (tab) {
-                                        0 -> ReadingHome(books, state.readingSeconds, ::openFromLibrary, { tab = 1 }, { showImport = true },
-                                            onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
-                                            cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
-                                            onCancelCloud = vm::cancelCloudUpload, cloudCanCancel = vm.cloudUploadCancellable,
-                                            cloudTransfers = vm.cloudTransfers, cloudDirtyBookIds = vm.cloudDirtyBookIds)
+                                        0 -> Crossfade(targetState = vm.mode,
+                                            animationSpec = reducedOr(MotionTokens.pill, LocalAppMotionEnabled.current && !LocalAppEinkMode.current),
+                                            label = "home_mode_crossfade") { modeIt ->
+                                            // 阅读首页同样按模式交叉过渡：小说/漫画切换时首书卡片与统计
+                                            // 不是瞬换，而是旧内容淡出、新内容淡入，和书架的切换节奏一致。
+                                            // saveable 作用域同样下沉到每个模式分支，切回时首页滚动位置不丢。
+                                            tabStates.SaveableStateProvider("0:${modeIt.name}") {
+                                                key(modeIt) {
+                                                    ReadingHome(state.books.filter { it.mode == modeIt }, state.readingSeconds,
+                                                        ::openFromLibrary, { tab = 1 }, { showImport = true },
+                                                        onCloud = ::cloudBook, cloudBusy = vm.cloudBusy, cloudBookId = vm.cloudBookId,
+                                                        cloudTaskLabel = vm.cloudTaskLabel, cloudFraction = vm.cloudFraction,
+                                                        onCancelCloud = vm::cancelCloudUpload, cloudCanCancel = vm.cloudUploadCancellable,
+                                                        cloudTransfers = vm.cloudTransfers, cloudDirtyBookIds = vm.cloudDirtyBookIds)
+                                                }
+                                            }
+                                        }
                                         1 -> Crossfade(targetState = vm.mode,
                                             animationSpec = reducedOr(MotionTokens.pill, LocalAppMotionEnabled.current && !LocalAppEinkMode.current),
                                             label = "library_mode_crossfade") { modeIt ->
@@ -435,6 +398,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                             }, speechCacheRevision = vm.aiSpeechCacheRevision,
                                             meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
                                             onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage,
+                                            onGlassTint = vm::setGlassTint,
                                             onNavigate = appearanceMotion::finishForInteraction)
                                     }
                                 }
@@ -455,8 +419,11 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                             modifier = Modifier.padding(top = 4.dp, bottom = 18.dp))
                     }
                     StaggeredReveal(order = 1) {
-                        Row(Modifier.fillMaxWidth().height(56.dp).clip(appShape(16.dp))
-                            .background(Olive).clickable {
+                        // 主操作仍是主色实心按钮，但表面换成带边缘光与投影的玻璃，不再是平涂色块。
+                        val filePress = remember { MutableInteractionSource() }
+                        Row(Modifier.fillMaxWidth().height(56.dp).liquidGlass(16.dp, fill = Olive)
+                            .glassPress(16.dp, filePress, scaleTo = .985f)
+                            .clickable(interactionSource = filePress, indication = null) {
                                 selectedImportMode = vm.mode; showImport = false; tab = 1
                                 files.launch(arrayOf("*/*"))
                             }.padding(horizontal = 18.dp).testTag("import_from_files"),
@@ -470,10 +437,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                     StaggeredReveal(order = 2) {
                         Column {
                             Spacer(Modifier.height(12.dp))
-                            Row(Modifier.fillMaxWidth().height(52.dp).clip(appShape(16.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, appShape(16.dp))
-                                .clickable {
+                            val folderPress = remember { MutableInteractionSource() }
+                            Row(Modifier.fillMaxWidth().height(52.dp).liquidGlass(16.dp)
+                                .glassPress(16.dp, folderPress, scaleTo = .985f)
+                                .clickable(interactionSource = folderPress, indication = null) {
                                     showImport = false; tab = 1; vm.mode = LibraryMode.COMIC; folder.launch(null)
                                 }.padding(horizontal = 18.dp).testTag("import_from_folder"),
                                 verticalAlignment = Alignment.CenterVertically) {
@@ -544,16 +511,36 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
     Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 6.dp).fillMaxWidth().height(52.dp).testTag("mode_tabs"),
         verticalAlignment = Alignment.CenterVertically) {
         LibraryModeSwitch(mode, onMode, Modifier.weight(1f))
-        // 顶栏三枚图标按设计稿用 Canvas 绘制：月牙+星 / 实心书签 / 浅蓝底加号
-        IconButton(onClick = onToggleNight, modifier = Modifier.size(40.dp).testTag("top_night_mode")) {
-            NightModeGlyph(nightMode, 24.dp, Modifier.semantics {
-                contentDescription = if (nightMode) "切换到日间模式" else "切换到夜间模式" })
+        // 顶栏三枚图标按设计稿用 Canvas 绘制：月牙+星 / 实心书签 / 加号。
+        // 三个按钮都换成液态玻璃（与底部导航同一材质），日夜切换时玻璃本身随主题换色，
+        // 不是图标底突然从浅蓝翻成深蓝。
+        GlassIconButton(onClick = onToggleNight, tag = "top_night_mode",
+            description = if (nightMode) "切换到日间模式" else "切换到夜间模式") {
+            // 日/夜图标做交叉淡化并轻微旋转，和玻璃换色、旧帧光圈一起构成一次连续过渡；
+            // 减弱动效下 Crossfade 走 snap，只剩瞬时替换。
+            Crossfade(nightMode, animationSpec = reducedOr(MotionTokens.expandSheet,
+                LocalAppMotionEnabled.current && !LocalAppEinkMode.current), label = "night_glyph") { night ->
+                NightModeGlyph(night, 24.dp)
+            }
         }
-        IconButton(onClick = onNotes, modifier = Modifier.size(40.dp).testTag("notebook_entry")) {
-            NotesGlyph(24.dp, Modifier.semantics { contentDescription = "书签与笔记" })
+        Spacer(Modifier.width(4.dp))
+        GlassIconButton(onClick = onNotes, tag = "notebook_entry", description = "书签与笔记") {
+            NotesGlyph(24.dp)
         }
-        IconButton(onClick = onImport, enabled = importEnabled, modifier = Modifier.size(40.dp).testTag("top_import")) {
-            ImportGlyph(importEnabled, modifier = Modifier.semantics { contentDescription = "导入书籍" })
+        Spacer(Modifier.width(4.dp))
+        GlassIconButton(onClick = onImport, tag = "top_import", description = "导入书籍", enabled = importEnabled) {
+            ImportGlyph(importEnabled)
         }
     }
+}
+
+/** 顶栏玻璃圆钮：40dp 触控区、14dp 圆角，按下只加亮玻璃，不画灰色涟漪。 */
+@Composable private fun GlassIconButton(onClick: () -> Unit, tag: String, description: String,
+    enabled: Boolean = true, content: @Composable () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(Modifier.size(40.dp).liquidGlass(14.dp)
+        .glassPress(14.dp, interaction, scaleTo = .94f)
+        .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+        .testTag(tag).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center) { content() }
 }

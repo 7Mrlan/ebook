@@ -1,6 +1,10 @@
 package com.eyue.reader.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,7 +25,13 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +77,7 @@ private enum class SettingsPage(val title: String) {
     onCleanup: ((LibraryCleanupKind, Boolean) -> Unit)? = null, speechCacheRevision: Int = 0,
     meteredNetwork: Boolean = false, onCommonVoiceRoles: () -> Unit = {},
     onEinkMode: (Boolean) -> Unit = {}, onTabletDualPage: (Boolean) -> Unit = {},
+    onGlassTint: (Boolean, Float) -> Unit = { _, _ -> },
     onNavigate: () -> Unit = {}) {
     // Restore the navigation stack across tab disposal, but leave transient dialogs unsaved.
     var pages by rememberSaveable(stateSaver = listSaver<List<SettingsPage>, String>(
@@ -109,6 +120,13 @@ private enum class SettingsPage(val title: String) {
                             Text("夜间模式", Modifier.weight(1f), fontSize = 14.sp)
                             NightModeSegment(state.themeMode, onThemeMode)
                         }
+                    }
+                    // 玻璃着色强度：浅色与深色各存一份（原文第 5 节）。0 只剩描边与投影，
+                    // 1 为设计值，1.5 最浓；切换主题时玻璃过渡到该主题自己的值。
+                    SettingsCard {
+                        GlassTintRow("浅色玻璃着色", state.glassTintLight, false, onGlassTint, "settings_glass_tint_light")
+                        SettingsSeparator()
+                        GlassTintRow("深色玻璃着色", state.glassTintDark, true, onGlassTint, "settings_glass_tint_dark")
                     }
                     SettingsCard {
                         SettingsToggle("墨水屏模式", "高对比度显示，关闭翻页动画", state.einkMode, onEinkMode, "settings_eink_mode",
@@ -240,19 +258,59 @@ private val TagViolet = Color(0xFFA78BFA)
     }
 }
 
-/** 夜间模式三段：浅色 / 深色 / 系统。 */
+/**
+ * 玻璃着色滑块。数值是倍率而不是百分比：0 = 只剩描边与投影，1 = 设计值，1.5 = 最浓。
+ * 旁边同时画出这块玻璃的预览，拖的时候能直接看到浓淡，不用回书架。
+ */
+@Composable private fun GlassTintRow(title: String, value: Float, dark: Boolean,
+    onChange: (Boolean, Float) -> Unit, tag: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("${(value * 100).toInt()}%", fontSize = 12.sp, color = Muted)
+            }
+            Slider(value, { onChange(dark, it) }, valueRange = 0f..1.5f, modifier = Modifier.testTag(tag))
+        }
+        Box(Modifier.padding(start = 14.dp).size(width = 56.dp, height = 32.dp).liquidGlass(11.dp))
+    }
+}
+
+/**
+ * 夜间模式三段：浅色 / 深色 / 系统。
+ * 选中块是一枚会滑动的小玻璃（模式 g），主题切换时它从旧项滑到新项，与玻璃换色同时发生，
+ * 不是选中底色瞬切。
+ */
 @Composable private fun NightModeSegment(value: ThemeMode, onChange: (ThemeMode) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val glass = rememberGlassStyle()
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    val options = listOf(ThemeMode.LIGHT to "浅色", ThemeMode.DARK to "深色", ThemeMode.SYSTEM to "系统")
+    val index = options.indexOfFirst { it.first == value }.coerceAtLeast(0)
+    val slot by animateFloatAsState(index.toFloat(), if (motion) MotionTokens.pill else snap(), label = "theme_segment")
+    val pillW = with(LocalDensity.current) { ((168 - 6) / 3f).dp.toPx() }
+    val padPx = with(LocalDensity.current) { 3.dp.toPx() }
     Row(Modifier.width(168.dp).height(32.dp).clip(RoundedCornerShape(10.dp))
-        .background(colors.primaryContainer).padding(3.dp).selectableGroup()) {
-        listOf(ThemeMode.LIGHT to "浅色", ThemeMode.DARK to "深色", ThemeMode.SYSTEM to "系统").forEach { (mode, label) ->
+        // 顺序要紧：背景先画，选中块后画，否则 background 会盖住 drawBehind 里的胶囊。
+        .background(colors.primaryContainer.copy(alpha = .55f))
+        .drawBehind {
+            // 选中块：滑动的浅主色玻璃，位置随 slot 连续变化。
+            val left = padPx + slot * pillW
+            drawRoundRect(colors.surface.copy(alpha = .96f), topLeft = Offset(left, padPx),
+                size = Size(pillW, size.height - padPx * 2f), cornerRadius = CornerRadius(8.dp.toPx()))
+            drawRoundRect(glass.highlightRim, topLeft = Offset(left, padPx),
+                size = Size(pillW, size.height - padPx * 2f), cornerRadius = CornerRadius(8.dp.toPx()),
+                style = Stroke(1.dp.toPx()))
+        }
+        .padding(3.dp).selectableGroup()) {
+        options.forEach { (mode, label) ->
             val on = value == mode
-            Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))
-                .background(if (on) colors.surface else Color.Transparent)
+            val ink by animateColorAsState(if (on) colors.primary else colors.onSurfaceVariant,
+                tween(220, easing = MotionTokens.EaseInOut), label = "theme_segment_ink")
+            Box(Modifier.weight(1f).fillMaxHeight()
                 .selectable(on, role = Role.RadioButton, onClick = { onChange(mode) })
                 .testTag("settings_theme_${mode.name.lowercase()}"), contentAlignment = Alignment.Center) {
-                Text(label, fontSize = 12.sp, maxLines = 1,
-                    color = if (on) colors.primary else colors.onSurfaceVariant,
+                Text(label, fontSize = 12.sp, maxLines = 1, color = ink,
                     fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
             }
         }
@@ -272,8 +330,9 @@ private fun cleanupTag(kind: LibraryCleanupKind) = "settings_clear_" + when (kin
 }
 
 @Composable private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    val shape = appShape(18.dp)
-    Column(Modifier.fillMaxWidth().appPanel(shape, MaterialTheme.colorScheme.surface).clip(shape), content = content)
+    // 设置页的卡片也是玻璃面：拖动下面的着色滑块时，卡片本身就跟着变浓变淡，
+    // 不用跳回书架才能看到效果。圆角、内边距与文字排布不变。
+    Column(Modifier.fillMaxWidth().liquidGlass(18.dp), content = content)
 }
 
 @Composable private fun SettingsSeparator() = HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 16.dp))

@@ -46,7 +46,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
     einkMode: Boolean = false,
     onReplaceMatch: ((ReaderSearchResult, String, String) -> Unit)? = null,
     textEditBusy: Boolean = false, resumeSearch: ReaderSearchDraft? = null, onSearchClosed: () -> Unit = {},
-    onContentReady: () -> Unit = {}, preparingBehindLibrary: Boolean = false,
+    onContentReady: () -> Unit = {},
     onSavePublication: (suspend (String) -> Unit)? = null,
     onReloadPublication: (suspend (String, Boolean, suspend () -> Boolean) -> Unit)? = null,
     hasUnsavedText: Boolean = false, saveProgress: BookSaveProgress? = null, onSaveText: () -> Unit = {},
@@ -437,7 +437,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     else { openFailed = true; report(it) }
                 },
                    placeholder = {
-                       if (!preparingBehindLibrary) ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                       ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
                            settings.marginTop, settings.marginBottom, motion)
                    }) { current ->
                     DisposableEffect(current) {
@@ -610,7 +610,7 @@ internal fun EngineReaderScreen(book: Book, settings: ReaderSettings, annotation
                     }
 
                 }
-                if (!firstPainted && !preparingBehindLibrary) {
+                if (!firstPainted) {
                     ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
                         settings.marginTop, settings.marginBottom, motion)
                 }

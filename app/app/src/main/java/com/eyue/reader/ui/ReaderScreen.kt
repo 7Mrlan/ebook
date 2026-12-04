@@ -147,7 +147,6 @@ internal fun ReaderScreen(
     onSaveText: () -> Unit = {},
     onReaderAnchor: (String) -> Unit = {},
     onContentReady: () -> Unit = {},
-    preparingBehindLibrary: Boolean = false,
     onSavePublication: (suspend (String) -> Unit)? = null,
     onReloadPublication: (suspend (String, Boolean, suspend () -> Boolean) -> Unit)? = null,
     onPreviewPublicationBatch: (suspend (List<String>) -> Unit)? = null
@@ -161,7 +160,7 @@ internal fun ReaderScreen(
             onAddAnnotation, onDeleteAnnotation, onImportFont, onImportBackground, onSpeechSettings, volumeEvents,
             onResetDefaults, onGenerateSpeech, speechGenerationBusy, speechCacheConfig, speechCacheRevision,
             speechGeneration, onCancelSpeech, commonVoiceRoles, onRoleSelection, einkMode, onReplaceMatch, textEditBusy, resumeSearch, onSearchClosed,
-            onContentReady, preparingBehindLibrary, onSavePublication, onReloadPublication,
+            onContentReady, onSavePublication, onReloadPublication,
             hasUnsavedText, saveProgress, onSaveText, onPreviewPublicationBatch)
         return
     }
@@ -1369,11 +1368,8 @@ internal fun ReaderScreen(
                 renderDocument == null || (!raster && (!conversionReady || chapterIndex !in renderDocument.readyChapters ||
                     !directScroll && chapterIndex !in paginatedChapters || textPages.isEmpty() || reflowing)) -> {
                     Box(Modifier.fillMaxSize().testTag("reader_loading")) {
-                        // Initial TXT preparation remains under the live library. Do not even run
-                        // an invisible animation that would compete with the first real layout.
-                        if (!preparingBehindLibrary)
-                            ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
-                                settings.marginTop, settings.marginBottom, loadingMotion)
+                        ReaderLoadingSkeleton(background, foreground, settings.marginLeft, settings.marginRight,
+                            settings.marginTop, settings.marginBottom, loadingMotion)
                     }
                 }
                 chapterPageCount == 0 -> Text("这一章没有可阅读的内容", Modifier.align(Alignment.Center), color = muted)

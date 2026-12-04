@@ -1,14 +1,9 @@
 package com.eyue.reader.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,7 +29,6 @@ private const val BOOKMARK_PATH = "M6.6 5 A2.8 2.8 0 0 1 9.4 2.2 H14.6 A2.8 2.8 
 private val Violet = Color(0xFFA78BFA)
 private val Amber = Color(0xFFFFC24B)
 private val Coral = Color(0xFFFF8B7B)
-private val TileBlue = Color(0xFFE3EDFF)
 private val Accent = Color(0xFF3D64C5)
 
 /** 把 24 网格的 SVG 路径缩放到当前尺寸后绘制。 */
@@ -76,17 +70,13 @@ private fun DrawScope.drawScaled(path: String, color: Color) {
     }
 }
 
-/** 导入：浅蓝圆角方 + 主色加号。 */
+/** 导入：主色加号。玻璃底由外层的 GlassIconButton 提供，这里只画图形。 */
 @Composable internal fun ImportGlyph(enabled: Boolean = true, modifier: Modifier = Modifier) {
-    Box(modifier.size(32.dp).clip(RoundedCornerShape(11.dp))
-        .background(if (enabled) TileBlue else TileBlue.copy(alpha = .5f)),
-        contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(24.dp)) {
-            val s = size.minDimension / 24f
-            val color = if (enabled) Accent else Accent.copy(alpha = .45f)
-            val stroke = 2.1f * s
-            drawLine(color, Offset(12f * s, 5f * s), Offset(12f * s, 19f * s), stroke)
-            drawLine(color, Offset(5f * s, 12f * s), Offset(19f * s, 12f * s), stroke)
-        }
+    Canvas(modifier.size(24.dp)) {
+        val s = size.minDimension / 24f
+        val color = if (enabled) Accent else Accent.copy(alpha = .45f)
+        val stroke = 2.1f * s
+        drawLine(color, Offset(12f * s, 5f * s), Offset(12f * s, 19f * s), stroke)
+        drawLine(color, Offset(5f * s, 12f * s), Offset(19f * s, 12f * s), stroke)
     }
 }

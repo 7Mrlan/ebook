@@ -69,6 +69,8 @@ class LibraryRepository(private val context: Context) {
                 aiSpeechFallback = json.optBoolean("aiSpeechFallback", false),
                 einkMode = json.optBoolean("einkMode", false),
                 tabletDualPage = json.optBoolean("tabletDualPage", false),
+                glassTintLight = json.optDouble("glassTintLight", 1.0).toFloat().coerceIn(0f, 1.5f),
+                glassTintDark = json.optDouble("glassTintDark", 1.0).toFloat().coerceIn(0f, 1.5f),
                 commonVoiceRoles = if (json.has("commonVoiceRoles")) json.array("commonVoiceRoles").objects().map(BookVoiceRole::fromJson)
                     else defaultCommonVoiceRoles()
             )
@@ -153,6 +155,7 @@ class LibraryRepository(private val context: Context) {
             .put("speechEngine", state.speechEngine.name).put("themeMode", state.themeMode.name)
             .put("aiSpeechFallback", state.aiSpeechFallback)
             .put("einkMode", state.einkMode).put("tabletDualPage", state.tabletDualPage)
+            .put("glassTintLight", state.glassTintLight.toDouble()).put("glassTintDark", state.glassTintDark.toDouble())
             .put("commonVoiceRoles", JSONArray(state.commonVoiceRoles.map { it.toJson() }))
         val output = stateFile.startWrite()
         try {

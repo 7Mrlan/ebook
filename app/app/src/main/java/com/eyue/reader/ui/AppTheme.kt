@@ -104,11 +104,13 @@ private val AppTypography = Typography(
 )
 
 @Composable internal fun EReadTheme(dark: Boolean, eink: Boolean, motion: Boolean,
+    tintLight: Float = 1f, tintDark: Float = 1f,
     content: @Composable () -> Unit) {
     val colors = remember(dark, eink) { appColors(dark, eink) }
     val shapes = remember { Shapes(RoundedCornerShape(8.dp), RoundedCornerShape(10.dp),
         RoundedCornerShape(14.dp), RoundedCornerShape(18.dp), RoundedCornerShape(20.dp)) }
-    CompositionLocalProvider(LocalAppMotionEnabled provides motion, LocalAppEinkMode provides eink) {
+    CompositionLocalProvider(LocalAppMotionEnabled provides motion, LocalAppEinkMode provides eink,
+        LocalAppDarkTheme provides dark, LocalGlassTintLight provides tintLight, LocalGlassTintDark provides tintDark) {
         MaterialTheme(colorScheme = colors, typography = AppTypography, shapes = shapes, content = content)
     }
 }
