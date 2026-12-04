@@ -7,12 +7,27 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 
 /** The surface a settings group sits on. Shared so scrolled edges can fade into the same colour. */
 @Composable
@@ -56,22 +72,94 @@ internal fun ReaderSettingSection(title: String, subtitle: String? = null,
     }
 }
 
+/**
+ * 一组选项共享一块会滑动的选中胶囊（规范 g）：换选项时前缘先动、尾缘 50ms 后跟上，
+ * 途中胶囊被拉长，落位后恢复。与底部导航同一套时长与曲线。
+ *
+ * 组内每个选项通过 [ReaderSettingChoice] 的 groupIndex 登记自己的位置；
+ * 未登记（或不在组内）的选项仍用原来的淡入填充，不影响「加粗」这类独立开关。
+ */
+internal class ReaderChoiceGroupState {
+    var groupTopLeft by mutableStateOf(Offset.Zero)
+    var bounds by mutableStateOf<Map<Int, Rect>>(emptyMap())
+}
+
+internal val LocalReaderChoiceGroup = staticCompositionLocalOf<ReaderChoiceGroupState?> { null }
+
+@Composable
+internal fun ReaderChoiceGroup(selectedIndex: Int, modifier: Modifier = Modifier,
+    content: @Composable () -> Unit) {
+    val state = remember { ReaderChoiceGroupState() }
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    val colors = MaterialTheme.colorScheme
+    val dark = LocalAppDarkTheme.current
+    val left = remember { Animatable(0f) }
+    val right = remember { Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    val target = state.bounds[selectedIndex]
+    LaunchedEffect(target, motion) {
+        val r = target ?: return@LaunchedEffect
+        if (!placed || !motion) {
+            left.snapTo(r.left); right.snapTo(r.right); placed = true
+            return@LaunchedEffect
+        }
+        // 位置没变（比如只是重排）就不要重播一遍滑动。
+        if (kotlin.math.abs(left.value - r.left) < .5f && kotlin.math.abs(right.value - r.right) < .5f) return@LaunchedEffect
+        val lead = tween<Float>(MotionTokens.PillMs, easing = MotionTokens.EaseInOut)
+        val follow = tween<Float>(MotionTokens.PillMs, delayMillis = 50, easing = MotionTokens.EaseInOut)
+        if (r.left >= left.value) {
+            launch { right.animateTo(r.right, lead) }
+            launch { left.animateTo(r.left, follow) }
+        } else {
+            launch { left.animateTo(r.left, lead) }
+            launch { right.animateTo(r.right, follow) }
+        }
+    }
+    Box(modifier.onGloballyPositioned { state.groupTopLeft = it.boundsInRoot().topLeft }) {
+        val r = target
+        if (r != null && placed) {
+            Box(Modifier.matchParentSize().drawBehind {
+                val l = left.value
+                val rr = right.value
+                if (rr <= l + .5f) return@drawBehind
+                drawRoundRect(
+                    color = colors.primary.copy(alpha = if (dark) .24f else .13f),
+                    topLeft = Offset(l, r.top),
+                    size = Size(rr - l, r.height),
+                    cornerRadius = CornerRadius(8.dp.toPx())
+                )
+            })
+        }
+        CompositionLocalProvider(LocalReaderChoiceGroup provides state) { content() }
+    }
+}
+
 @Composable
 internal fun ReaderSettingChoice(label: String, selected: Boolean, onClick: () -> Unit,
-    modifier: Modifier = Modifier, role: Role = Role.RadioButton, leading: (@Composable () -> Unit)? = null) {
+    modifier: Modifier = Modifier, role: Role = Role.RadioButton, leading: (@Composable () -> Unit)? = null,
+    groupIndex: Int? = null) {
     val colors = MaterialTheme.colorScheme
     val dark = LocalAppDarkTheme.current
     val shape = appShape(8.dp)
+    val group = LocalReaderChoiceGroup.current
+    val inGroup = group != null && groupIndex != null
+    // 组内由共享胶囊负责填充；独立选项（加粗等）仍用自己的淡入填充。
     val fill by animateColorAsState(
-        if (selected) colors.primary.copy(alpha = if (dark) .24f else .13f) else Color.Transparent,
+        if (!inGroup && selected) colors.primary.copy(alpha = if (dark) .24f else .13f) else Color.Transparent,
         tween(180, easing = MotionTokens.EaseInOut), label = "setting_choice_fill")
+    val registered = if (inGroup) Modifier.onGloballyPositioned { coords ->
+        val bounds = coords.boundsInRoot()
+        val origin = requireNotNull(group).groupTopLeft
+        requireNotNull(group).bounds = requireNotNull(group).bounds + (requireNotNull(groupIndex) to
+            Rect(bounds.left - origin.x, bounds.top - origin.y, bounds.right - origin.x, bounds.bottom - origin.y))
+    } else Modifier
     val ink by animateColorAsState(
         if (selected) colors.primary else colors.onSurfaceVariant,
         tween(180, easing = MotionTokens.EaseInOut), label = "setting_choice_ink")
     // 关掉 Material 涟漪：它在选项块上铺一块方形灰罩。改成与选项同圆角的极淡主色按压。
     val interaction = rememberPressInteraction()
     Surface(color = fill, contentColor = ink, shape = shape,
-        modifier = modifier.clip(shape).pressTint(interaction, 8.dp)
+        modifier = modifier.clip(shape).then(registered).pressTint(interaction, 8.dp)
             .selectable(selected, interactionSource = interaction, indication = null, onClick = onClick, role = role)) {
         Row(Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
