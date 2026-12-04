@@ -1,9 +1,9 @@
 {
-  "versionCode": 95,
-  "versionName": "4.0.0+build.95",
-  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v4.0.0+build.95",
-  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v4.0.0+build.95/Luoshu-4.0.0+build.95-release.apk",
-  "changelog": "本次代码更新：\n\n- chore: 合并图标动效闪退修复与 4.0.0 版本号\n- fix(ui): 修复图标动效多关键帧插值越界闪退，版本升到 4.0.0\n- chore: point update manifest at published release\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
-  "sha256": "afb0f4bbe1b71db64949c8a7557d86baf7aa83dffd00132b448a937f0d3b2a09",
+  "versionCode": 96,
+  "versionName": "4.1.0+build.96",
+  "releaseUrl": "https://github.com/7Mrlan/luoshu-release/releases/tag/v4.1.0+build.96",
+  "downloadUrl": "https://github.com/7Mrlan/luoshu-release/releases/download/v4.1.0+build.96/Luoshu-4.1.0+build.96-release.apk",
+  "changelog": "本次代码更新：\n\n- chore: 合并图标配色与按压反馈到发布分支\n- chore(release): 版本升到 4.1.0 并更新日志\n- feat(ui): 全局去掉 Material 灰色涟漪，新增图标配色设置\n- chore: point update manifest at published release\n\n洛书 3.0.0 起使用独立包名 com.luoshu.reader，可与旧版 com.eyue.reader 同时安装，无需卸载旧版。新旧书库与设置独立，不会自动迁移。后续相同新包名与正式签名的版本可覆盖更新。\n",
+  "sha256": "e07f3433da823cd4db37b2bc11ace1ef93dd96ff483d54266dc3279fb477ed6c",
   "sizeBytes": 32114849
 }
