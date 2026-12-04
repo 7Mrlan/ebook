@@ -22,9 +22,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.eyue.reader.data.AppSkin
 
 internal val LocalAppEinkMode = staticCompositionLocalOf { false }
 internal val LocalAppMotionEnabled = staticCompositionLocalOf { true }
+internal val LocalAppSkin = staticCompositionLocalOf { AppSkin.BLUE }
 
 private data class SkinPalette(
     val paper: Long, val surface: Long, val ink: Long, val muted: Long,
@@ -33,18 +35,27 @@ private data class SkinPalette(
 )
 
 /**
- * 单一蓝色主题。旧的三套皮肤（清简／软糖／点阵）已移除，皮肤枚举只为兼容已保存的
- * settings.json 保留读取能力，配色不再分支——所有界面统一走这套蓝色。
+ * 两套皮肤：蓝色（默认，纯纸面）与玻璃（柔光渐变底，玻璃面有颜色可透）。
+ * 两套都保留同一套蓝色主色与排印，只换底色与玻璃的深度。
  */
-private fun palette(dark: Boolean): SkinPalette = if (dark)
-    SkinPalette(0xFF111D31, 0xFF192A43, 0xFFF2F6FF, 0xFFB4C6E0,
-        0xFFB2CBFF, 0xFF102343, 0xFF243C60, 0xFF344A6A, 0xFFA78BFA)
-else
-    SkinPalette(0xFFF8FAFF, 0xFFFFFFFF, 0xFF1D2E4B, 0xFF6B7C99,
-        0xFF3D64C5, 0xFFFFFFFF, 0xFFEDF3FF, 0xFFE4EBF7, 0xFF7FA9F0)
+private fun palette(dark: Boolean, skin: AppSkin): SkinPalette = when (skin) {
+    AppSkin.BLUE -> if (dark)
+        SkinPalette(0xFF111D31, 0xFF192A43, 0xFFF2F6FF, 0xFFB4C6E0,
+            0xFFB2CBFF, 0xFF102343, 0xFF243C60, 0xFF344A6A, 0xFFA78BFA)
+    else
+        SkinPalette(0xFFF8FAFF, 0xFFFFFFFF, 0xFF1D2E4B, 0xFF6B7C99,
+            0xFF3D64C5, 0xFFFFFFFF, 0xFFEDF3FF, 0xFFE4EBF7, 0xFF7FA9F0)
+    // 玻璃皮肤：底色被柔光渐变盖住，paper 只作回退；表面留白给卡片，墨色压深保证可读。
+    AppSkin.GLASS -> if (dark)
+        SkinPalette(0xFF0C1222, 0xFF141C30, 0xFFEDF2FF, 0xFFA6B7D6,
+            0xFFA9C7FF, 0xFF0B1A33, 0xFF1F2C4A, 0xFF2C3A57, 0xFFB9A5FF)
+    else
+        SkinPalette(0xFFEDF3FF, 0xFFFFFFFF, 0xFF182742, 0xFF5C6E8C,
+            0xFF3D64C5, 0xFFFFFFFF, 0xFFE3EDFF, 0xFFDCE6F7, 0xFF8B7CF6)
+}
 
-internal fun appColors(dark: Boolean, eink: Boolean = false): ColorScheme {
-    val p = palette(dark)
+internal fun appColors(dark: Boolean, eink: Boolean = false, skin: AppSkin = AppSkin.BLUE): ColorScheme {
+    val p = palette(dark, skin)
     val base = (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = Color(p.accent), onPrimary = Color(p.onAccent),
         primaryContainer = Color(p.pale), onPrimaryContainer = Color(p.ink),
@@ -104,13 +115,14 @@ private val AppTypography = Typography(
 )
 
 @Composable internal fun EReadTheme(dark: Boolean, eink: Boolean, motion: Boolean,
-    tintLight: Float = 1f, tintDark: Float = 1f,
+    tintLight: Float = 1f, tintDark: Float = 1f, skin: AppSkin = AppSkin.BLUE,
     content: @Composable () -> Unit) {
-    val colors = remember(dark, eink) { appColors(dark, eink) }
+    val colors = remember(dark, eink, skin) { appColors(dark, eink, skin) }
     val shapes = remember { Shapes(RoundedCornerShape(8.dp), RoundedCornerShape(10.dp),
         RoundedCornerShape(14.dp), RoundedCornerShape(18.dp), RoundedCornerShape(20.dp)) }
     CompositionLocalProvider(LocalAppMotionEnabled provides motion, LocalAppEinkMode provides eink,
-        LocalAppDarkTheme provides dark, LocalGlassTintLight provides tintLight, LocalGlassTintDark provides tintDark) {
+        LocalAppSkin provides skin, LocalAppDarkTheme provides dark,
+        LocalGlassTintLight provides tintLight, LocalGlassTintDark provides tintDark) {
         MaterialTheme(colorScheme = colors, typography = AppTypography, shapes = shapes, content = content)
     }
 }

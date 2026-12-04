@@ -155,5 +155,6 @@ data class LibraryState(
     val tabletDualPage: Boolean = false,
     /** 液态玻璃着色强度，浅色/深色各一份；0 只剩描边与投影，1 为设计值，1.5 为最浓。 */
     val glassTintLight: Float = 1f,
-    val glassTintDark: Float = 1f
+    val glassTintDark: Float = 1f,
+    val skin: AppSkin = AppSkin.BLUE
 )

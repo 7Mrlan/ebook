@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.eyue.reader.data.AppSkin
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
@@ -55,11 +56,11 @@ private val NavSoft = Color(0xFF7FA9F0)
     val colors = MaterialTheme.colorScheme
     val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     val glass = rememberGlassStyle()
+    val glassSkin = LocalAppSkin.current == AppSkin.GLASS
     val barRadiusPx = with(LocalDensity.current) { 22.dp.toPx() }
-    // 导航条下面是 Scaffold 预留的空位，没有内容可透，所以着色取主题 surface（浅色白、深色深蓝），
-    // 靠边缘光、发丝线与向上投影交代"浮在正文之上的一块板"。选中胶囊用 primaryContainer 的浅主色，
-    // 与导航底色拉开一档；不再用 divider 压边，也不再让涟漪在整格上铺灰。
-    val barTint = colors.surface
+    // 蓝色皮肤：导航条下面是 Scaffold 预留的空位，没有内容可透，着色取主题 surface。
+    // 玻璃皮肤：背后是柔光渐变，底色不能全不透明，否则渐变被盖死、玻璃又变回一块白板。
+    val barTint = if (glassSkin) colors.surface.copy(alpha = .42f) else colors.surface
     // drawBehind 必须在 navigationBarsPadding 之前：padding 之后绘制的区域会停在内缩边之上，
     // 底部导航栏那一条就会露出没有玻璃的纸底。
     Column(Modifier.fillMaxWidth()
@@ -111,15 +112,18 @@ private val NavSoft = Color(0xFF7FA9F0)
             }
 
             // 滑动胶囊画在最底层，随前/后缘与 pulse 逐帧重绘：纯绘图层，无尺寸动画。
-            // 着色用 primaryContainer（浅主色）而不是白玻璃：白玻璃叠在白导航条上等于没有选中态。
-            val pillFill = colors.primaryContainer
+            // 蓝色皮肤用 primaryContainer 拉开选中态；玻璃皮肤按原文"选中的行是一层更亮的玻璃"，
+            // 浅色用白 62%、深色用白 14%，叠在渐变上就是一块凸起的磨砂片。
+            val pulseFill = if (glassSkin)
+                Color.White.copy(alpha = if (LocalAppDarkTheme.current) .14f else .62f)
+            else colors.primaryContainer
             Box(Modifier.matchParentSize().drawBehind {
                 val l = left.value
                 val r = right.value
                 val squash = 1f - MotionTokens.PillSquash * sin(PI.toFloat() * pulse.value.coerceIn(0f, 1f))
                 val h = heightPx * squash
                 val y = topPx + (heightPx - h) / 2f
-                drawGlassPill(glass, pillFill, l, r, y, y + h, pillRadiusPx)
+                drawGlassPill(glass, pulseFill, l, r, y, y + h, pillRadiusPx)
             })
             Row(Modifier.fillMaxSize().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 listOf(Triple("阅读", AppIcon.READ, 0), Triple("书架", AppIcon.LIBRARY, 1), Triple("设置", AppIcon.SETTINGS, 2))
@@ -142,7 +146,18 @@ private val NavSoft = Color(0xFF7FA9F0)
                             .testTag("app_nav_$index"), contentAlignment = Alignment.Center) {
                             Column(Modifier.width(76.dp).height(56.dp),
                                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                                AppNavIcon(glyph, active, iconAccent, Modifier.size(24.dp))
+                                // 玻璃皮肤换 kubai 双色图标：背面层是图标色的 40% 白混，正面层是本色，
+                                // 和玻璃的浅着色是同一种"半透"语言。蓝色皮肤保留原来手绘多色图标。
+                                if (glassSkin) KubaiGlyphIcon(
+                                    when (glyph) {
+                                        AppIcon.READ -> KubaiIcon.READ
+                                        AppIcon.LIBRARY -> KubaiIcon.LIBRARY
+                                        else -> KubaiIcon.SETTINGS
+                                    },
+                                    // 渐变底上 NavIdle 的对比度太低，未选中态改用 onSurfaceVariant；
+                                    // 颜色同样走一次短过渡，不与胶囊滑动硬切。
+                                    labelInk, Modifier.size(24.dp))
+                                else AppNavIcon(glyph, active, iconAccent, Modifier.size(24.dp))
                                 Spacer(Modifier.height(4.dp))
                                 Text(label, fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,

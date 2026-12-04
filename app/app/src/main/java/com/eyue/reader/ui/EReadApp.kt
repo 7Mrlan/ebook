@@ -70,7 +70,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
     }
     EReadTheme(dark, vm.state.einkMode, motionEnabled,
-        tintLight = vm.state.glassTintLight, tintDark = vm.state.glassTintDark) {
+        tintLight = vm.state.glassTintLight, tintDark = vm.state.glassTintDark, skin = vm.state.skin) {
       AppThemeMotionHost(appearanceMotion) {
         val state = vm.state.withResolvedTheme(systemDark)
         val settings = vm.readerSettings.copy(nightMode = dark)
@@ -290,7 +290,14 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         // 书架只在没有书打开时组合。开书后阅读页自己负责加载动画，书架不再留在下面，
         // 避免加载态与书架内容同时出现在画面上。
         if (book == null) {
-            Scaffold(containerColor = Paper, snackbarHost = { SnackbarHost(snack) }, bottomBar = {
+            // 玻璃皮肤把柔光渐变铺在 Scaffold 之下；Scaffold 容器透明，导航条、
+            // 搜索框、卡片才透得出背后的颜色。蓝色皮肤保持原来的纸面。
+            // 墨水屏不铺彩色底：玻璃皮肤在墨水屏下退化为黑白灰（材质 token 里另有回退）。
+            val glassSkin = vm.state.skin == AppSkin.GLASS && !vm.state.einkMode
+            Box(Modifier.fillMaxSize()) {
+            if (glassSkin) GlassBackdrop(dark)
+            Scaffold(containerColor = if (glassSkin) Color.Transparent else Paper,
+                snackbarHost = { SnackbarHost(snack) }, bottomBar = {
                 AppNavigationBar(tab) { tab = it }
             }) { padding ->
                 Box(Modifier.fillMaxSize().padding(padding).clipToBounds(), contentAlignment = Alignment.TopCenter) {
@@ -398,7 +405,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                                             }, speechCacheRevision = vm.aiSpeechCacheRevision,
                                             meteredNetwork = vm.meteredNetwork, onCommonVoiceRoles = { commonVoiceRolesOpen = true },
                                             onEinkMode = vm::setEinkMode, onTabletDualPage = vm::setTabletDualPage,
-                                            onGlassTint = vm::setGlassTint,
+                                            onGlassTint = vm::setGlassTint, skin = vm.state.skin,
+                                            // 皮肤切换同样走一次旧帧光圈过渡：底色从纸面换成柔光渐变，
+                                            // 硬切会把整屏颜色与玻璃浓淡一起闪一下。
+                                            onSkin = { next -> appearanceMotion.change(themeView, motionEnabled) { vm.setSkin(next) } },
                                             onNavigate = appearanceMotion::finishForInteraction)
                                     }
                                 }
@@ -407,6 +417,7 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         }
                     }
                 }
+            }
             }
         }
         if (showImport) {
