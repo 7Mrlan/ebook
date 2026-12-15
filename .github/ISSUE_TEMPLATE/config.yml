@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 🔐 报告安全漏洞
+    url: https://github.com/7Mrlan/ebook/security/advisories/new
+    about: 请勿通过公开 Issue 报告安全漏洞，请使用 GitHub 私密漏洞报告。
+  - name: 💬 使用问题与讨论
+    url: https://github.com/7Mrlan/ebook/discussions
+    about: 在使用中遇到疑问，或想与大家交流阅读体验，欢迎前往 Discussions。

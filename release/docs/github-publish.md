@@ -23,7 +23,7 @@ GitHub Actions 使用 `contents: write` 权限创建 Release、标签并同步�
 
 ## 软件内更新
 
-主仓库保持私有，仅供仓库所有者使用。应用读取公开镜像仓库 `7Mrlan/luoshu-release` 默认分支的 `update.json` 比较版本，安装包是同一镜像仓库对应 tag 的 Release 附件。镜像仓库只承载发布产物，不放源码；它是唯一匿名可读的更新通道，因此不需要也不得在 APK 中嵌入 GitHub Token。
+仓库已公开。应用读取公开镜像仓库 `7Mrlan/luoshu-release` 默认分支的 `update.json` 比较版本，安装包是同一镜像仓库对应 tag 的 Release 附件。镜像仓库只承载发布产物，不放源码；它是唯一匿名可读的更新通道，因此不需要也不得在 APK 中嵌入 GitHub Token。
 
 「关于 → 检查更新」发现新版本后，可在应用内下载：下载过程边写边算 SHA-256，完成后比对清单中的 `sha256` 与 `sizeBytes`，再核对包名、versionCode 和签名证书是否与本机一致；任一项不符即删除安装包并拒绝安装。
 
