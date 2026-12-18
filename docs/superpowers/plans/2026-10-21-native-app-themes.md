@@ -36,10 +36,10 @@
 From `app/`:
 
 ```sh
-env JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home' ANDROID_HOME='/Users/lanwenxing/Library/Android/sdk' ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
+env JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home' ANDROID_HOME='~/Library/Android/sdk' ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
 ```
 
-Device commands use `/Users/lanwenxing/Library/Android/sdk/platform-tools/adb`. Preserve the app's existing data; do not use `pm clear` or emulator `-wipe-data`.
+Device commands use `~/Library/Android/sdk/platform-tools/adb`. Preserve the app's existing data; do not use `pm clear` or emulator `-wipe-data`.
 
 ## Completion evidence
 

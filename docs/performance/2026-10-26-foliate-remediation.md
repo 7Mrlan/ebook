@@ -22,7 +22,7 @@
 
 ## 基线与恢复入口
 
-- 仓库 `/Users/lanwenxing/Documents/code/ebook`；起点 `test@b526b75`，先前未提交 UI 已被其所属任务提交；本轮启动 `git status --short` 为空。
+- 仓库 `~/Documents/code/ebook`；起点 `test@b526b75`，先前未提交 UI 已被其所属任务提交；本轮启动 `git status --short` 为空。
 - 已 `git switch develop` 并 `git merge --ff-only test`，从 `8dbf4dc` 快进至 `b526b75`，完整保留引擎和 UI 提交，未改写历史。
 - 上游 Foliate 基线 `78914aef4466eb960965702401634c2cb348e9b1`；当前八个核心文件已与固定提交逐字节核对。
 - 原交接 `2026-10-25-foliate-engine-perf.md` 保留历史测量；其完成口径不作为本轮验收。

@@ -108,4 +108,4 @@ The current default is 'false'.
 
 BUILD SUCCESSFUL in 1m 54s
 83 actionable tasks: 17 executed, 66 up-to-date
-Signed Release APK: /Users/lanwenxing/Documents/code/ebook/app/../release/android/ERead-1.9.9-release.apk
+Signed Release APK: ~/Documents/code/ebook/app/../release/android/ERead-1.9.9-release.apk

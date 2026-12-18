@@ -12,7 +12,7 @@
 
 ## 仓库交付
 
-- 本地目录：`/Users/lanwenxing/Documents/code/ebook`。
+- 本地目录：`~/Documents/code/ebook`。
 - `origin`：`https://github.com/7Mrlan/ebook.git`，`main` 跟踪 `origin/main`。
 - `upstream`：`https://github.com/byonesheart/ERead.git`，保留用于查询原项目更新。
 - 原仓库目标分支 `main` 与 9 个标签已推送，完整提交历史保留；标签的 annotated-tag 对象及其 peeled commit 不重复计数。

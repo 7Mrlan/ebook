@@ -46,8 +46,8 @@ The current default is 'false'.
 > Task :app:processReleaseResources
 
 > Task :app:compileReleaseKotlin
-w: file:///Users/lanwenxing/Documents/code/ebook/app/app/src/main/java/com/eyue/reader/ui/InformationPages.kt:60:29 'val Icons.Outlined.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.OpenInNew.
-w: file:///Users/lanwenxing/Documents/code/ebook/app/app/src/main/java/com/eyue/reader/ui/InformationPages.kt:60:29 'val Icons.Outlined.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.OpenInNew.
+w: file://~/Documents/code/ebook/app/app/src/main/java/com/eyue/reader/ui/InformationPages.kt:60:29 'val Icons.Outlined.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.OpenInNew.
+w: file://~/Documents/code/ebook/app/app/src/main/java/com/eyue/reader/ui/InformationPages.kt:60:29 'val Icons.Outlined.OpenInNew: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.OpenInNew.
 
 > Task :app:compileReleaseJavaWithJavac
 > Task :app:dexBuilderRelease
@@ -67,4 +67,4 @@ w: file:///Users/lanwenxing/Documents/code/ebook/app/app/src/main/java/com/eyue/
 
 BUILD SUCCESSFUL in 28s
 50 actionable tasks: 25 executed, 25 up-to-date
-Signed Release APK: /Users/lanwenxing/Documents/code/ebook/app/../release/android/ERead-1.9.11-release.apk
+Signed Release APK: ~/Documents/code/ebook/app/../release/android/ERead-1.9.11-release.apk

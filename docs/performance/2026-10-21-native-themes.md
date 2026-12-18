@@ -28,7 +28,7 @@
 使用 Android Studio JBR 21、Android SDK 35，在 `app/` 执行：
 
 ```sh
-env JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home' ANDROID_HOME='/Users/lanwenxing/Library/Android/sdk' ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
+env JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home' ANDROID_HOME='~/Library/Android/sdk' ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
 ```
 
 最终集成运行结果：**131 个套件、952 个用例，949 通过、0 失败、0 错误、3 个可选真实 MOBI 语料测试跳过**。摘要见 [unit-summary.json](artifacts/native-themes/unit-summary.json)。测试包括旧库兼容、三套皮肤往返保存、主题与进度独立性、无动画策略、截图尺寸边界、快速主题请求串行与过期保护、控件选择语义、拖动不提前定位和禁用控件行为。
