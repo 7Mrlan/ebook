@@ -2,6 +2,7 @@ package com.eyue.reader.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -128,11 +129,13 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
                 fadeIn(MotionTokens.panelSwapIn)
             val exit = slideOutHorizontally(MotionTokens.panelSwapOutOffset) { _ -> if (forward) -offset else offset } +
                 fadeOut(MotionTokens.panelSwapOut)
-            enter togetherWith exit
-        } else fadeIn(snap()) togetherWith fadeOut(snap())
+            ContentTransform(enter, exit, 0f, null)
+        } else ContentTransform(fadeIn(snap()), fadeOut(snap()), 0f, null)
         // 页面内容自己占满可用高度；togetherWith 默认带 SizeTransform，会把两页的高度差也做成
-        // 动画、每帧重排整个设置页。这里只让位移与透明度承担过渡，所以两个分支都去掉尺寸动画。
-        val pageTransition = pageSwap.apply { sizeTransform = null }
+        // 动画、每帧重排整个设置页。这里只让位移与透明度承担过渡，所以两个分支都直接构造
+        // ContentTransform 并把 sizeTransform 传 null（1.12 起 sizeTransform 属性是 internal，
+        // 不能再 apply { sizeTransform = null }）。
+        val pageTransition = pageSwap
         AnimatedContent(targetState = page, modifier = Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = { pageTransition }, label = "settings_page") { target ->
             pageStates.SaveableStateProvider(target?.name ?: "settings_home") {
