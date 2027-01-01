@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +51,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -58,13 +62,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -287,6 +294,12 @@ import java.util.Locale
 
 private const val UNGROUPED_FILTER = "@ungrouped"
 
+/**
+ * 单本删除等 PixelCopy 截图的上限（毫秒）。超过就直接走原删除路径——截图宁可不要，
+ * 也不能让「移出书架」看起来没反应（窗口不可截时 PixelCopy 可能迟迟不回）。
+ */
+private const val DeleteSnapshotTimeoutMs = 200L
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun Bookshelf(books: List<Book>, query: String, onQuery: (String) -> Unit, onOpen: (Book) -> Unit,
     onDelete: (Book) -> Unit, onImport: () -> Unit, groups: List<ShelfGroup> = emptyList(),
@@ -326,12 +339,56 @@ private const val UNGROUPED_FILTER = "@ungrouped"
     var groupName by remember { mutableStateOf("") }
     var deletingGroup by remember { mutableStateOf<ShelfGroup?>(null) }
     var moving by remember { mutableStateOf<Book?>(null) }
+    // 全局动效门控（减弱动效 / 墨水屏）。网格、分组列表、删除动效共用同一份判断，
+    // 所以提到 Bookshelf 这一层，两个作用域都能读到。
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    // 014「卡片删除 · Blocks」：单本删除的离场动效。状态挂在 Bookshelf 这一层（不是网格里），
+    // 这样宫格↔列表切换、交叉淡化的重组都不会把正在播的碎块丢掉。
+    val deleteEffect = rememberDeleteEffectState()
+    val deleteView = LocalView.current
+    val deleteScope = rememberCoroutineScope()
+    // 列表容器的布局坐标；条目坐标按 book.id 记。两者都在删除前读一次，只有 px（非 dp）。
+    var effectContainer by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val effectItemCoordinates = remember { mutableMapOf<String, LayoutCoordinates>() }
     val groupCounts = remember(books) { books.groupingBy { it.groupId }.eachCount() }
     val displayed = books.filter {
         (it.title.contains(query, true) || it.author.contains(query, true)) &&
             (groupFilter == null || groupFilter == UNGROUPED_FILTER && it.groupId == null || it.groupId == groupFilter) &&
             (filter == 0 || filter == 1 && it.lastReadAt > 0 && it.progress < .999f || filter == 2 && it.progress >= .999f)
     }.let { list -> when (sort) { 1 -> list.sortedBy { it.title }; 2 -> list.sortedByDescending { it.progress }; else -> list.sortedByDescending { maxOf(it.addedAt, it.lastReadAt) } } }
+    // 单本删除（长按面板「移出书架」/ 详情页「移出书架」/ 确认对话框）都从这一个入口下刀：
+    // 先坐标 → 截图 → start，最后才调删除回调。顺序反过来（先改数据再截图）会截到已经补位
+    // 后的画面，碎块就和条目对不上（DeleteEffect.kt 的 KDoc 也写明了这一点）。
+    // 拿不到坐标 / 截图、或动效关闭时不抛错：直接走原来的删除路径，条目按 animateItem 淡出。
+    // 批量删除不接这里，仍走 014 默认的淡出。
+    fun removeBookWithEffect(book: Book, remove: () -> Unit) {
+        deleteScope.launch {
+            val container = effectContainer?.takeIf { it.isAttached }
+            val item = effectItemCoordinates[book.id]?.takeIf { it.isAttached }
+            if (motion && container != null && item != null) {
+                try {
+                    // 等一帧让确认对话框的窗口与遮罩先消失，否则截图里那条是被压暗的。
+                    withFrameNanos { }
+                    val rect = deleteItemRect(container, item)
+                    // PixelCopy 是异步的：只有它回了结果，才允许改列表数据。
+                    val snapshot = withTimeoutOrNull(DeleteSnapshotTimeoutMs) {
+                        captureDeleteEffectSnapshot(deleteView, item.boundsInWindow())
+                    }
+                    if (snapshot != null) {
+                        deleteEffect.start(snapshot, rect,
+                            IntSize(container.size.width, container.size.height))
+                    }
+                } catch (_: CancellationException) {
+                    // 页面在等待中离开组合：动效不播，删除照旧。
+                } catch (_: Exception) {
+                    // 坐标或截图拿不到（节点已卸载、窗口不可截）：退回原路径。
+                }
+            }
+            // 坐标只在删除这一刻用一次；条目马上会卸载，留着就是一条指向死节点的记录。
+            effectItemCoordinates.remove(book.id)
+            remove()
+        }
+    }
     Column(Modifier.fillMaxSize().testTag("bookshelf")) {
         // 搜索框是"叠在内容上的浮层"（原文第 0 节点名的类型），改成玻璃面：
         // 容器与描边交给 liquidGlass，文本框自身只保留焦点色与光标。
@@ -428,7 +485,6 @@ private const val UNGROUPED_FILTER = "@ungrouped"
         // 进出场。改用 itemFade（220ms ease-in-out）替代 animateItem 默认 Spring——快速连续输入
         // 时 Spring 尾巴会让每条新格各自弹簧抖动、逐格"跳动"逼近，正是"输入卡 animateItem"的来源。
         // 位移重排仍走 MotionTokens.reflow（420ms ease-in-out）。
-        val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
         Crossfade(targetState = displayed.isEmpty() && pendingImports.isEmpty(),
             animationSpec = if (motion) tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseInOut) else snap(),
             label = "shelf_search_filter") { empty ->
@@ -442,32 +498,47 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                     }
                 }
             } else {
-                // 宫格 ↔ 列表是两个不同布局，不是同布局内的重排。原先只切 GridCells 列数，
-                // animateItem 会把每个条目从旧的 3 列位置沿 420ms 飞到新的 1 列位置，
-                // 旧封面临时压在新文字上（图二那种杂乱的重叠）。
-                // 现在按布局分支交叉淡化：旧布局整体淡出、新布局整体淡入，条目不做跨布局位移。
-                // animateItem 只保留给同布局内的排序/过滤重排，那才是它该管的范围。
-                Crossfade(targetState = grid,
-                    animationSpec = if (motion) tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseInOut) else snap(),
-                    label = "shelf_layout") { isGrid ->
-                    LazyVerticalGrid(GridCells.Fixed(if (isGrid) 3 else 1),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (isGrid) 18.dp else 0.dp)) {
-                        items(pendingImports, key = { "import-${it.id}" }) {
-                            PendingShelfBook(it, modifier = Modifier.animateItem(
-                                fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
-                                fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
-                                placementSpec = if (motion) MotionTokens.reflow else snap()), grid = isGrid)
-                        }
-                        items(displayed, key = { it.id }) { book ->
-                            GridBook(book, isGrid, selectingBackup, backupSelection, ::selectBackup, onOpen, { sheetBook = book },
-                                transfer(book), onCancelCloud, book.id in cloudDirtyBookIds, modifier = Modifier.animateItem(
-                                    fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
-                                    fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
-                                    placementSpec = if (motion) MotionTokens.reflow else snap()))
+                // 014：Blocks 碎块画在列表之上，容器就是这个 Box——所以格子的
+                // onGloballyPositioned 坐标与 deleteItemRect 都相对它（px）。
+                Box(Modifier.fillMaxSize().onGloballyPositioned { effectContainer = it }) {
+                    // 宫格 ↔ 列表是两个不同布局，不是同布局内的重排。原先只切 GridCells 列数，
+                    // animateItem 会把每个条目从旧的 3 列位置沿 420ms 飞到新的 1 列位置，
+                    // 旧封面临时压在新文字上（图二那种杂乱的重叠）。
+                    // 现在按布局分支交叉淡化：旧布局整体淡出、新布局整体淡入，条目不做跨布局位移。
+                    // animateItem 只保留给同布局内的排序/过滤重排，那才是它该管的范围。
+                    Crossfade(targetState = grid,
+                        animationSpec = if (motion) tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseInOut) else snap(),
+                        label = "shelf_layout") { isGrid ->
+                        // 032：滚动拇指要读同一个 LazyGridState，所以状态提升到这里、网格与拇指共用。
+                        val gridState = rememberLazyGridState()
+                        Box(Modifier.fillMaxSize()) {
+                            LazyVerticalGrid(GridCells.Fixed(if (isGrid) 3 else 1), state = gridState,
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (isGrid) 18.dp else 0.dp)) {
+                                items(pendingImports, key = { "import-${it.id}" }) {
+                                    PendingShelfBook(it, modifier = Modifier.animateItem(
+                                        fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                                        fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                                        placementSpec = if (motion) MotionTokens.reflow else snap()), grid = isGrid)
+                                }
+                                items(displayed, key = { it.id }) { book ->
+                                    GridBook(book, isGrid, selectingBackup, backupSelection, ::selectBackup, onOpen, { sheetBook = book },
+                                        transfer(book), onCancelCloud, book.id in cloudDirtyBookIds, modifier = Modifier.animateItem(
+                                            fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                                            fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                                            placementSpec = if (motion) MotionTokens.reflow else snap())
+                                            // 014：删除前要这一格的容器坐标，按 book.id 记一次。
+                                            .onGloballyPositioned { effectItemCoordinates[book.id] = it })
+                                }
+                            }
+                            // 032：贴在内容右缘、排在网格之后，不占布局宽度。网格右内边距已有 16dp，
+                            // 正好让出拇指 16dp 命中区，条目不会被拇指盖住点不动。
+                            AppScrollThumb(state = gridState, modifier = Modifier.align(Alignment.CenterEnd))
                         }
                     }
+                    // 014：碎块层盖在列表之上、不拦手势（无 pointerInput）。
+                    DeleteEffectHost(deleteEffect, Modifier.matchParentSize())
                 }
             }
         }
@@ -499,7 +570,13 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 if (groups.isEmpty()) Text("暂无分组", color = Muted)
                 else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(groups, key = { it.id }) { group ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        // 014 / 027：删除分组这一行原来是瞬间消失，其余行硬跳上来。
+                        // 改用与书架条目同一组门控令牌：被删的行 itemFade 淡出，剩下的行 reflow 补位。
+                        Row(Modifier.fillMaxWidth().animateItem(
+                                fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                                fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                                placementSpec = if (motion) MotionTokens.reflow else snap()),
+                            verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(group.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${groupCounts[group.id] ?: 0} 本", color = Muted, fontSize = 11.sp)
@@ -569,24 +646,35 @@ private const val UNGROUPED_FILTER = "@ungrouped"
             catch (error: Exception) { Result.failure(error) }
         }
         AlertDialog(onDismissRequest = { details = null }, title = { Text(book.title, fontFamily = FontFamily.Serif) },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (book.author.isNotEmpty()) Text("作者：${book.author}")
-                Text("格式：${book.format.name}${if (book.isDemo) " · 原创示例" else ""}")
-                Text("目录：${book.chapters.size} 章")
-                Text("总字数：" + when {
-                    book.cloudOnly -> "下载后统计"
-                    characterCount == null -> "统计中…"
-                    characterCount!!.isFailure -> "统计失败"
-                    else -> "${characterCount!!.getOrThrow()} 字"
-                }, modifier = Modifier.testTag("book_character_count"))
-                if (book.mode == LibraryMode.NOVEL) Text("AI 语音缓存：" + (speechCacheBytes?.let {
-                    android.text.format.Formatter.formatShortFileSize(context, it)
-                } ?: "统计中…"), modifier = Modifier.testTag("book_ai_speech_cache_size"))
-                Text("分组：${groups.firstOrNull { it.id == book.groupId }?.name ?: "未分组"}")
-                if (!book.isDemo) Text(if (book.cloudOnly) "存储：云端，尚未下载" else if (book.sourceLinked) "存储：引用原文件" else "存储：应用内保存")
-                if (book.cloudBackupAt > 0) Text("云端备份：${SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.CHINA).format(Date(book.cloudBackupAt))}")
-                Text("进度：第 ${book.chapterIndex + 1} 章 · ${(book.progress * 100).toInt()}%")
-                Text("最新章节：${book.chapters.lastOrNull()?.title.orEmpty()}")
+            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // 033：原先 10 行「XX：值」权重全一样，扫读时分不出主次。短事实（格式 / 目录 /
+                // 字数 / 进度 / 分组 / 存储 / 云端备份 / 语音缓存）排成两列事实块——标签在上、
+                // 值在下、列对齐，去掉「XX：」前缀；作者与最新章节这类长文本仍占整行。
+                if (book.author.isNotEmpty()) BookFactLine("作者", book.author)
+                val facts = buildList {
+                    add(BookFact("格式", book.format.name + if (book.isDemo) " · 原创示例" else ""))
+                    add(BookFact("目录", "${book.chapters.size} 章"))
+                    add(BookFact("总字数", when {
+                        book.cloudOnly -> "下载后统计"
+                        characterCount == null -> "统计中…"
+                        characterCount!!.isFailure -> "统计失败"
+                        else -> "${characterCount!!.getOrThrow()} 字"
+                    }, tag = "book_character_count"))
+                    add(BookFact("进度", "第 ${book.chapterIndex + 1} 章 · ${(book.progress * 100).toInt()}%"))
+                    add(BookFact("分组", groups.firstOrNull { it.id == book.groupId }?.name ?: "未分组"))
+                    if (!book.isDemo) add(BookFact("存储", when {
+                        book.cloudOnly -> "云端，尚未下载"
+                        book.sourceLinked -> "引用原文件"
+                        else -> "应用内保存"
+                    }))
+                    if (book.mode == LibraryMode.NOVEL) add(BookFact("AI 语音缓存",
+                        speechCacheBytes?.let { android.text.format.Formatter.formatShortFileSize(context, it) }
+                            ?: "统计中…", tag = "book_ai_speech_cache_size"))
+                    if (book.cloudBackupAt > 0) add(BookFact("云端备份",
+                        SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.CHINA).format(Date(book.cloudBackupAt))))
+                }
+                BookFactGrid(facts)
+                BookFactLine("最新章节", book.chapters.lastOrNull()?.title.orEmpty().ifBlank { "—" }, maxLines = 2)
                 Text("导入于 ${SimpleDateFormat("yyyy.MM.dd", Locale.CHINA).format(Date(book.addedAt))}", fontSize = 11.sp, color = Muted)
             } }, confirmButton = { TextButton(onClick = {
                 details = null
@@ -604,8 +692,13 @@ private const val UNGROUPED_FILTER = "@ungrouped"
         CleanupDialog("移出《${book.title}》？", "删除本应用中的书籍缓存、AI 音频、阅读进度及标注。原始外部文件保留，不计入本地占用。",
             bytes?.getOrNull(), cloudConfigured && onRemoveWithCloud != null, meteredNetwork,
             "勾选后删除该书整本云端备份，包括书籍文件及其阅读记录。", onConfirm = { cloud ->
-                if (onRemoveWithCloud != null) onRemoveWithCloud(book, cloud) else onDelete(book)
+                // 014：确认移出＝单本删除。先把对话框收掉，再走「截图 → start → 才删」的顺序：
+                // 数据在截完图之后才改，碎块才对得上画面。撤销时若要收回这段碎块，需要拿同一张
+                // snapshot 调 deleteEffect.cancel(snapshot)；这里不持有快照引用（播完组件自己放掉）。
                 deleting = null
+                removeBookWithEffect(book) {
+                    if (onRemoveWithCloud != null) onRemoveWithCloud(book, cloud) else onDelete(book)
+                }
             }, onDismiss = { deleting = null }, tag = "shelf_remove_book", confirmLabel = "移出", sizeError = bytes?.isFailure == true)
     }
     deletingCloud?.let { book ->
@@ -632,6 +725,43 @@ private const val UNGROUPED_FILTER = "@ungrouped"
                 if (onClearSpeechWithCloud != null) onClearSpeechWithCloud(book, cloud) else onClearAiSpeechCache?.invoke(book)
                 clearingAiSpeech = null
             }, onDismiss = { clearingAiSpeech = null }, tag = "shelf_clear_ai_speech", sizeError = bytes?.isFailure == true)
+    }
+}
+
+/** 书籍详情里的一条短事实（033 §3/§4）：标签在上、值在下，去掉「XX：」前缀。 */
+private class BookFact(val label: String, val value: String, val tag: String = "")
+
+@Composable private fun BookFactCell(fact: BookFact, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(fact.label, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(fact.value, fontSize = 13.5.sp, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp)
+                .then(if (fact.tag.isEmpty()) Modifier else Modifier.testTag(fact.tag)))
+    }
+}
+
+/** 整行的长文本块（作者、最新章节）：同样标签在上，但值独占一行、可折两行。 */
+@Composable private fun BookFactLine(label: String, value: String, maxLines: Int = 1) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(label, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, fontSize = 13.5.sp, color = Ink, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+/**
+ * 两列事实块：每格等宽（weight），奇数条补一个空位保持列对齐；
+ * 行内两格顶部对齐，值折行时不会把邻格带偏。
+ */
+@Composable private fun BookFactGrid(facts: List<BookFact>, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        facts.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top) {
+                BookFactCell(row[0], Modifier.weight(1f))
+                if (row.size > 1) BookFactCell(row[1], Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 
