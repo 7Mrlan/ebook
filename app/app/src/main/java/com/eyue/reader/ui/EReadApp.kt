@@ -173,13 +173,29 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         val snack = remember { SnackbarHostState() }
         // 本地移除的提示带「撤销」动作：撤销窗口由 vm 自己计时（RemovalUndoWindowMs），
         // 这里只负责在还能撤销时把动作挂上去，点下去调 vm.undoRemoval()。
-        // 以 removalUndoToken 作 key：连续两次文案相同的移除提示也要重启 snackbar 与动作。
-        LaunchedEffect(vm.message, vm.removalUndoToken) {
+        // 撤销条和普通提示是两条互不打断的通道：
+        //   · 普通提示以 vm.message 作 key，其余各处 `vm.message = …` 照旧，新提示随时顶掉上一条；
+        //   · 撤销条只以 removalUndoToken 作 key——窗口期内别处写 vm.message 不会再取消这条协程，
+        //     撤掉用户唯一能点的那颗「撤销」。普通提示通道把这句文案放行给这里，也不会重复弹一遍。
+        // 开窗时 vm 先写 message、再自增 token，所以 token 一变就读得到本窗口的文案；抄进本地
+        // state 之后，message 再被改写也不影响手上这一条。
+        var undoNotice by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(vm.removalUndoToken) {
+            if (vm.removalUndoToken == 0) return@LaunchedEffect
+            val notice = vm.message?.takeIf { vm.undoesRemoval(it) } ?: return@LaunchedEffect
+            undoNotice = notice
+            // 这句文案归撤销通道独占：从 message 上摘掉，普通提示通道就不会再弹一遍同样的字。
+            if (vm.message == notice) vm.message = null
+            val result = snack.showSnackbar(notice, actionLabel = "撤销", duration = SnackbarDuration.Long)
+            // 点下去时窗口已经关了（超时、或被下一次移除顶掉）：文件已经删掉，得给个交代。
+            if (result == SnackbarResult.ActionPerformed && !vm.undoRemoval()) vm.message = "已超过可撤销时间"
+            if (undoNotice == notice) undoNotice = null
+        }
+        LaunchedEffect(vm.message) {
             val message = vm.message ?: return@LaunchedEffect
-            if (vm.undoesRemoval(message)) {
-                val result = snack.showSnackbar(message, actionLabel = "撤销", duration = SnackbarDuration.Long)
-                if (result == SnackbarResult.ActionPerformed) vm.undoRemoval()
-            } else if (vm.activeBookId != null) withTimeoutOrNull(1000) { snack.showSnackbar(message) }
+            // 撤销文案由 removalUndoToken 那条通道负责，这里放行：不显示，也不清空。
+            if (vm.undoesRemoval(message)) return@LaunchedEffect
+            if (vm.activeBookId != null) withTimeoutOrNull(1000) { snack.showSnackbar(message) }
             else snack.showSnackbar(message)
             if (vm.message == message) vm.message = null
         }
@@ -325,7 +341,18 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         // 当前半程的位移方向（-1 向左 / +1 向右），静止时为 0 不再位移。
                         var tabShift by remember { mutableStateOf(0f) }
                         LaunchedEffect(tab) {
-                            if (tab == shownTab) return@LaunchedEffect
+                            // 退场途中被点回原 tab（0→1→0、1→2→1）：此刻 tab == shownTab，下面是提前
+                            // return，但动画已经停在半路（alpha < 1、还带着位移），不自己收回来页面就
+                            // 永久停在半透明+偏移上。所以这里先把进度走回 1，位移随进度归零。
+                            if (tab == shownTab) {
+                                if (tabProgress.value != 1f) {
+                                    // 位移方向保持退场那一侧，进度回到 1 时（1 - progress）= 0，位移自然归零。
+                                    if (tabMotion) tabProgress.animateTo(1f, MotionTokens.panelSwapIn)
+                                    else tabProgress.snapTo(1f)
+                                }
+                                tabShift = 0f
+                                return@LaunchedEffect
+                            }
                             if (!tabMotion) {
                                 shownTab = tab
                                 tabShift = 0f
