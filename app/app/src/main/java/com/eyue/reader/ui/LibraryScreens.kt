@@ -2,10 +2,10 @@ package com.eyue.reader.ui
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import android.view.View
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,7 +48,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,6 +74,8 @@ import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -109,9 +115,10 @@ import java.util.Locale
     onCancelCloud: (() -> Unit)?, cloudCanCancel: Boolean, cloudDirty: Boolean) {
     val interaction = remember(book.id) { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val motion = LocalAppMotionEnabled.current
+    // 门控与书架同一份判断（减弱动效 / 墨水屏），压按弹簧走全局令牌，不再各自手写一份。
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     val scale by animateFloatAsState(if (pressed) .98f else 1f,
-        if (motion) spring(dampingRatio = .75f, stiffness = 700f) else snap(), label = "featured-cover")
+        reducedOr(motionSpring, motion), label = "featured-cover")
     val pct = (book.progress.coerceIn(0f, 1f) * 100).toInt()
     // 首书卡片用普通玻璃面，不再整块铺浅主色：纸面上一块浅蓝会把玻璃的
     // 上缘光与投影盖掉，身份色改由标题、进度与主按钮承担。
@@ -301,6 +308,29 @@ private const val UNGROUPED_FILTER = "@ungrouped"
  */
 private const val DeleteSnapshotTimeoutMs = 200L
 
+/**
+ * 单本删除前取到的一帧：条目截图 + 条目在容器坐标系里的像素矩形 + 容器的像素尺寸。
+ * 三样必须一起拿到才能播 Blocks（见 [DeleteEffectState.start]）；任一拿不到就不播。
+ */
+private class DeleteShot(val snapshot: ImageBitmap, val rect: Rect, val containerSize: IntSize)
+
+/**
+ * 删除前的取景：等确认对话框的窗口与遮罩先消失一帧（否则截到的是被压暗的那条）→ 取条目的
+ * 像素几何 → 走 PixelCopy 截图。拿不到（窗口不可截、节点已卸载）返回 null，调用方退回原路径。
+ *
+ * 唯一让出点是 `withFrameNanos` 与 PixelCopy：页面在等待中离开组合时这里抛
+ * [CancellationException]，收尾交给调用方。
+ */
+private suspend fun captureDeleteShot(container: LayoutCoordinates, item: LayoutCoordinates,
+    view: View): DeleteShot? {
+    withFrameNanos { }
+    val rect = deleteItemRect(container, item)
+    val snapshot = withTimeoutOrNull(DeleteSnapshotTimeoutMs) {
+        captureDeleteEffectSnapshot(view, item.boundsInWindow())
+    } ?: return null
+    return DeleteShot(snapshot, rect, IntSize(container.size.width, container.size.height))
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun Bookshelf(books: List<Book>, query: String, onQuery: (String) -> Unit, onOpen: (Book) -> Unit,
     onDelete: (Book) -> Unit, onImport: () -> Unit, groups: List<ShelfGroup> = emptyList(),
@@ -351,6 +381,9 @@ private const val DeleteSnapshotTimeoutMs = 200L
     // 列表容器的布局坐标；条目坐标按 book.id 记。两者都在删除前读一次，只有 px（非 dp）。
     var effectContainer by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val effectItemCoordinates = remember { mutableMapOf<String, LayoutCoordinates>() }
+    // 014 撤销：单本删除播出去的那张截图按 book.id 留一份（只记走 Blocks 的删除，批量与
+    // 云删都不进这张表）。撤销把书放回书架时要用同一张截图调 cancel 把那串碎块收回来。
+    val deleteSnapshots = remember { mutableMapOf<String, ImageBitmap>() }
     val groupCounts = remember(books) { books.groupingBy { it.groupId }.eachCount() }
     val displayed = books.filter {
         (it.title.contains(query, true) || it.author.contains(query, true)) &&
@@ -361,34 +394,45 @@ private const val DeleteSnapshotTimeoutMs = 200L
     // 先坐标 → 截图 → start，最后才调删除回调。顺序反过来（先改数据再截图）会截到已经补位
     // 后的画面，碎块就和条目对不上（DeleteEffect.kt 的 KDoc 也写明了这一点）。
     // 拿不到坐标 / 截图、或动效关闭时不抛错：直接走原来的删除路径，条目按 animateItem 淡出。
-    // 批量删除不接这里，仍走 014 默认的淡出。
+    // 批量删除、以及勾了「同时删除云端备份」的删除都不接这里，仍走 014 默认的淡出。
     fun removeBookWithEffect(book: Book, remove: () -> Unit) {
         deleteScope.launch {
-            val container = effectContainer?.takeIf { it.isAttached }
-            val item = effectItemCoordinates[book.id]?.takeIf { it.isAttached }
-            if (motion && container != null && item != null) {
-                try {
-                    // 等一帧让确认对话框的窗口与遮罩先消失，否则截图里那条是被压暗的。
-                    withFrameNanos { }
-                    val rect = deleteItemRect(container, item)
-                    // PixelCopy 是异步的：只有它回了结果，才允许改列表数据。
-                    val snapshot = withTimeoutOrNull(DeleteSnapshotTimeoutMs) {
-                        captureDeleteEffectSnapshot(deleteView, item.boundsInWindow())
-                    }
-                    if (snapshot != null) {
-                        deleteEffect.start(snapshot, rect,
-                            IntSize(container.size.width, container.size.height))
-                    }
-                } catch (_: CancellationException) {
-                    // 页面在等待中离开组合：动效不播，删除照旧。
-                } catch (_: Exception) {
-                    // 坐标或截图拿不到（节点已卸载、窗口不可截）：退回原路径。
-                }
+            // 取景（等帧 → 取像素几何 → PixelCopy）可以取消：页面在等待中离开组合时动效不播，
+            // 但删除必须落地。所以取景只往回收结果，副作用（记快照、起动画、删书）统一放到
+            // NonCancellable 里做，不在一个已经取消的协程里继续干。
+            val shot = try {
+                val container = effectContainer?.takeIf { it.isAttached }
+                val item = effectItemCoordinates[book.id]?.takeIf { it.isAttached }
+                if (motion && container != null && item != null) captureDeleteShot(container, item, deleteView) else null
+            } catch (_: CancellationException) {
+                // 等帧 / 截图期间被取消：动效不播，删除照旧。
+                null
+            } catch (_: Exception) {
+                // 坐标或截图拿不到（节点已卸载、窗口不可截）：退回原路径。
+                null
             }
-            // 坐标只在删除这一刻用一次；条目马上会卸载，留着就是一条指向死节点的记录。
-            effectItemCoordinates.remove(book.id)
-            remove()
+            withContext(NonCancellable) {
+                // 坐标只在删除这一刻用一次；条目马上会卸载，留着就是一条指向死节点的记录。
+                effectItemCoordinates.remove(book.id)
+                if (shot != null) {
+                    // 撤销时拿同一张截图调 cancel 才能准确收回这一条碎块，所以先记再起。
+                    deleteSnapshots[book.id] = shot.snapshot
+                    deleteEffect.start(shot.snapshot, shot.rect, shot.containerSize)
+                }
+                remove()
+            }
+            val snapshot = shot?.snapshot ?: return@launch
+            // 碎块只播 1.5s，撤销窗口却有 15s：动效全停之后这张截图就没用了，别一直攥着位图。
+            snapshotFlow { deleteEffect.isRunning }.first { !it }
+            if (deleteSnapshots[book.id] === snapshot) deleteSnapshots.remove(book.id)
         }
+    }
+    // 撤销（或删除被拒、同一本书被重新导入）：books 里重新出现刚被移出的 id，说明那张卡片
+    // 回来了——拿同一张截图把还在原地炸的碎块立刻收回，别让它压在一张已经存在的卡片上。
+    LaunchedEffect(books) {
+        if (deleteSnapshots.isEmpty()) return@LaunchedEffect
+        val restored = deleteSnapshots.keys.filter { id -> books.any { it.id == id } }
+        for (id in restored) deleteSnapshots.remove(id)?.let(deleteEffect::cancel)
     }
     Column(Modifier.fillMaxSize().testTag("bookshelf")) {
         // 搜索框是"叠在内容上的浮层"（原文第 0 节点名的类型），改成玻璃面：
@@ -502,6 +546,10 @@ private const val DeleteSnapshotTimeoutMs = 200L
                 // 014：Blocks 碎块画在列表之上，容器就是这个 Box——所以格子的
                 // onGloballyPositioned 坐标与 deleteItemRect 都相对它（px）。
                 Box(Modifier.fillMaxSize().onGloballyPositioned { effectContainer = it }) {
+                    // 032：滚动拇指与网格要读同一个 LazyGridState，所以状态提到 Crossfade 之外、
+                    // 两种布局共用一份——放在 Crossfade 的 content 里会随布局分支重建，切宫格↔
+                    // 列表时滚动位置归零。
+                    val gridState = rememberLazyGridState()
                     // 宫格 ↔ 列表是两个不同布局，不是同布局内的重排。原先只切 GridCells 列数，
                     // animateItem 会把每个条目从旧的 3 列位置沿 420ms 飞到新的 1 列位置，
                     // 旧封面临时压在新文字上（图二那种杂乱的重叠）。
@@ -510,8 +558,6 @@ private const val DeleteSnapshotTimeoutMs = 200L
                     Crossfade(targetState = grid,
                         animationSpec = if (motion) tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseInOut) else snap(),
                         label = "shelf_layout") { isGrid ->
-                        // 032：滚动拇指要读同一个 LazyGridState，所以状态提升到这里、网格与拇指共用。
-                        val gridState = rememberLazyGridState()
                         Box(Modifier.fillMaxSize()) {
                             LazyVerticalGrid(GridCells.Fixed(if (isGrid) 3 else 1), state = gridState,
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
@@ -524,6 +570,9 @@ private const val DeleteSnapshotTimeoutMs = 200L
                                         placementSpec = if (motion) MotionTokens.reflow else snap()), grid = isGrid)
                                 }
                                 items(displayed, key = { it.id }) { book ->
+                                    // 条目离开组合（被搜索过滤掉、批量删除、切模式卸载）时把它的坐标
+                                    // 摘掉，否则 effectItemCoordinates 会一直攥着指向死节点的引用。
+                                    DisposableEffect(book.id) { onDispose { effectItemCoordinates.remove(book.id) } }
                                     GridBook(book, isGrid, selectingBackup, backupSelection, ::selectBackup, onOpen, { sheetBook = book },
                                         transfer(book), onCancelCloud, book.id in cloudDirtyBookIds, modifier = Modifier.animateItem(
                                             fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
@@ -647,7 +696,9 @@ private const val DeleteSnapshotTimeoutMs = 200L
             catch (error: Exception) { Result.failure(error) }
         }
         AlertDialog(onDismissRequest = { details = null }, title = { Text(book.title, fontFamily = FontFamily.Serif) },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // AlertDialog 的 text slot 自己不会滚动：事实块一多（窄屏降成一列更高）就会被裁掉，
+            // 033 §7「nothing is cut」。内容整体可滚，dialog 高度由它自己受的约束决定。
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // 033：原先 10 行「XX：值」权重全一样，扫读时分不出主次。短事实（格式 / 目录 /
                 // 字数 / 进度 / 分组 / 存储 / 云端备份 / 语音缓存）排成两列事实块——标签在上、
                 // 值在下、列对齐，去掉「XX：」前缀；作者与最新章节这类长文本仍占整行。
@@ -694,12 +745,12 @@ private const val DeleteSnapshotTimeoutMs = 200L
             bytes?.getOrNull(), cloudConfigured && onRemoveWithCloud != null, meteredNetwork,
             "勾选后删除该书整本云端备份，包括书籍文件及其阅读记录。", onConfirm = { cloud ->
                 // 014：确认移出＝单本删除。先把对话框收掉，再走「截图 → start → 才删」的顺序：
-                // 数据在截完图之后才改，碎块才对得上画面。撤销时若要收回这段碎块，需要拿同一张
-                // snapshot 调 deleteEffect.cancel(snapshot)；这里不持有快照引用（播完组件自己放掉）。
+                // 数据在截完图之后才改，碎块才对得上画面。
                 deleting = null
-                removeBookWithEffect(book) {
-                    if (onRemoveWithCloud != null) onRemoveWithCloud(book, cloud) else onDelete(book)
-                }
+                val remove = { if (onRemoveWithCloud != null) onRemoveWithCloud(book, cloud) else onDelete(book) }
+                // 勾了「同时删除云端备份」时不播 Blocks：VM 走的是异步云删，卡片不会立刻消失，
+                // 碎块炸完了那张卡还杵在原处（删失败更难看）。这条路径交给原有的淡出 / 云锁反馈。
+                if (cloud) remove() else removeBookWithEffect(book, remove)
             }, onDismiss = { deleting = null }, tag = "shelf_remove_book", confirmLabel = "移出", sizeError = bytes?.isFailure == true)
     }
     deletingCloud?.let { book ->
@@ -733,11 +784,14 @@ private const val DeleteSnapshotTimeoutMs = 200L
 private class BookFact(val label: String, val value: String, val tag: String = "")
 
 @Composable private fun BookFactCell(fact: BookFact, modifier: Modifier = Modifier) {
-    Column(modifier) {
+    // 标签与值是两个独立 Text，读屏默认念成两条；mergeDescendants 把它们合成一条
+    // 「总字数，1234 字」。testTag 挂在合并后的这个节点上——挂在子节点上会被合掉、查不到。
+    Column(modifier
+        .then(if (fact.tag.isEmpty()) Modifier else Modifier.testTag(fact.tag))
+        .semantics(mergeDescendants = true) {}) {
         Text(fact.label, fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(fact.value, fontSize = 13.5.sp, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp)
-                .then(if (fact.tag.isEmpty()) Modifier else Modifier.testTag(fact.tag)))
+            modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -751,16 +805,20 @@ private class BookFact(val label: String, val value: String, val tag: String = "
 }
 
 /**
- * 两列事实块：每格等宽（weight），奇数条补一个空位保持列对齐；
- * 行内两格顶部对齐，值折行时不会把邻格带偏。
+ * 事实块网格：每格等宽（weight），奇数条补一个空位保持列对齐；行内各格顶部对齐，值折行时
+ * 不会把邻格带偏。宽度不够（窄屏 / 小屏分屏）时两列会把「第 3 章 · 42%」这类值挤成省略号，
+ * 落到 260dp 以下就降一列，宁可长一点也不切字。
  */
 @Composable private fun BookFactGrid(facts: List<BookFact>, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        facts.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.Top) {
-                BookFactCell(row[0], Modifier.weight(1f))
-                if (row.size > 1) BookFactCell(row[1], Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 260.dp) 1 else 2
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            facts.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top) {
+                    row.forEach { fact -> BookFactCell(fact, Modifier.weight(1f)) }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }
