@@ -3,7 +3,6 @@ package com.eyue.reader.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,7 +28,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
@@ -57,7 +55,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
-import kotlin.math.abs
 
 /** The reader owns this state, so dismissing the overlay retains the query and exact list position. */
 @Stable
@@ -98,7 +95,6 @@ internal class ReaderSearchUiState(
 internal data class SearchScreenKey(val source: Any, val request: ReaderSearchRequest, val revision: Int)
 
 @Suppress("UNUSED_PARAMETER")
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ReaderSearchScreen(
     state: ReaderSearchUiState,
@@ -231,14 +227,13 @@ internal fun ReaderSearchScreen(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
-        // Dialog 没有内置进场：搜索是全屏面板（spec c），做一次淡入 + 轻微上移。时长走全屏档
-        // MotionTokens.expandFull（与 ReaderFullscreenContents 同一个节奏，不是半屏 expandSheet），
-        // 减弱动效 / 墨水屏下由 reducedOr 退化为 snap；位移幅度取浮层统一 token，不再写死 10.dp。
+        // Dialog 没有内置进场：搜索是全屏面板（spec c），做一次短淡入 + 轻微上移，
+        // 与目录全屏面板同一节奏；减弱动效下由 reducedOr 退化为 snap。
         val enter = remember { Animatable(if (motion) 0f else 1f) }
         LaunchedEffect(Unit) {
-            enter.animateTo(1f, reducedOr(MotionTokens.expandFull, motion))
+            if (motion) enter.animateTo(1f, MotionTokens.expandSheet)
         }
-        val risePx = with(LocalDensity.current) { MotionTokens.OverlayEnterOffsetDp.dp.toPx() }
+        val risePx = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
         MaterialTheme(colorScheme = colorScheme) {
             Surface(modifier = Modifier.fillMaxSize()
                 .graphicsLayer { alpha = enter.value; translationY = risePx * (1f - enter.value) },
@@ -311,31 +306,14 @@ internal fun ReaderSearchScreen(
                             (state.truncated || state.stopped || state.error != null))
                             Text("全书替换不可用：搜索结果不完整", color = palette.muted, fontSize = 9.5.sp)
                     }
-                    val resultGroups = if (sourceCurrent) state.results.groupBy { it.entryIndex }.toList() else emptyList()
-                    // 末尾状态条与下面 LazyColumn 里的 item 一一对应：滚动条刻度要把它们算进
-                    // 总条目数，否则比例会整体偏小。
-                    val tailLoading = sourceCurrent && state.loading && tailReady
-                    val errorRow = sourceCurrent && state.error != null
-                    val emptyRow = sourceCurrent && !state.loading && state.results.isEmpty() && state.error == null && !state.stopped
-                    val capRow = sourceCurrent && state.truncated && !state.loading
-                    val stoppedRow = sourceCurrent && state.stopped && !state.loading
-                    val resultLayout = searchResultLayout(resultGroups, state.collapsedEntries,
-                        listOf(tailLoading, errorRow, emptyRow, capRow, stoppedRow).count { it })
-                    BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val viewportPx = if (constraints.hasBoundedHeight) constraints.maxHeight.toFloat() else 0f
-                        val rowPx = with(LocalDensity.current) { SearchResultRowHeight.toPx() }
-                        val marks = searchResultMarks(resultLayout, viewportPx, rowPx)
-                        LazyColumn(state = state.listState, modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                            resultGroups.forEach { (entryIndex, matches) ->
+                    LazyColumn(state = state.listState, modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                        if (sourceCurrent) {
+                            state.results.groupBy { it.entryIndex }.forEach { (entryIndex, matches) ->
                                 val collapsed = state.collapsedEntries[entryIndex] == true
                                 item(key = "chapter:$entryIndex") {
-                                    Row(Modifier.fillMaxWidth()
-                                        .animateItem(fadeInSpec = reducedOr(MotionTokens.itemFade, motion),
-                                            fadeOutSpec = reducedOr(MotionTokens.itemFade, motion),
-                                            placementSpec = reducedOr(MotionTokens.reflow, motion))
-                                        .heightIn(min = 44.dp)
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
                                         .clickable { state.collapsedEntries[entryIndex] = !collapsed }
                                         .semantics { contentDescription = "${matches.first().entryTitle}，${matches.size} 处，${if (collapsed) "展开" else "收起"}" }
                                         .padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -359,42 +337,32 @@ internal fun ReaderSearchScreen(
                                         onNavigate = { focus.clearFocus(); keyboard?.hide(); onNavigate(match) },
                                         onEdit = onEdit?.let { { edit = SearchScreenEdit.Edit(match) } },
                                         onReplace = if (onReplaceKeyword != null || onReplace != null)
-                                            ({ edit = SearchScreenEdit.ReplaceKeyword(match) }) else null,
-                                        modifier = Modifier.animateItem(
-                                            fadeInSpec = reducedOr(MotionTokens.itemFade, motion),
-                                            fadeOutSpec = reducedOr(MotionTokens.itemFade, motion),
-                                            placementSpec = reducedOr(MotionTokens.reflow, motion)))
+                                            ({ edit = SearchScreenEdit.ReplaceKeyword(match) }) else null)
                                 }
-                            }
-                            if (tailLoading) item(key = "tail-loading") {
-                                ReaderSearchTailLoading(dark, motion, state.submittedQuery)
-                            }
-                            if (errorRow) item(key = "error") {
-                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                    Text(state.error.orEmpty(), color = palette.rose, fontSize = 12.sp, lineHeight = 20.sp)
-                                    TextButton(onClick = { state.retry() }) { Text("重新查找") }
-                                }
-                            }
-                            if (emptyRow) item(key = "empty") {
-                                Text(if (state.submittedQuery.isBlank()) "输入词语，开始查找" else "没有找到匹配内容",
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 24.dp),
-                                    color = palette.muted, fontSize = 12.sp)
-                            }
-                            if (capRow) item(key = "cap") {
-                                Text("仅显示前 ${state.results.size} 处匹配；搜索已截断，全部替换不可用。请缩小搜索条件后重新查找。",
-                                    modifier = Modifier.padding(8.dp), color = palette.muted, fontSize = 11.sp, lineHeight = 19.sp)
-                            }
-                            if (stoppedRow) item(key = "stopped-replace") {
-                                Text("搜索未完成，全部替换不可用。继续搜索到完整结果后再替换。",
-                                    modifier = Modifier.padding(8.dp), color = palette.muted, fontSize = 11.sp, lineHeight = 19.sp)
                             }
                         }
-                        // 叠在结果列表之上、贴右缘：列表右内边距本来就是 16dp，命中项不会钻到
-                        // 拇指的 16dp 命中区（tip 032 §1、§6）。
-                        AppScrollThumb(state = state.listState, modifier = Modifier.align(Alignment.CenterEnd),
-                            marks = marks.map { it.fraction },
-                            activeMark = marks.firstOrNull { it.entryIndex == currentEntry }?.fraction,
-                            dragLabel = { fraction -> searchResultTitleAt(marks, fraction) })
+                        if (sourceCurrent && state.loading && tailReady) item(key = "tail-loading") {
+                            ReaderSearchTailLoading(dark, motion, state.submittedQuery)
+                        }
+                        if (sourceCurrent && state.error != null) item(key = "error") {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text(state.error.orEmpty(), color = palette.rose, fontSize = 12.sp, lineHeight = 20.sp)
+                                TextButton(onClick = { state.retry() }) { Text("重新查找") }
+                            }
+                        }
+                        if (sourceCurrent && !state.loading && state.results.isEmpty() && state.error == null && !state.stopped) item(key = "empty") {
+                            Text(if (state.submittedQuery.isBlank()) "输入词语，开始查找" else "没有找到匹配内容",
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 24.dp),
+                                color = palette.muted, fontSize = 12.sp)
+                        }
+                        if (sourceCurrent && state.truncated && !state.loading) item(key = "cap") {
+                            Text("仅显示前 ${state.results.size} 处匹配；搜索已截断，全部替换不可用。请缩小搜索条件后重新查找。",
+                                modifier = Modifier.padding(8.dp), color = palette.muted, fontSize = 11.sp, lineHeight = 19.sp)
+                        }
+                        if (sourceCurrent && state.stopped && !state.loading) item(key = "stopped-replace") {
+                            Text("搜索未完成，全部替换不可用。继续搜索到完整结果后再替换。",
+                                modifier = Modifier.padding(8.dp), color = palette.muted, fontSize = 11.sp, lineHeight = 19.sp)
+                        }
                     }
                 }
             }
@@ -425,53 +393,6 @@ internal fun ReaderSearchScreen(
 private fun ReaderSearchMatch.searchIdentity() = "$entryIndex:$sourceStart:$sourceEnd:" +
     spans.joinToString(";") { "${it.start}-${it.endExclusive}" }
 
-/** 结果卡片是变高条目，滚动比例只能按平均行高估算（tip 032 的 KDoc 已写明这个误差）。 */
-private val SearchResultRowHeight = 120.dp
-
-/** 刻度上限：结果最多 500 处命中，全画出来会糊成一片，超过就等间隔抽稀。 */
-private const val SearchResultMarkLimit = 48
-
-/** 扁平的结果列表：每个章节一个分组头，展开时再接该章的命中卡片，末尾是状态条。 */
-private class SearchResultLayout(val itemCount: Int, val hits: List<SearchResultHit>)
-
-/** 一处命中在扁平列表里的位置，[itemIndex] 用来换算滚动比例。 */
-private class SearchResultHit(val itemIndex: Int, val title: String, val entryIndex: Int)
-
-/**
- * 命中项在列表里的滚动比例（0f..1f），与 AppScrollThumb 自己「平均项高 × 条目数」的估算同源：
- * 用「扁平下标 / (条目数 - 一屏条目数)」换算，刻度才会和拇指的滑块落在同一条尺子上。
- */
-private class SearchResultMark(val fraction: Float, val title: String, val entryIndex: Int)
-
-private fun searchResultLayout(
-    groups: List<Pair<Int, List<ReaderSearchMatch>>>,
-    collapsed: Map<Int, Boolean>,
-    tailItems: Int,
-): SearchResultLayout {
-    var itemIndex = 0
-    val hits = ArrayList<SearchResultHit>()
-    groups.forEach { (entryIndex, matches) ->
-        itemIndex++    // 章节分组头自己占一格
-        if (collapsed[entryIndex] != true) matches.forEach { match ->
-            hits += SearchResultHit(itemIndex, match.entryTitle.ifBlank { "第 ${entryIndex + 1} 章" }, entryIndex)
-            itemIndex++
-        }
-    }
-    return SearchResultLayout(itemIndex + tailItems, hits)
-}
-
-private fun searchResultMarks(layout: SearchResultLayout, viewportPx: Float, rowPx: Float): List<SearchResultMark> {
-    val scrollable = layout.itemCount - if (rowPx > 0f) viewportPx / rowPx else 0f
-    if (layout.hits.isEmpty() || layout.itemCount <= 0 || scrollable <= 1f) return emptyList()
-    val step = maxOf(1, (layout.hits.size + SearchResultMarkLimit - 1) / SearchResultMarkLimit)
-    return layout.hits.filterIndexed { index, _ -> index % step == 0 }
-        .map { SearchResultMark((it.itemIndex / scrollable).coerceIn(0f, 1f), it.title, it.entryIndex) }
-}
-
-/** 拖动气泡：返回离当前滚动比例最近的那处命中的章节名（tip 032 §7）。 */
-private fun searchResultTitleAt(marks: List<SearchResultMark>, fraction: Float): String? =
-    marks.minByOrNull { abs(it.fraction - fraction) }?.title
-
 private class SearchScreenPalette(dark: Boolean) {
     val background = Color(if (dark) 0xFF111C2A else 0xFFEAF3EE)
     val card = if (dark) listOf(Color(0xFF263A4E), Color(0xFF203145), Color(0xFF1B2B3D))
@@ -488,7 +409,7 @@ private class SearchScreenPalette(dark: Boolean) {
 private fun SearchResultCard(
     match: ReaderSearchMatch, dark: Boolean, palette: SearchScreenPalette, editingUnavailableReason: String?,
     enabled: Boolean, editable: Boolean, onNavigate: () -> Unit,
-    onEdit: (() -> Unit)?, onReplace: (() -> Unit)?, modifier: Modifier = Modifier,
+    onEdit: (() -> Unit)?, onReplace: (() -> Unit)?,
 ) {
     val highlighted = remember(match.text, match.spans, palette.rose) {
         buildAnnotatedString {
@@ -508,7 +429,7 @@ private fun SearchResultCard(
             addStyle(SpanStyle(color = palette.jade, fontWeight = FontWeight.SemiBold), start, start + title.length)
         }
     }
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
         .background(Brush.linearGradient(palette.card))) {
         ReaderSearchEtching(dark, Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp))
         Column {

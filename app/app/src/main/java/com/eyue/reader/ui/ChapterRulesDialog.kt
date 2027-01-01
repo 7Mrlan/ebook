@@ -1,6 +1,5 @@
 package com.eyue.reader.ui
 
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,8 +31,6 @@ import java.util.UUID
     var pattern by remember(editingId, current?.pattern) { mutableStateOf(current?.pattern ?: DEFAULT_CHAPTER_RULE) }
     val error = remember(pattern) { runCatching { TextParser.validateRule(pattern) }.exceptionOrNull()?.message }
     fun returnToList() { editingId = null }
-    // 减弱动效 / 墨水屏下退化 snap，规格只在门控为真时生效（同书架与外观配置列表）。
-    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     AlertDialog(onDismissRequest = { if (editingId == null) onDismiss() else returnToList() }, modifier = Modifier.testTag("chapter_rules_dialog"),
         title = { Text(if (editingId == null) "目录规则" else if (current == null) "新增规则" else "编辑规则") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -41,12 +38,7 @@ import java.util.UUID
                 Text("为 TXT 保存多套目录规则，点击圆钮切换。EPUB / MOBI 优先使用文件目录。", fontSize = 12.sp, color = Muted)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp).testTag("chapter_rules_list")) {
                     items(presets, key = { it.id }) { preset ->
-                        // 删除后该行淡出，下方规则从旧位置滑上新位置。
-                        Row(Modifier.fillMaxWidth().animateItem(
-                            fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
-                            fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
-                            placementSpec = if (motion) MotionTokens.reflow else snap())
-                            .testTag("chapter_rule_edit_${preset.id}")
+                        Row(Modifier.fillMaxWidth().testTag("chapter_rule_edit_${preset.id}")
                             .clickable { editingId = preset.id }.padding(vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(preset.id == activeId, onClick = { onSelect(preset.id) },
