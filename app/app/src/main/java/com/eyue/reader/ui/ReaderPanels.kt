@@ -67,6 +67,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -92,6 +94,7 @@ import com.eyue.reader.data.ReaderSettings
 import com.eyue.reader.data.UnderlineStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -187,16 +190,39 @@ internal fun ReaderSpacingSettings(settings: ReaderSettings, onSettings: (Reader
 }
 
 /**
- * 阅读器居中浮层（Dialog）的进场/退场驱动（kubai-design-tips 027 第 1c、2c 节）。
+ * 浮层进场模式。
  *
- * `Dialog` 自带的窗口动画不动内容，这里用两条并行动画叠出一层「先全亮、再落位」：
- * 透明度走 [MotionTokens.overlayFade]（80ms ease-out，先走完），缩放
- * `OverlayEnterScale → 1` 与下移 `OverlayEnterOffsetDp → 0` 走 [MotionTokens.overlayIn] 弹簧。
- * 退场统一 [MotionTokens.overlayOut]（140ms ease-in、不回弹）——因为调用方是用状态把 Dialog
- * 整个移出组合的，没法靠 `AnimatedVisibility` 收尾，所以关闭统一走 [content] 的 `dismiss`：
- * 先把退场动画跑完再回调 [onDismiss]，`closing` 期间忽略重复点击。
+ * 同一个 `AnimatedReaderDialog` 既托着居中的设置类对话框，也托着占满整窗的目录面板，
+ * 两者不能共用一套进场：缩放落位只对「一张卡片」成立。
+ */
+private enum class DialogEntrance {
+    /**
+     * 居中对话框：透明度先亮起，再按 027 第 2c 节 `scale(0.94)` + 下移 8dp 落位。
+     */
+    Centered,
+
+    /**
+     * 全屏面板（目录）：只有一条透明度，缩放与位移整段跳过。
+     * 整屏内容按一张卡片缩到 0.94 再弹回来，违反界面连续性规范 §4「不整窗缩放」，
+     * 也与 027「full panels 不弹」相悖；全屏面板靠内容自己进场，容器只负责淡入。
+     */
+    FullscreenFade,
+}
+
+/**
+ * 阅读器浮层（Dialog）的进场/退场驱动（kubai-design-tips 027 第 1c、2c 节）。
  *
- * 门控：`LocalAppMotionEnabled` 关闭或墨水屏时两条动画都走 `snap()`，直接到位、直接关闭。
+ * `Dialog` 自带的窗口动画不动内容，这里叠出「先全亮、再落位」。进场规格按 [entrance] 分派：
+ * 居中对话框透明度走 [MotionTokens.overlayFade]（80ms ease-out，先走完），缩放
+ * `OverlayEnterScale → 1` 与下移 `OverlayEnterOffsetDp → 0` 走 [MotionTokens.overlayIn] 弹簧；
+ * 全屏面板只有一条 [MotionTokens.panelSwapIn] 透明度，不缩放、不位移。
+ * 退场对应 [MotionTokens.overlayOut]（140ms ease-in、不回弹）/ [MotionTokens.panelSwapOut]
+ * ——因为调用方是用状态把 Dialog 整个移出组合的，没法靠 `AnimatedVisibility` 收尾，所以关闭
+ * 统一走 [content] 的 `dismiss`：淡出与落位都收尾后再回调 [onDismiss]，`closing` 期间忽略
+ * 重复点击，并把落在浮层上的指针吞掉，退场途中不会再触发里面的按钮。
+ *
+ * 门控：`LocalAppMotionEnabled` 关闭或墨水屏时所有动画都走 `snap()`，初值直接是 1（与
+ * EngineImagePreview / ReaderSelectionSheet 一致），不会先闪一帧空白再到位。
  * 注意 `content` 在 Dialog 自己的子组合里执行，`ReaderDialogAppearance` 这类读 `LocalView`
  * 的调用必须写进 `content` 内，才能拿到 Dialog 窗口。
  *
@@ -206,33 +232,63 @@ internal fun ReaderSpacingSettings(settings: ReaderSettings, onSettings: (Reader
 private fun AnimatedReaderDialog(
     onDismiss: () -> Unit,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
+    entrance: DialogEntrance = DialogEntrance.Centered,
     content: @Composable (overlay: Modifier, dismiss: () -> Unit) -> Unit,
 ) {
     val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
-    val enter = remember { Animatable(0f) }
-    val fade = remember { Animatable(0f) }
+    val fullscreen = entrance == DialogEntrance.FullscreenFade
+    // 减弱动效下初值就是 1：snap() 虽然一帧到位，但要从 0 起的话第一帧仍是空白的。
+    val enter = remember { Animatable(if (motion) 0f else 1f) }
+    val fade = remember { Animatable(if (motion) 0f else 1f) }
     var closing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { fade.animateTo(1f, reducedOr(MotionTokens.overlayFade, motion)) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, reducedOr(MotionTokens.overlayIn, motion)) }
+    val fadeInSpec = reducedOr(if (fullscreen) MotionTokens.panelSwapIn else MotionTokens.overlayFade, motion)
+    val settleSpec = reducedOr(MotionTokens.overlayIn, motion)
+    val outSpec = reducedOr(if (fullscreen) MotionTokens.panelSwapOut else MotionTokens.overlayOut, motion)
+    LaunchedEffect(Unit) { fade.animateTo(1f, fadeInSpec) }
+    // 全屏面板不跑落位动画：缩放 / 位移整段跳过（见下面的 graphicsLayer）。
+    if (!fullscreen) LaunchedEffect(Unit) { enter.animateTo(1f, settleSpec) }
     val dismiss: () -> Unit = {
         if (!closing) {
             closing = true
             scope.launch {
-                launch { fade.animateTo(0f, reducedOr(MotionTokens.overlayOut, motion)) }
-                enter.animateTo(0f, reducedOr(MotionTokens.overlayOut, motion))
+                // coroutineScope：两条退场动画都结束才回调 onDismiss。原先内层 launch 不 await，
+                // onDismiss 可能先把浮层移出组合，透明度和落位就断在半路。
+                coroutineScope {
+                    launch { fade.animateTo(0f, outSpec) }
+                    if (!fullscreen) launch { enter.animateTo(0f, outSpec) }
+                }
                 onDismiss()
             }
         }
     }
     Dialog(onDismissRequest = dismiss, properties = properties) {
-        content(Modifier.graphicsLayer {
-            alpha = fade.value
-            val scale = MotionTokens.OverlayEnterScale + (1f - MotionTokens.OverlayEnterScale) * enter.value
-            scaleX = scale
-            scaleY = scale
-            translationY = (1f - enter.value) * MotionTokens.OverlayEnterOffsetDp.dp.toPx()
-        }, dismiss)
+        content(Modifier
+            .graphicsLayer {
+                alpha = fade.value
+                if (!fullscreen) {
+                    val scale = MotionTokens.OverlayEnterScale + (1f - MotionTokens.OverlayEnterScale) * enter.value
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = (1f - enter.value) * MotionTokens.OverlayEnterOffsetDp.dp.toPx()
+                }
+            }
+            .blockPointersWhen(closing), dismiss)
+    }
+}
+
+/**
+ * [blocking] 为真时把落在浮层上的指针全部吞掉。
+ *
+ * 走 `Initial` 通道：父节点先于子节点拿到事件，子节点的 clickable / IconButton 随后看到的是
+ * 已被消费的 down，不再起按（clickable 默认 `requireUnconsumed`）。退场那百来毫秒里手指还在
+ * 点，不该把浮层里的按钮再点一遍。
+ */
+private fun Modifier.blockPointersWhen(blocking: Boolean): Modifier = if (!blocking) this else pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
     }
 }
 
@@ -448,8 +504,10 @@ internal fun ReaderContentsPanel(book: Book, chapter: Int, page: Int, settings: 
     fun toggleSpeechChapters(indices: Set<Int>) {
         speechSelection = if (speechSelection.containsAll(indices)) speechSelection - indices else speechSelection + indices
     }
+    // 全屏目录：只用透明度进场（FullscreenFade），整窗不缩放、不下移。
     AnimatedReaderDialog(onDismiss = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { overlay, dismiss ->
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        entrance = DialogEntrance.FullscreenFade) { overlay, dismiss ->
         ReaderDialogAppearance(settings)
         Surface(Modifier.fillMaxSize().testTag("reader_contents_fullscreen").then(overlay), color = colors.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
