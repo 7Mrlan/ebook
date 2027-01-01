@@ -1,7 +1,6 @@
 package com.eyue.reader.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,8 +69,6 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
     }.sortedByDescending { it.createdAt }
     fun toggle(id: String) { selected = if (id in selected) selected - id else selected + id }
     fun exitSelection() { selecting = false; selected = emptySet() }
-    // 减弱动效 / 墨水屏下退化 snap，规格只在门控为真时生效（同书架与外观配置列表）。
-    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.background,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -103,11 +100,6 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
                     val book = state.books.find { it.id == annotation.bookId }
                     val picked = annotation.id in selected
                     SwipeableAnnotationRow(
-                        // 侧滑删除、「删除所选」后该行淡出，下方条目从旧位置滑上新位置。
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
-                            fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
-                            placementSpec = if (motion) MotionTokens.reflow else snap()),
                         annotation = annotation, bookTitle = book?.title.orEmpty(),
                         chapterTitle = book?.chapters?.getOrNull(annotation.chapterIndex)?.title.orEmpty(),
                         pageHint = if (annotation.imagePath != null) " · 正文插图"
@@ -139,12 +131,12 @@ private fun annotationGlyph(kind: AnnotationKind) = when (kind) {
 
 /** 单条标注：左滑露出删除块，长按进入多选。 */
 @OptIn(ExperimentalFoundationApi::class)
-@Composable private fun SwipeableAnnotationRow(modifier: Modifier = Modifier, annotation: Annotation, bookTitle: String, chapterTitle: String, pageHint: String,
+@Composable private fun SwipeableAnnotationRow(annotation: Annotation, bookTitle: String, chapterTitle: String, pageHint: String,
     selecting: Boolean, picked: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onDelete: () -> Unit) {
     val reach = 76.dp
     var drag by remember(annotation.id) { mutableFloatStateOf(0f) }
     val offset by animateFloatAsState(drag, label = "annotation-swipe")
-    Box(modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth()) {
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
             Row(Modifier.width(reach).fillMaxHeight().padding(vertical = 4.dp)
                 .clip(appShape(12.dp)).background(KindCoral).clickable(interactionSource = rememberPressInteraction(), indication = null, onClick = onDelete)

@@ -175,7 +175,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     // A part row is 48dp tall: its 48dp icon button is the tallest child of the 44dp minimum row.
-    val barHeightPx = with(density) { TocRowHeight.toPx() }
+    val barHeightPx = with(density) { 48.dp.toPx() }
     var settled by remember(session) { mutableStateOf(false) }
     LaunchedEffect(pendingCurrentScroll, currentExact, flatIndex, sections.size) {
         if (!pendingCurrentScroll) { settled = true; return@LaunchedEffect }
@@ -199,27 +199,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
         delay(700)
         if (pendingCurrentScroll) { pendingCurrentScroll = false; settled = true }
     }
-    // 滚动条刻度、拖动气泡都按「扁平 item 下标」换算成 0f..1f 的滚动比例（总条目数换算成内容
-    // 长度）：目录每一行都是 48dp 的图标行，与 AppScrollThumb 自己的「平均项高 × 条目数」估算
-    // 同源，刻度不会跑偏到别处。
-    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
-    // 列表在「当前行落位」之前是隐形的，条目动画也要等到那一刻再开，否则开场会看见半透明的
-    // 条目在淡入（与 animateSword = settled 同一个理由）。
-    val rowMotion = motion && settled
-    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-        val viewportPx = if (constraints.hasBoundedHeight) constraints.maxHeight.toFloat() else 0f
-        val rowPx = with(density) { TocRowHeight.toPx() }
-        val tocMarks: List<Float> = remember(sectionStarts, visibleRows.size, viewportPx, rowPx) {
-            val scrollable = visibleRows.size - if (rowPx > 0f) viewportPx / rowPx else 0f
-            if (visibleRows.isEmpty() || scrollable <= 1f) emptyList()
-            else sectionStarts.map { (it / scrollable).coerceIn(0f, 1f) }
-        }
-        val sectionTitles = remember(sections) { sections.map { it.head.entry.title.ifBlank { "正文" } } }
-        val currentSection = remember(sections, highlightKey) {
-            sections.indexOfFirst { section ->
-                section.head.key == highlightKey || section.children.any { it.key == highlightKey }
-            }
-        }
+    Box(Modifier.fillMaxWidth().weight(1f)) {
         LazyColumn(Modifier.fillMaxSize().testTag("reader_contents_list")
             // The first layout starts from the collapsed list; keep it invisible until the exact
             // current row is in place so opening the panel never shows a jump.
@@ -229,9 +209,6 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
                 val head = section.head
                 // Every part header is sticky: a pinned bar has to be pushed out by the next
                 // sticky header, otherwise it would stay on top of the following parts.
-                // 有意不给这条 sticky 行挂 animateItem（下面两类普通行都挂）：吸顶横条的落位每帧
-                // 由 sticky 逻辑按列表上缘重算，再叠一层 placement 动画会和吸顶抢同一条纵轴
-                // （展开/折叠时横条会脱离吸顶，或把上一帧的位置再播一遍），所以这里保持硬切。
                 if (head.hasChildren) stickyHeader(key = "head:${head.key}") {
                     val onStep: (Int) -> Unit = { direction ->
                         val target = (sectionIndex + direction).coerceIn(0, sections.lastIndex)
@@ -251,11 +228,7 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
                         pickMode, selected, cache, animateSword = settled,
                         onToggle = {}, onOpen = { onNavigate(head.entry.anchor) },
                         onSelect = { checked, chapter -> selected = selected.select(chapter, checked) },
-                        selectable = onGenerate != null,
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = reducedOr(MotionTokens.itemFade, rowMotion),
-                            fadeOutSpec = reducedOr(MotionTokens.itemFade, rowMotion),
-                            placementSpec = reducedOr(MotionTokens.reflow, rowMotion)))
+                        selectable = onGenerate != null)
                 }
                 if (section.children.isNotEmpty()) items(section.children, key = { it.key }) { row ->
                     TocChapterRow(row, row.key in expandedGroups, row.key == highlightKey,
@@ -263,33 +236,11 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
                         onToggle = { expandedGroups = expandedGroups.toggle(row.key) },
                         onOpen = { onNavigate(row.entry.anchor) },
                         onSelect = { checked, chapter -> selected = selected.select(chapter, checked) },
-                        selectable = onGenerate != null,
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = reducedOr(MotionTokens.itemFade, rowMotion),
-                            fadeOutSpec = reducedOr(MotionTokens.itemFade, rowMotion),
-                            placementSpec = reducedOr(MotionTokens.reflow, rowMotion)))
+                        selectable = onGenerate != null)
                 }
             }
         }
-        // 叠在内容之上、贴右缘：目录条目靠右的内边距（TocRowFrame 的 16dp）已经让出了它的
-        // 16dp 命中区，所以拖动拇指不会和行内的点击、滚动抢手势（tip 032 §1）。
-        AppScrollThumb(state = listState, modifier = Modifier.align(Alignment.CenterEnd),
-            marks = tocMarks, activeMark = tocMarks.getOrNull(currentSection),
-            dragLabel = { fraction -> tocSectionTitleAt(sectionTitles, tocMarks, fraction) })
     }
-}
-
-/** 目录每一行都是 48dp 的图标行（48dp 的箭头按钮 / 占位），刻度与跳部估算共用这个值。 */
-private val TocRowHeight = 48.dp
-
-/** 拖动气泡：返回离当前滚动比例最近的那个部头标题（tip 032 §7）。 */
-private fun tocSectionTitleAt(titles: List<String>, marks: List<Float>, fraction: Float): String? {
-    if (marks.isEmpty() || marks.size != titles.size) return null
-    var nearest = 0
-    for (index in marks.indices) {
-        if (abs(marks[index] - fraction) < abs(marks[nearest] - fraction)) nearest = index
-    }
-    return titles.getOrNull(nearest)
 }
 
 private fun Set<String>.toggle(key: String): Set<String> = if (key in this) this - key else this + key
@@ -307,9 +258,7 @@ private fun TocRowFrame(
     trailing: @Composable RowScope.() -> Unit = {},
     title: @Composable RowScope.() -> Unit,
 ) {
-    // 右内边距 16dp：滚动条拇指的命中区就是右缘 16dp 的竖条，行内容（标题按钮、状态药丸）
-    // 必须让出来，否则贴着右缘会被拇指吃掉（tip 032 §1）。
-    Row(modifier.fillMaxWidth().padding(start = indentDp.dp, end = 16.dp).heightIn(min = 44.dp),
+    Row(modifier.fillMaxWidth().padding(start = indentDp.dp, end = 12.dp).heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically) {
         leading()
         afterLeading()
@@ -339,27 +288,23 @@ private fun TocPartRow(
     val step by rememberUpdatedState(onStep)
     TocRowFrame(
         indentDp = 12,
-        modifier = Modifier.background(MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.surface)
+            .pointerInput(node.key) {
+                val threshold = 38.dp.toPx()
+                var total = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { total = 0f },
+                    onVerticalDrag = { change, dy -> total += dy; change.consume() },
+                    onDragCancel = { total = 0f },
+                    onDragEnd = { if (abs(total) > threshold) step(if (total < 0f) 1 else -1) },
+                )
+            },
         leading = {
             if (node.hasChildren) IconButton(onClick = onToggle,
-                modifier = Modifier.size(48.dp)
-                    // 跳部手势只挂在部头的箭头上（tip 032 §0/§1）：整行都挂会连 change.consume()
-                    // 把 LazyColumn 的纵向滚动一起吞掉，在部头上拖一下就跳部、根本滚不动目录；
-                    // 箭头以外的整行交还给列表滚动，点击展开/折叠不受影响（拖动过 touch slop
-                    // 才会触发跳部，轻点仍是 toggle）。
-                    .pointerInput(node.key) {
-                        val threshold = 38.dp.toPx()
-                        var total = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { total = 0f },
-                            onVerticalDrag = { change, dy -> total += dy; change.consume() },
-                            onDragCancel = { total = 0f },
-                            onDragEnd = { if (abs(total) > threshold) step(if (total < 0f) 1 else -1) },
-                        )
-                    }
-                    .semantics {
-                        contentDescription = "${if (expanded) "收起" else "展开"}${node.entry.title}"
-                    }) {
+                modifier = Modifier.size(48.dp).semantics {
+                    contentDescription = "${if (expanded) "收起" else "展开"}${node.entry.title}"
+                }) {
                     SwordArrow(if (expanded) SwordDirection.Down else SwordDirection.Right,
                         dark = dark, animate = animateSword)
                 }
@@ -398,13 +343,11 @@ private fun TocChapterRow(
     onSelect: (Boolean, Int) -> Unit,
     selectable: Boolean,
     animateSword: Boolean,
-    modifier: Modifier = Modifier,
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminanceIsDark()
     val chapter = node.chapter
     TocRowFrame(
         indentDp = 12 + minOf(node.depth, 8) * 14,
-        modifier = modifier,
         leading = {
             if (node.hasChildren) IconButton(onClick = onToggle,
                 modifier = Modifier.size(48.dp).semantics {

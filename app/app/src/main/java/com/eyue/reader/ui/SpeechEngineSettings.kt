@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
@@ -71,34 +70,18 @@ internal fun safeAiSpeechTestMessage(message: String, secrets: List<String>): St
     var editing by remember { mutableStateOf(config) }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("朗读引擎", style = MaterialTheme.typography.titleSmall)
-        // 换引擎和进 AI 配置是同一件事，合成一枚选择器：折叠时一行显示当前引擎，
-        // 展开后列出两个引擎和 AI 语音配置，不再让标签、按钮、齿轮三件东西各说一遍。
-        Box {
-            var engineMenu by remember { mutableStateOf(false) }
-            OutlinedButton(onClick = { engineMenu = true },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.fillMaxWidth().testTag("speech_engine_toggle")) {
-                Text(if (engine == SpeechEngine.SYSTEM) "系统语音" else "AI 语音", Modifier.weight(1f))
-                KubaiGlyphIcon(KubaiIcon.ARROW_UP_DOWN, modifier = Modifier.size(18.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("当前使用：", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = {
+                if (engine == SpeechEngine.AI) onEngine(SpeechEngine.SYSTEM)
+                else if (config != null) onEngine(SpeechEngine.AI)
+                else { editing = config; showConfig = true }
+            }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp), modifier = Modifier.weight(1f).testTag("speech_engine_toggle")) {
+                Text(if (engine == SpeechEngine.SYSTEM) "系统语音" else "AI 语音")
             }
-            DropdownMenu(expanded = engineMenu, onDismissRequest = { engineMenu = false }) {
-                DropdownMenuItem(text = { Text("系统语音") },
-                    trailingIcon = { if (engine == SpeechEngine.SYSTEM) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.semantics { selected = engine == SpeechEngine.SYSTEM },
-                    onClick = { engineMenu = false; onEngine(SpeechEngine.SYSTEM) })
-                DropdownMenuItem(text = { Text("AI 语音") },
-                    trailingIcon = { if (engine == SpeechEngine.AI) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.semantics { selected = engine == SpeechEngine.AI },
-                    onClick = {
-                        engineMenu = false
-                        // 还没配过 AI 语音时不直接切换，先去把地址和密钥填上。
-                        if (config != null) onEngine(SpeechEngine.AI) else { editing = config; showConfig = true }
-                    })
-                HorizontalDivider()
-                DropdownMenuItem(text = { Text("AI 语音配置…") },
-                    leadingIcon = { KubaiGlyphIcon(KubaiIcon.SETTINGS, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.testTag("ai_speech_settings").semantics { contentDescription = "AI 语音配置" },
-                    onClick = { engineMenu = false; editing = config; showConfig = true })
+            if (engine == SpeechEngine.AI) IconButton(onClick = { editing = config; showConfig = true },
+                modifier = Modifier.testTag("ai_speech_settings").semantics { contentDescription = "AI 语音配置" }) {
+                KubaiGlyphIcon(KubaiIcon.SETTINGS, modifier = Modifier.size(22.dp))
             }
         }
         if (engine == SpeechEngine.AI) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
