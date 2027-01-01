@@ -1,5 +1,7 @@
 package com.eyue.reader.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,10 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Headphones
@@ -58,11 +60,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -90,6 +94,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -181,21 +186,82 @@ internal fun ReaderSpacingSettings(settings: ReaderSettings, onSettings: (Reader
     }
 }
 
+/**
+ * 阅读器居中浮层（Dialog）的进场/退场驱动（kubai-design-tips 027 第 1c、2c 节）。
+ *
+ * `Dialog` 自带的窗口动画不动内容，这里用两条并行动画叠出一层「先全亮、再落位」：
+ * 透明度走 [MotionTokens.overlayFade]（80ms ease-out，先走完），缩放
+ * `OverlayEnterScale → 1` 与下移 `OverlayEnterOffsetDp → 0` 走 [MotionTokens.overlayIn] 弹簧。
+ * 退场统一 [MotionTokens.overlayOut]（140ms ease-in、不回弹）——因为调用方是用状态把 Dialog
+ * 整个移出组合的，没法靠 `AnimatedVisibility` 收尾，所以关闭统一走 [content] 的 `dismiss`：
+ * 先把退场动画跑完再回调 [onDismiss]，`closing` 期间忽略重复点击。
+ *
+ * 门控：`LocalAppMotionEnabled` 关闭或墨水屏时两条动画都走 `snap()`，直接到位、直接关闭。
+ * 注意 `content` 在 Dialog 自己的子组合里执行，`ReaderDialogAppearance` 这类读 `LocalView`
+ * 的调用必须写进 `content` 内，才能拿到 Dialog 窗口。
+ *
+ * [content] 第一个参数是要挂在浮层根节点上的动效 Modifier。
+ */
+@Composable
+private fun AnimatedReaderDialog(
+    onDismiss: () -> Unit,
+    properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
+    content: @Composable (overlay: Modifier, dismiss: () -> Unit) -> Unit,
+) {
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    val enter = remember { Animatable(0f) }
+    val fade = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { fade.animateTo(1f, reducedOr(MotionTokens.overlayFade, motion)) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, reducedOr(MotionTokens.overlayIn, motion)) }
+    val dismiss: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                launch { fade.animateTo(0f, reducedOr(MotionTokens.overlayOut, motion)) }
+                enter.animateTo(0f, reducedOr(MotionTokens.overlayOut, motion))
+                onDismiss()
+            }
+        }
+    }
+    Dialog(onDismissRequest = dismiss, properties = properties) {
+        content(Modifier.graphicsLayer {
+            alpha = fade.value
+            val scale = MotionTokens.OverlayEnterScale + (1f - MotionTokens.OverlayEnterScale) * enter.value
+            scaleX = scale
+            scaleY = scale
+            translationY = (1f - enter.value) * MotionTokens.OverlayEnterOffsetDp.dp.toPx()
+        }, dismiss)
+    }
+}
+
 @Composable
 private fun ReaderDialogFrame(title: String, settings: ReaderSettings, onClose: () -> Unit, content: @Composable () -> Unit) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    AnimatedReaderDialog(onDismiss = onClose) { overlay, dismiss ->
         ReaderDialogAppearance(settings)
-        Surface(Modifier.padding(horizontal = 20.dp).widthIn(max = 560.dp).fillMaxWidth(), shape = appShape(20.dp),
+        Surface(Modifier.padding(horizontal = 20.dp).widthIn(max = 560.dp).fillMaxWidth().then(overlay), shape = appShape(20.dp),
             color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.padding(20.dp).heightIn(max = 600.dp)) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "关闭$title" }) {
+                    IconButton(onClick = dismiss, modifier = Modifier.semantics { contentDescription = "关闭$title" }) {
                         KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(22.dp))
                     }
                 }
-                Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) { content() }
-                TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End)) { Text("完成") }
+                val scrollState = rememberScrollState()
+                // weight(1f, fill = false)：内容短时对话框按内容高收缩，长时才顶到上面 heightIn 的 600dp。
+                Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                    // 拇指的命中区是右缘 16dp（tip 032 §1），而这里的滑杆与开关都贴右边，
+                    // 所以内容让出 16dp 给拇指，免得拖拇指时误触控件。
+                    Column(Modifier.fillMaxWidth().verticalScroll(scrollState).padding(end = 16.dp)) { content() }
+                    // matchParentSize：拇指内部的 fillMaxHeight 不能参与 Box 的尺寸计算。
+                    // 直接当普通子项会把 Box 顶到剩余的最大高度，短内容的对话框就被拉满 600dp。
+                    Box(Modifier.matchParentSize()) {
+                        AppScrollThumb(state = scrollState, modifier = Modifier.align(Alignment.CenterEnd))
+                    }
+                }
+                TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End)) { Text("完成") }
             }
         }
     }
@@ -283,35 +349,53 @@ internal fun ReaderAnnotationsPanel(
     val matches = annotations.filter { item -> item.bookId == book.id && (kind == null || kind == item.kind) &&
         (query.isBlank() || "${item.quote} ${item.note} ${book.chapters.getOrNull(item.chapterIndex)?.title}".contains(query.trim(), ignoreCase = true))
     }.sortedByDescending { it.createdAt }
-    LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // 行式列表（tip 033）：条目之间只用一条从文字起点开始的发丝线分隔，不再每条一张圆角卡片；
+    // 卡片摞卡片会让列表读起来像一堆独立的小表单。
+    // 过滤 / 删除时条目淡入淡出 + 让位走 animateItem，门控方式与书架一致（LibraryScreens）。
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp)) {
         if (matches.isEmpty()) item { Text("暂无匹配记录。长按正文可添加笔记或彩色标记。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
-        items(matches, key = { it.id }) { item ->
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f),
-                modifier = Modifier.fillMaxWidth().clickable { onJump(item) }) {
-                Row(Modifier.padding(14.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item.color?.let { Box(Modifier.size(10.dp).background(Color(it), CircleShape)) }
-                            Text((book.chapters.getOrNull(item.chapterIndex)?.title ?: "第 ${item.chapterIndex + 1} 章") +
-                                if (item.imagePath != null) " · 正文插图" else if (raster) " · 第 ${item.pageIndex + 1} 页" else "", color = MaterialTheme.colorScheme.primary, fontSize = 11.5.sp)
-                        }
-                        if (item.quote.isNotBlank()) Text(item.quote, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp, lineHeight = 19.sp)
-                        if (item.note.isNotBlank()) Text(item.note, fontSize = 13.sp, lineHeight = 20.sp)
-                        if (item.quote.isBlank() && item.note.isBlank()) Text(if (item.kind == AnnotationKind.BOOKMARK) "页面书签" else "页面彩色标记", fontSize = 13.sp)
-                    }
-                    // Fixed-size hit target: without it the icon competes with the quote for the
-                    // row's remaining width and the ripple stretches into a coloured block.
-                    IconButton(onClick = { onDelete(item.id) },
-                        modifier = Modifier.size(40.dp).testTag("reader_annotation_delete")) {
-                        KubaiGlyphIcon(KubaiIcon.TRASH, modifier = Modifier.size(18.dp))
-                    }
-                }
+        itemsIndexed(matches, key = { _, item -> item.id }) { index, item ->
+            Column(Modifier.fillMaxWidth().animateItem(
+                fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                placementSpec = if (motion) MotionTokens.reflow else snap())) {
+                ReaderAnnotationRow(item, annotationChapterLabel(item, book, raster), onJump, onDelete)
+                // 分割线跟着内容的左边距走，正好从行内文字起点开始，不伸到列表外层的 20dp 内容边距里。
+                if (index < matches.lastIndex) HorizontalDivider(thickness = .5.dp, color = Line)
             }
         }
     }
 }
+
+/** 标注行：章节 / 摘录 / 笔记 / 删除按钮，行式排版，分割线由列表项负责。 */
+@Composable
+private fun ReaderAnnotationRow(item: Annotation, chapterLabel: String,
+    onJump: (Annotation) -> Unit, onDelete: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onJump(item) }.padding(vertical = 12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item.color?.let { Box(Modifier.size(10.dp).background(Color(it), CircleShape)) }
+                Text(chapterLabel, color = MaterialTheme.colorScheme.primary, fontSize = 11.5.sp)
+            }
+            if (item.quote.isNotBlank()) Text(item.quote, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.5.sp, lineHeight = 19.sp)
+            if (item.note.isNotBlank()) Text(item.note, fontSize = 13.sp, lineHeight = 20.sp)
+            if (item.quote.isBlank() && item.note.isBlank()) Text(if (item.kind == AnnotationKind.BOOKMARK) "页面书签" else "页面彩色标记", fontSize = 13.sp)
+        }
+        // Fixed-size hit target: without it the icon competes with the quote for the
+        // row's remaining width and the ripple stretches into a coloured block.
+        IconButton(onClick = { onDelete(item.id) },
+            modifier = Modifier.size(40.dp).testTag("reader_annotation_delete")) {
+            KubaiGlyphIcon(KubaiIcon.TRASH, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** 标注行的章节标签：章节名 + 插图 / 页码后缀。 */
+private fun annotationChapterLabel(item: Annotation, book: Book, raster: Boolean): String =
+    (book.chapters.getOrNull(item.chapterIndex)?.title ?: "第 ${item.chapterIndex + 1} 章") +
+        if (item.imagePath != null) " · 正文插图" else if (raster) " · 第 ${item.pageIndex + 1} 页" else ""
 
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -364,13 +448,13 @@ internal fun ReaderContentsPanel(book: Book, chapter: Int, page: Int, settings: 
     fun toggleSpeechChapters(indices: Set<Int>) {
         speechSelection = if (speechSelection.containsAll(indices)) speechSelection - indices else speechSelection + indices
     }
-    Dialog(onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    AnimatedReaderDialog(onDismiss = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { overlay, dismiss ->
         ReaderDialogAppearance(settings)
-        Surface(Modifier.fillMaxSize().testTag("reader_contents_fullscreen"), color = colors.surface) {
+        Surface(Modifier.fillMaxSize().testTag("reader_contents_fullscreen").then(overlay), color = colors.surface) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ReaderContentsReturnButton(settings.nightMode, onClose)
+                    ReaderContentsReturnButton(settings.nightMode, dismiss)
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("目录", style = MaterialTheme.typography.titleLarge)
                         Text(book.title, style = MaterialTheme.typography.bodySmall,
