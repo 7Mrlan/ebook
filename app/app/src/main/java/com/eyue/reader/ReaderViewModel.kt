@@ -711,7 +711,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             pending.commit.cancel()
             CoroutineScope(Dispatchers.IO).launch {
                 // 同上：先把移除落盘，再删文件；这里的 scope 与已取消的 viewModelScope 无关。
-                runCatching { persistNow() }
+                // 落盘失败就放弃删文件：宁可留下没人认领的孤儿目录，也不能出现
+                // 「书目还在、文件没了」的空壳（见 [commitRemovalNow] 的同一条约束）。
+                if (runCatching { persistNow() }.isFailure) return@launch
                 pending.books.forEach { removed ->
                     runCatching { deleteLocalBookFiles(removed.book) }
                 }
@@ -966,12 +968,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             message = "所选书籍仍在处理中，请完成或取消后再批量删除"; return
         }
         if (removeCloud && selected.any { it.cloudEnabled || it.cloudOnly } && !cloudConfigured) { message = "请先配置 WebDAV 网盘"; return }
+        // 整批移除必须作废在途的「还原书籍信息」任务（与 [removeBook] 一致）：下面两条路径都不在
+        // 这里同步等待云端锁，不推进 epoch 的话，旧 epoch 的还原任务校验仍会通过，把刚删掉的
+        // 书（含 cloudOnly 占位）按旧快照又并回 state.books。
+        cloudMetadataEpoch++
         // 需要连带云端删除的书逐本走云路径（无撤销，见 [removeBookWithCloud]）；其余本地书合成
         // 一次移除，整批共用同一个撤销窗口。
         val cloudTargets = if (removeCloud) selected.filter { it.cloudEnabled || it.cloudOnly } else emptyList()
         val cloudIds = cloudTargets.map { it.id }.toSet()
         val localTargets = selected.filterNot { it.id in cloudIds }
-        if (localTargets.isNotEmpty()) removeLocally(localTargets)
+        // 混合批量时撤销窗口只覆盖本地那部分（云删除不可回滚），提示文案要把两者都讲清楚。
+        if (localTargets.isNotEmpty()) removeLocally(localTargets, cloudRemovedCount = cloudTargets.size)
         cloudTargets.forEach(::removeBookWithCloud)
     }
 
@@ -989,6 +996,10 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * （[removeLocalBook] 不进撤销窗口）。
      */
     private fun removeBookWithCloud(book: Book) {
+        // 云删除同样要作废在途的还原任务，免得它把刚删掉的书按旧快照并回书架。[removeBook] /
+        // [removeBooks] 在进来之前已经自增过一次，这里再自增一次无害：epoch 只做相等比较，
+        // 多推进一格只会让更多旧任务过期，不会放宽任何校验。
+        cloudMetadataEpoch++
         val allowMetered = meteredNetwork
         cloudOperation(book.id, "移除《${book.title}》及云端备份", beforeLock = {
             stopAiSpeechConversion(book.id)
@@ -1009,8 +1020,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private class PendingRemoval(val token: Int, val books: List<RemovedBook>,
         val annotations: List<Annotation>, val notice: String, val commit: Job)
 
-    /** 记录被摘掉的每本书原来在 state.books 里的下标，撤销时按原位置放回，书架顺序不跳动。 */
-    private class RemovedBook(val index: Int, val book: Book)
+    /**
+     * 记录被摘掉的每本书原来在 state.books 里的下标，以及当时紧挨着它的左右邻居 id。
+     * 撤销时优先按邻居定位——撤销窗口期间可能发生导入、排序，下标会整体漂移；
+     * 邻居不在了（这段时间里也被移除过）才退回记录的原下标。
+     */
+    private class RemovedBook(val book: Book, val index: Int, val previousId: String?, val nextId: String?)
 
     private var pendingRemoval: PendingRemoval? = null
 
@@ -1029,7 +1044,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
      * 离场效果能立刻播放——不再先挂一条「正在移除书籍」的进度遮罩再等 cloud 锁。
      * 取消在途任务、落盘与文件删除都在协程里补完；文件删除还要等撤销窗口关闭。
      */
-    private fun removeLocally(books: List<Book>) {
+    private fun removeLocally(books: List<Book>, cloudRemovedCount: Int = 0) {
         if (books.isEmpty()) return
         // 单级撤销：新窗口把上一份快照顶掉，旧快照立即提交（真正删文件）。
         // 提交放在新状态生效之后，提交里的 persistNow 写的才是最新书架。
@@ -1037,24 +1052,32 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         pendingRemoval = null
         val ids = books.map { it.id }.toSet()
         val snapshot = books.map { book ->
-            RemovedBook(state.books.indexOfFirst { it.id == book.id }.coerceAtLeast(0), book)
+            val index = state.books.indexOfFirst { it.id == book.id }
+            RemovedBook(book, index.coerceAtLeast(0),
+                previousId = if (index > 0) state.books[index - 1].id else null,
+                nextId = if (index >= 0) state.books.getOrNull(index + 1)?.id else null)
         }
         val annotations = state.annotations.filter { it.bookId in ids }
+        // 取消在途上传不需要挂起，能同步做的就在 state 变更之前做掉：书架还没变，
+        // WorkManager 上的备份任务已经撤下，不会出现「书都没了还在传」的窗口。
+        books.forEach { CloudBackupAutomation.cancelUpload(getApplication(), it.id) }
         openJob?.cancel()
         openJob = null
         if (activeBookId in ids) close()
         changed(state.copy(books = state.books.filterNot { it.id in ids },
             annotations = state.annotations.filterNot { it.bookId in ids }))
-        val notice = if (books.size == 1) "已移除《${books.first().title}》" else "已移除 ${books.size} 本书"
-        message = notice
+        val notice = removalNotice(books, cloudRemovedCount)
         val token = removalUndoToken + 1
         // 先登记快照再放行定时器：定时器只在窗口真的存在时才能提交它。
         val commit = viewModelScope.launch(start = CoroutineStart.LAZY) {
             delay(RemovalUndoWindowMs)
             commitExpiredRemoval(token)
         }
+        // 先登记快照与 token，再发提示：界面一看到这条提示，undoesRemoval 就已经为真，
+        // 不存在「提示里有撤销、快照还没设」的空窗。
         pendingRemoval = PendingRemoval(token, snapshot, annotations, notice, commit)
         removalUndoToken = token
+        message = notice
         commit.start()
         previous?.let { old ->
             old.commit.cancel()
@@ -1062,8 +1085,8 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             try {
-                // 断掉这本书在途的云上传/转化任务；文件删除等到提交点，并继续持有同一本书的锁。
-                books.forEach { CloudBackupAutomation.cancelUpload(getApplication(), it.id) }
+                // 断掉这本书在途的 AI 转化/云端提交任务——最先做，别排在云端锁后面；
+                // 文件删除等到提交点，并继续持有同一本书的锁。
                 books.forEach { book ->
                     stopAiSpeechConversion(book.id)
                     stopCloudUploadSubmission(book.id)
@@ -1079,6 +1102,17 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
+     * 移除提示。混合批量（本地 + 云）里云那部分已经不可回滚地删掉了，提示必须说清楚，
+     * 否则用户会以为「已移除 6 本书」等于全部可撤销。[undoesRemoval] 仍然认可这条提示：
+     * 本地那部分确实还能撤销（文件还在撤销窗口里没删），文案也明确写了另一半不可撤销。
+     */
+    private fun removalNotice(books: List<Book>, cloudRemovedCount: Int): String {
+        val removal = if (books.size == 1) "已移除《${books.first().title}》" else "已移除 ${books.size} 本书"
+        return if (cloudRemovedCount == 0) removal
+        else "$removal（另 $cloudRemovedCount 本已删云端备份，不可撤销）"
+    }
+
+    /**
      * 撤销最近一次本地移除：把书与标注放回 state，并取消待提交的文件删除。
      * 窗口已关闭（超时、被下一次移除提交、页面已销毁）时返回 false，此时什么也不做。
      */
@@ -1089,7 +1123,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
         val books = state.books.toMutableList()
         pending.books.sortedBy { it.index }.forEach { removed ->
             if (books.none { it.id == removed.book.id }) {
-                books.add(removed.index.coerceIn(0, books.size), removed.book)
+                books.add(removalInsertIndex(removed, books), removed.book)
             }
         }
         // 同一本书在窗口里被重新导入过（id 相同）时不覆盖现有标注。
@@ -1105,6 +1139,23 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             catch (error: Exception) { message = error.message ?: "撤销移除失败" }
         }
         return true
+    }
+
+    /**
+     * 撤销时的插入位置：优先按快照里的左邻居（插到它后面），其次右邻居（插到它前面），
+     * 两个邻居都找不到了（窗口期间它们也被移除过）才退回记录的原下标。
+     * 按邻居定位才不会因为窗口内的导入、排序把下标推走而插错地方。
+     */
+    private fun removalInsertIndex(removed: RemovedBook, books: List<Book>): Int {
+        removed.previousId?.let { id ->
+            val at = books.indexOfFirst { it.id == id }
+            if (at >= 0) return at + 1
+        }
+        removed.nextId?.let { id ->
+            val at = books.indexOfFirst { it.id == id }
+            if (at >= 0) return at
+        }
+        return removed.index.coerceIn(0, books.size)
     }
 
     /** 撤销窗口超时：只有窗口仍是自己那一个时才提交，免得被替换掉的旧定时器删掉新窗口的书。 */
