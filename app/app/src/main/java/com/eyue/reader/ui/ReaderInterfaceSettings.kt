@@ -61,21 +61,27 @@ internal fun ReaderCompactSettings(
         onSettings(it.autosaveAppearanceProfile())
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            ReaderThemeProfiles(themedSettings, updateSettings, editingProfileId, { editingProfileId = it }, onNewProfile = {
-                editingProfileId = null
-                updateSettings(themedSettings.createDefaultAppearanceProfile())
-            })
-            val controlGeneration = appearanceInputGeneration
-            key(themedSettings.activeAppearanceProfileId, controlGeneration) {
-            ReaderInterfaceSettings(themedSettings, raster, { next ->
-                // Profile selection can precede recomposition; an old finger-up must not save
-                // its previous settings snapshot over the profile just selected by another input.
-                if (controlGeneration == appearanceInputGeneration) updateSettings(next)
-            }, onImportBackground, onFonts, sharedFontSelection,
-                layoutControls, backgroundImageAvailable, pageTurnEffects, fixedLayoutControls)
+        val scrollState = rememberScrollState()
+        // 滚动条叠在内容右缘（032）：不占布局宽度。卡片自己的 14dp 内边距再加 4dp，
+        // 让出右缘 16dp 的拇指命中区；拇指压在最上层，所以内容先退一步。
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(scrollState).padding(end = 4.dp)) {
+                ReaderThemeProfiles(themedSettings, updateSettings, editingProfileId, { editingProfileId = it }, onNewProfile = {
+                    editingProfileId = null
+                    updateSettings(themedSettings.createDefaultAppearanceProfile())
+                })
+                val controlGeneration = appearanceInputGeneration
+                key(themedSettings.activeAppearanceProfileId, controlGeneration) {
+                ReaderInterfaceSettings(themedSettings, raster, { next ->
+                    // Profile selection can precede recomposition; an old finger-up must not save
+                    // its previous settings snapshot over the profile just selected by another input.
+                    if (controlGeneration == appearanceInputGeneration) updateSettings(next)
+                }, onImportBackground, onFonts, sharedFontSelection,
+                    layoutControls, backgroundImageAvailable, pageTurnEffects, fixedLayoutControls)
+                }
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
+            AppScrollThumb(state = scrollState, modifier = Modifier.align(Alignment.CenterEnd))
         }
     }
 }
@@ -85,10 +91,14 @@ internal fun ReaderPreferencesPanel(settings: ReaderSettings, onSettings: (Reade
     onResetDefaults: () -> Unit = {}, sourceCssAvailable: Boolean = false,
     extraContent: (@Composable ColumnScope.() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            extraContent?.invoke(this)
-            ReaderPreferenceSettings(settings, onSettings, onResetDefaults, sourceCssAvailable)
-            Spacer(Modifier.height(8.dp))
+        val scrollState = rememberScrollState()
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(scrollState).padding(end = 4.dp)) {
+                extraContent?.invoke(this)
+                ReaderPreferenceSettings(settings, onSettings, onResetDefaults, sourceCssAvailable)
+                Spacer(Modifier.height(8.dp))
+            }
+            AppScrollThumb(state = scrollState, modifier = Modifier.align(Alignment.CenterEnd))
         }
     }
 }
@@ -120,11 +130,12 @@ private fun ReaderInterfaceSettings(settings: ReaderSettings, raster: Boolean, o
                     }
                 }
             }
-            // 加粗与「全部字体」不是这组互斥选项的一部分，保留各自的选中/跳转样式。
-            ReaderSettingChoice("加粗", settings.bold, { onSettings(settings.copy(bold = !settings.bold)) },
-                Modifier.testTag("reader_bold"))
-            ReaderSettingChoice("全部字体", false, onFonts, Modifier.testTag("reader_more_fonts"), role = Role.Button)
         }
+        // 033：加粗不是那组互斥选项的一员，单独成一行开关；「全部字体」是跳转，行尾换成 chevron。
+        ReaderSettingToggle("加粗", settings.bold, Modifier.testTag("reader_bold")) {
+            onSettings(settings.copy(bold = !settings.bold))
+        }
+        ReaderSettingAction("全部字体", onFonts, Modifier.testTag("reader_more_fonts"))
         ReaderAdjustableSlider("行距", "阅读行间距", settings.lineHeight, 1.2f..2.4f, .05f,
             { onSettings(settings.copy(lineHeight = it)) }, { String.format(Locale.getDefault(), "%.2f", it) })
         ReaderAdjustableSlider("段距", "阅读段间距", settings.paragraphSpacing, 0f..2f, .1f,
