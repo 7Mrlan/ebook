@@ -60,12 +60,15 @@ internal fun ReaderCompactSettings(
         }
         onSettings(it.autosaveAppearanceProfile())
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         val scrollState = rememberScrollState()
-        // 滚动条叠在内容右缘（032）：不占布局宽度。卡片自己的 14dp 内边距再加 4dp，
-        // 让出右缘 16dp 的拇指命中区；拇指压在最上层，所以内容先退一步。
+        // 滚动条叠在内容右缘（032）：命中区贴着容器真右缘，不占布局宽度。所以横向 20dp 的
+        // 内边距加在滚动的**内容**上、不加在外壳上——否则拇指会画在距屏右缘 23dp 的面板中间。
+        // 卡片自己的 14dp 内边距再加 4dp，让出右缘 16dp 的拇指命中区；拇指压在最上层，
+        // 所以内容先退一步。滚动手势仍铺满整宽（verticalScroll 在内边距之前）。
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(scrollState).padding(end = 4.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(scrollState)
+                .padding(horizontal = 20.dp).padding(end = 4.dp)) {
                 ReaderThemeProfiles(themedSettings, updateSettings, editingProfileId, { editingProfileId = it }, onNewProfile = {
                     editingProfileId = null
                     updateSettings(themedSettings.createDefaultAppearanceProfile())
@@ -90,10 +93,12 @@ internal fun ReaderCompactSettings(
 internal fun ReaderPreferencesPanel(settings: ReaderSettings, onSettings: (ReaderSettings) -> Unit,
     onResetDefaults: () -> Unit = {}, sourceCssAvailable: Boolean = false,
     extraContent: (@Composable ColumnScope.() -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         val scrollState = rememberScrollState()
+        // 同 ReaderCompactSettings：横向 20dp 留在内容上，外层 Box 吃整宽，拇指才贴屏幕右缘。
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(scrollState).padding(end = 4.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(scrollState)
+                .padding(horizontal = 20.dp).padding(end = 4.dp)) {
                 extraContent?.invoke(this)
                 ReaderPreferenceSettings(settings, onSettings, onResetDefaults, sourceCssAvailable)
                 Spacer(Modifier.height(8.dp))

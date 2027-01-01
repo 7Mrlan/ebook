@@ -29,12 +29,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -42,12 +42,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.*
@@ -116,21 +116,23 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
         SettingsHeader(page, onBack = ::back)
         // Each destination owns its scroll anchor. Reusing the home offset can hide
         // the first actions on a shorter child page after adding appearance choices.
-        // 子页进场是「同一处内容换了一页」，不是整页被推走：位移固定 OverlayEnterOffsetDp（027 第 2j 节），
-        // 不再按屏宽算百分比——大屏上 width/10 有几十 dp，读起来像抽屉侧滑。
-        val pageTransition = if (motion) {
+        // 子页进场是「同一处内容换了一页」，不是整页被推走：时长与曲线取 panelSwapInOffset /
+        // panelSwapOutOffset（027 第 2j 节），不再按屏宽算百分比——大屏上 width/10 有几十 dp，
+        // 读起来像抽屉侧滑。位移量借用 OverlayEnterOffsetDp 那个 8dp：它原本描述居中弹层起点
+        // 下移 8dp，这里只取同一数值当水平微移量，与弹层进场无关。
+        // 减弱动效 / 墨水屏下这一段退化为 snap：不位移、不淡入，直接换页。
+        val pageSwap = if (motion) {
             val forward = direction >= 0
             val offset = with(LocalDensity.current) { MotionTokens.OverlayEnterOffsetDp.dp.roundToPx() }
-            val slideIn = tween<IntOffset>(MotionTokens.PanelSwapInMs, easing = MotionTokens.EaseOutQuint)
-            val slideOut = tween<IntOffset>(MotionTokens.PanelSwapOutMs, easing = MotionTokens.EaseIn)
-            val enter = slideInHorizontally(slideIn) { _ -> if (forward) offset else -offset } +
+            val enter = slideInHorizontally(MotionTokens.panelSwapInOffset) { _ -> if (forward) offset else -offset } +
                 fadeIn(MotionTokens.panelSwapIn)
-            val exit = slideOutHorizontally(slideOut) { _ -> if (forward) -offset else offset } +
+            val exit = slideOutHorizontally(MotionTokens.panelSwapOutOffset) { _ -> if (forward) -offset else offset } +
                 fadeOut(MotionTokens.panelSwapOut)
             enter togetherWith exit
         } else fadeIn(snap()) togetherWith fadeOut(snap())
-        // 页面内容自己占满可用高度；AnimatedContent 的尺寸变化不做动画，
-        // 只让位移与透明度承担过渡，避免每帧重排整个设置页。
+        // 页面内容自己占满可用高度；togetherWith 默认带 SizeTransform，会把两页的高度差也做成
+        // 动画、每帧重排整个设置页。这里只让位移与透明度承担过渡，所以两个分支都去掉尺寸动画。
+        val pageTransition = pageSwap.apply { sizeTransform = null }
         AnimatedContent(targetState = page, modifier = Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = { pageTransition }, label = "settings_page") { target ->
             pageStates.SaveableStateProvider(target?.name ?: "settings_home") {
@@ -346,17 +348,25 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
     }
 }
 
+/** 禁用行的整体透明度：沿用 Material 的 38%，整行同一种降权，不按元素分别调色。 */
+private const val SettingsDisabledAlpha = .38f
+
 @Composable private fun SettingsLink(icon: KubaiIcon, title: String, value: String, tag: String,
     enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     // 整行共用一个 interaction：点在行内任何位置，图标都会在抬手后做自己的动作。
     val interaction = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth()
         .clickable(enabled = enabled, interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
-        .testTag(tag).padding(horizontal = 16.dp, vertical = 12.dp),
+        .testTag(tag)
+        // 禁用是整行的状态：图标、标题、行尾值、chevron 一起退到 38%（图标没了自己的色相），
+        // 并显式报 disabled 语义——只把标题变淡会读成「还能点」。
+        .alpha(if (enabled) 1f else SettingsDisabledAlpha)
+        .semantics { if (!enabled) disabled() }
+        .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         SettingTag(icon, interaction)
         Text(title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 14.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (enabled) Color.Unspecified else Muted)
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (value.isNotBlank()) Text(value, Modifier.widthIn(max = 110.dp).padding(start = 8.dp), color = Muted, fontSize = 12.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         // 需要行尾挂别的动作时用 trailing 顶掉 chevron，别把第二个按钮塞进行里。
@@ -433,13 +443,19 @@ private fun cleanupTag(kind: LibraryCleanupKind) = "settings_clear_" + when (kin
     var accountDialog by remember { mutableStateOf(false) }
     var disconnectConfirm by remember { mutableStateOf(false) }
     val moreButton: (@Composable () -> Unit)? = if (configured) {
-        { CloudAccountMore(busy, onDisconnect = { disconnectConfirm = true }) }
+        { CloudAccountMore(enabled = !busy, onDisconnect = { disconnectConfirm = true }) }
     } else null
+    // 033「Nothing is removed」：原按钮上的账号留在行尾；value 有宽度上限，长账号会截断。
+    val status = when {
+        !configured -> "未配置"
+        account.isBlank() -> "已连接"
+        else -> "已连接 · $account"
+    }
     SettingsCard {
         Column(Modifier.fillMaxWidth().testTag("cloud_settings")) {
             // 033：网盘配置降成一行导航，连接状态写在行尾——它不再是和还原并排的同级大按钮。
             // 解绑是不可撤销的破坏性动作，收进这一行的更多菜单里，且仍然先确认。
-            SettingsLink(KubaiIcon.CLOUD, "网盘配置", if (configured) "已连接" else "未配置",
+            SettingsLink(KubaiIcon.CLOUD, "网盘配置", status,
                 "cloud_open_account", enabled = !busy, trailing = moreButton) { accountDialog = true }
             SettingsSeparator()
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -474,7 +490,7 @@ private fun cleanupTag(kind: LibraryCleanupKind) = "settings_clear_" + when (kin
     if (accountDialog) CloudAccountDialog(account, serverUrl, configured, busy, onSave, onTestDraftConnection, onTest) { accountDialog = false }
 }
 
-/** 账号行尾的更多菜单：一行里只放一个低频破坏性动作，免得解绑和还原抢同一层。 */
+/** 账号行尾的更多菜单：一行里只放一个低频破坏性动作，免得解绑和还原抢同一层；忙碌时禁用。 */
 @Composable private fun CloudAccountMore(enabled: Boolean, onDisconnect: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
