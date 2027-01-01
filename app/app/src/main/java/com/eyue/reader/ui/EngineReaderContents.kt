@@ -229,6 +229,9 @@ internal fun EngineReaderContents(session: ReaderSession?, currentEntry: Int, bo
                 val head = section.head
                 // Every part header is sticky: a pinned bar has to be pushed out by the next
                 // sticky header, otherwise it would stay on top of the following parts.
+                // 有意不给这条 sticky 行挂 animateItem（下面两类普通行都挂）：吸顶横条的落位每帧
+                // 由 sticky 逻辑按列表上缘重算，再叠一层 placement 动画会和吸顶抢同一条纵轴
+                // （展开/折叠时横条会脱离吸顶，或把上一帧的位置再播一遍），所以这里保持硬切。
                 if (head.hasChildren) stickyHeader(key = "head:${head.key}") {
                     val onStep: (Int) -> Unit = { direction ->
                         val target = (sectionIndex + direction).coerceIn(0, sections.lastIndex)

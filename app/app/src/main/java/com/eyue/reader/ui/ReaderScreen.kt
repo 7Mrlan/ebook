@@ -390,16 +390,20 @@ internal fun ReaderScreen(
     val progress = if (atScrollEnd || atPagedEnd) 1f else if (!raster) document?.scrollIndex?.progress(chapterIndex, characterOffset,
         currentPages.getOrNull(pageIndex)?.imageIndex?.takeIf { it >= 0 }) ?: book.progress
         else if (totalPages > 0) (globalPage.toFloat() / totalPages).coerceIn(0f, 1f) else book.progress
-    // 032 全书滚动条的三样东西共用一把比例尺：文本走 ReaderScrollIndex 的字符权重（与 progress、
-    // seekProgress 同一个坐标系，章节被换出后也不会变）；漫画/PDF 没有字符权重，退回按页数占比。
-    val scrollIndex = document?.scrollIndex
-    val scrollMarks: List<Float> = remember(directScroll, scrollIndex, book.chapters.size, chapterStarts, totalPages) {
-        when {
-            !directScroll -> emptyList()
-            scrollIndex != null -> book.chapters.indices.map { scrollIndex.progress(it, 0, null) }
-            totalPages > 0 -> chapterStarts.map { (it.toFloat() / totalPages).coerceIn(0f, 1f) }
-            else -> emptyList()
-        }
+    // 032 全书滚动条的三样东西（刻度、当前刻度、拖动气泡）必须和 AppScrollThumb 的拇指同源：
+    // 拇指的比例来自 LazyListState 的 item 下标（见 AppScrollThumb 的 lazyScrollThumbMetrics，
+    // firstVisibleItemIndex × 平均项高 /(总项高 − 视口)），所以刻度也走 item 下标 —— 滚动视图里
+    // 一个 item 就是一段正文块或一页图，pageCounts 的累加既是「各章起始 item 下标」（chapterStarts）
+    // 也是「全书 item 总数」（totalPages），chapterStarts / totalPages 就是各章刻度。
+    // 早先这里优先用 ReaderScrollIndex 的字符权重：那是 progress / seekProgress 的坐标系
+    // （文字多、图多的章权重完全不同），和拇指的条目坐标不同源，于是插图多的书刻度会偏离拇指、
+    // dragLabel 报的章名也和拇指所指对不上。百分比仍看底栏与气泡里的那行字。
+    // 残留（属 AppScrollThumb.kt，未动）：拇指位置是 (index·平均项高)/(总项高−视口)、并沿
+    // travel(= 轨道−拇指长) 走，刻度按 index/totalItems 且沿整条轨道画，两者仍差一个视口/拇指长
+    // 的余量；做到严格重合要在 AppScrollThumb 内部按同一几何换算。
+    val scrollMarks: List<Float> = remember(directScroll, chapterStarts, totalPages) {
+        if (!directScroll || totalPages <= 0) emptyList()
+        else chapterStarts.map { (it.toFloat() / totalPages).coerceIn(0f, 1f) }
     }
     // AppScrollThumb 拿 ε 在 marks 里找"当前项"来加粗，所以 activeMark 传当前章的刻度本身，
     // 而不是连续的字节进度 —— 连续进度对不上任何刻度，永远点不亮。百分比仍看右下角那行字。
@@ -1620,6 +1624,10 @@ internal fun ReaderScreen(
                         KubaiGlyphIcon(KubaiIcon.SKIP_FORWARD, modifier = Modifier.size(22.dp))
                     }
                     }
+                    // TODO(chrome 统一)：这里是旧版底栏 —— 5 个等权动作（目录 / 朗读 / 书签 / 界面设置 /
+                    // 阅读设置），朗读时下面还再叠一条 5 控件悬浮栏（reader_speech_bar）。EngineReaderChrome
+                    // 已收成「目录 / 朗读 / 书签 + 更多」，并把朗读的暂停·跟随·朗读设置·结束和两个设置
+                    // 入口都收进那个菜单。同一个 app 现在有两套底栏，等这套旧底栏一起改造时对齐，本轮不动。
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         ReaderToolbarAction("目录", KubaiIcon.LAYOUT_LIST) { openPanel(ReaderPanel.CONTENTS) }
                         ReaderToolbarAction("朗读", KubaiIcon.HEADPHONES, tint = if (speechSessionActive) Color(0xFFE35858) else null) {
