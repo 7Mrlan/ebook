@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.geometry.Offset
@@ -56,9 +55,9 @@ internal fun ReaderSettingSection(title: String, subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = appShape(16.dp)
+    // 分组只靠浅填充交代边界：面板/sheet 自己已有圆角底和描边，再套一圈边框就成了框套框。
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(shape)
         .background(readerSectionFill())
-        .border(1.dp, colors.outlineVariant.copy(alpha = .72f), shape)
         .padding(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
