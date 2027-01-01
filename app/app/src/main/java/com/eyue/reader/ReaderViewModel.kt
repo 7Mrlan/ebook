@@ -1134,7 +1134,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** 真正的文件与缓存删除：只在撤销窗口关闭后执行，调用方负责持有该书的云端锁。 */
-    private fun deleteLocalBookFiles(book: Book) {
+    private suspend fun deleteLocalBookFiles(book: Book) {
         CloudBackupService(getApplication()).discardPendingUpload(book.id)
         repository.removeBookFiles(book)
         removeReaderPageCaches(getApplication(), book.id)
