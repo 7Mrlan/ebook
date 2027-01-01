@@ -3,7 +3,6 @@ package com.eyue.reader.ui
 import android.graphics.Rect as AndroidRect
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.LaunchedEffect
@@ -17,7 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.platform.LocalDensity
@@ -48,16 +49,20 @@ internal fun readerAnnotationBubblePlacement(anchor: Rect, visibleBounds: IntRec
 }
 
 /**
- * Selection-sheet flavour of [ReaderAnnotationPopup]: dark capsule, a tail pointing at the text, and
- * an entrance value the caller can drive so the surface springs in instead of appearing.
+ * Selection-sheet flavour of [ReaderAnnotationPopup]: dark capsule with a tail pointing at the text.
+ *
+ * 这个 popup 自己不跑进场动画。唯一的调用方 ReaderSelectionSheet 已经忽略传下去的 enter 值，
+ * 改由它自己按 [MotionTokens.selectionIn] / [MotionTokens.selectionItem] 驱动整块胶囊与内部
+ * 按钮的级联——这里原先那条 `spring(0.62f, 900f)` 既与 selectionIn 重复，又没人读它的结果，
+ * 纯属每个选区都白跑一遍。
+ *
+ * [motion] 与 [content] 的 enter 形参因此暂时没有实际用途，保留只是为了不动
+ * ReaderSelectionSheet 里的调用点（本次改动不允许碰那个文件）；跟进时可以一并删掉，
+ * content 变成 `@Composable () -> Unit`。
  */
 @Composable
-internal fun ReaderSelectionPopup(anchor: Rect, motion: Boolean, onDismiss: () -> Unit,
+internal fun ReaderSelectionPopup(anchor: Rect, @Suppress("UNUSED_PARAMETER") motion: Boolean, onDismiss: () -> Unit,
     dismissOnClickOutside: Boolean, content: @Composable (enter: Float) -> Unit) {
-    val enter = remember(anchor) { Animatable(if (motion) 0f else 1f) }
-    LaunchedEffect(anchor) {
-        if (motion) enter.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 900f))
-    }
     val density = LocalDensity.current
     val view = LocalView.current
     val window = LocalWindowInfo.current.containerSize
@@ -138,7 +143,8 @@ internal fun ReaderSelectionPopup(anchor: Rect, motion: Boolean, onDismiss: () -
                 color = ReaderSheetSurfaceToken, contentColor = Color(0xFFF2F3F5),
                 shape = RoundedCornerShape(18.dp), shadowElevation = 20.dp, tonalElevation = 0.dp,
                 border = BorderStroke(1.dp, Color(0x1FFFFFFF))) {
-                content(enter.value)
+                // 已经到位：进场动画归调用方，这里不再有中间值可报。
+                content(1f)
             }
         }
     }
@@ -181,9 +187,41 @@ internal fun ReaderAnnotationPopup(anchor: Rect, onDismiss: () -> Unit, focusabl
     val aboveSpace = anchor.top.coerceIn(visibleTop.toFloat(), visibleBottom.toFloat()) - visibleTop
     val belowSpace = visibleBottom - anchor.bottom.coerceIn(visibleTop.toFloat(), visibleBottom.toFloat())
     val availableHeight = with(density) { (maxOf(aboveSpace, belowSpace).toInt() - tail).coerceAtLeast(1).toDp() }
-    Popup(popupPositionProvider = provider, onDismissRequest = onDismiss,
+    // A Popup is its own window and Compose gives it no entrance, so the bubble grows out of the
+    // anchor itself: [MotionTokens.popupIn] carries the scale and the 4dp slide, [MotionTokens.popupFade]
+    // lights the surface before it settles. 减弱动效 / 墨水屏下两者都退化为 snap，气泡直接到位。
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    // 进场只播一次，key 不能用 anchor：选区手柄拖动、正文重排都会让 Rect 微动，key 一变就重建
+    // Animatable，气泡会跟着一次次重播进场、闪一下。无 key 的 remember / LaunchedEffect(Unit)
+    // 绑的是这次组合（每个调用点都由 if / let 包着，新选区一定换新组合），anchor 变化只走上面的
+    // placement / provider，位置更新、进场不重放。
+    val enter = remember { Animatable(if (motion) 0f else 1f) }
+    val fade = remember { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(Unit) { if (motion) enter.animateTo(1f, MotionTokens.popupIn) }
+    LaunchedEffect(Unit) { if (motion) fade.animateTo(1f, MotionTokens.popupFade) }
+    // The dismiss the popup owns (tap outside, back) fades out first so the bubble does not blink
+    // away; callers that clear their own state from a content button still snap, since that path
+    // never reaches this handler.
+    var closing by remember { mutableStateOf(false) }
+    val dismiss: () -> Unit = { if (motion) closing = true else onDismiss() }
+    LaunchedEffect(closing) {
+        if (closing) { fade.animateTo(0f, MotionTokens.popupOut); onDismiss() }
+    }
+    Popup(popupPositionProvider = provider, onDismissRequest = dismiss,
         properties = PopupProperties(focusable = focusable, dismissOnClickOutside = true)) {
-        Box(Modifier.widthIn(max = minOf(360.dp, availableWidth)).testTag("reader_annotation_bubble")) {
+        Box(Modifier.widthIn(max = minOf(360.dp, availableWidth)).graphicsLayer {
+                // 原点落在尾巴指向的那一侧：缩放与位移都从锚点长出来，而不是整块浮起。
+                val pivotX = if (size.width > 0f) (placement.tailX / size.width).coerceIn(0f, 1f) else .5f
+                transformOrigin = TransformOrigin(pivotX, if (placement.above) 1f else 0f)
+                val progress = enter.value
+                val scale = MotionTokens.PopupEnterScale + (1f - MotionTokens.PopupEnterScale) * progress
+                scaleX = scale
+                scaleY = scale
+                // 气泡在锚点上方时先向下贴 4dp 再落位，在下方时先向上抬，方向始终朝着锚点。
+                val shift = MotionTokens.PopupEnterOffsetDp.dp.toPx() * (1f - progress)
+                translationY = if (placement.above) shift else -shift
+                alpha = fade.value
+            }.testTag("reader_annotation_bubble")) {
             // The tail follows the measured body; it must not expand a short menu to the maximum width.
             Canvas(Modifier.matchParentSize()) {
             val middle = placement.tailX.coerceIn(0f, size.width)

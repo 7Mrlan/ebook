@@ -32,11 +32,22 @@
 
 - **只用 transform 与 alpha**：位移/缩放走 `graphicsLayer`，禁止动画 width/height/top/margin/layout。
 - **交叉淡化**：旧内容在进度前 25–35% 淡出，新内容在 45–55% 后淡入，重叠在约 20% 窗口内完成；圆角随展开进程一起变化。
-- **曲线**：展开/收起统一 `EaseOutExpo`（`cubic-bezier(.32,.72,0,1)`，快起慢收）；同屏内部位移（重排、胶囊前缘）用 `EaseInOut`。
+- **曲线**：展开/收起统一 `EaseOutExpo`（`cubic-bezier(.32,.72,0,1)`，快起慢收）；同屏内部位移（重排、胶囊前缘）用 `EaseInOut`。浮在内容之上的小浮层（居中对话框/弹层、气泡、选区工具条）例外，允许走 027 的进场弹簧，见 3.1。
 - **时长基线（手机）**：全屏展开/收起 450–700ms（开书、全屏面板）；菜单与抽屉 350–500ms；胶囊 400–450ms。统一落在 `MotionTokens`。桌面端按 2/3 缩短，本应用当前只有手机端，不拆表。
 - **级联**：面板内条目在展开到达大半后以 20–50ms（默认 25ms）间隔依次进入。
 - **中断**：动画可被手势随时打断（`Animatable` + `snapTo`/新目标覆盖，不用不能取消的协程裸跑）；过渡期间不锁输入，任何时刻可交互。
 - 动画结束且幕布处于稳态时，不得有残留合成层或长时间占用的 Bitmap（沿用 `AppThemeMotion` 的取消与帧回收纪律）。
+
+### 3.1 弹性入场（kubai-design-tips 第 027 期）
+
+上面「展开/收起统一 `EaseOutExpo`」约束的是面板、抽屉、页面这类大面积展开与收起。浮在内容之上、从触发点或锚点弹出的小浮层例外：它们允许走 027 的进场弹簧与短 tween，数值同样一律取自 `MotionTokens`，组件不得自写时长或 `CubicBezierEasing`。归口如下：
+
+- **居中对话框 / 弹层**（`ReaderPanels` 的对话框、`ReaderFullscreenContents` 一类）：从 `OverlayEnterScale`（0.94）+ `OverlayEnterOffsetDp`（8dp）起步，位移与缩放走 `overlayIn`（弹簧，阻尼比 0.68，约 5% 过冲、约 180ms 落位），透明度先用 `overlayFade`（80ms）走完——元素先「全亮」再落位。
+- **气泡 / tooltip**（锚点弹出）：从 `PopupEnterScale`（0.97）+ 朝锚点 `PopupEnterOffsetDp`（4dp）起步，`popupIn`（140ms、`EaseOutQuint`、无回弹），透明度 `popupFade`（100ms）。
+- **选区工具条 / 选区胶囊**（`ReaderSelectionSheet`）：整体进场 `selectionIn`、内层按钮 `selectionItem`、级联间隔 `SelectionStaggerMs`（26ms）；三处原为手写 spring 与 `delay(index * 26L)`，现已收编为 token。
+- **退场一律更快且不回弹**：对话框 / 气泡 / 选区工具条共用 `DismissMs`（140ms）配 `EaseIn`，即 `overlayOut`、`popupOut`、`selectionOut`；面板与页面内容的替换按 027 2j 用 `panelSwapIn`（240ms）+ `panelSwapOut`（120ms）。
+- **独立窗口必须自己补进场**：`Dialog` / `Popup` 没有内置进场动画，首帧的 transform 与 alpha 由组件自己做（位移/缩放只走 `graphicsLayer`）；`ReaderPanelSurfaces` 已有的 520ms 全局淡入属大面积面板，仍按 `expandFull` 处理。
+- **减弱动效 / 墨水屏**：上述进场一律退化为只留 `ReducedMotionFadeMs` 的透明度，不缩放、不位移、不级联。
 
 ## 4. 手机端专项
 

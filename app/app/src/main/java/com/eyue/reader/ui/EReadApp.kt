@@ -12,7 +12,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -172,12 +171,33 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
         fun importBackground() { selectedBackgroundMode = vm.mode; backgroundImage.launch(arrayOf("image/*")) }
         val snack = remember { SnackbarHostState() }
+        // 本地移除的提示带「撤销」动作：撤销窗口由 vm 自己计时（RemovalUndoWindowMs），
+        // 这里只负责在还能撤销时把动作挂上去，点下去调 vm.undoRemoval()。
+        // 撤销条和普通提示是两条互不打断的通道：
+        //   · 普通提示以 vm.message 作 key，其余各处 `vm.message = …` 照旧，新提示随时顶掉上一条；
+        //   · 撤销条只以 removalUndoToken 作 key——窗口期内别处写 vm.message 不会再取消这条协程，
+        //     撤掉用户唯一能点的那颗「撤销」。普通提示通道把这句文案放行给这里，也不会重复弹一遍。
+        // 开窗时 vm 先写 message、再自增 token，所以 token 一变就读得到本窗口的文案；抄进本地
+        // state 之后，message 再被改写也不影响手上这一条。
+        var undoNotice by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(vm.removalUndoToken) {
+            if (vm.removalUndoToken == 0) return@LaunchedEffect
+            val notice = vm.message?.takeIf { vm.undoesRemoval(it) } ?: return@LaunchedEffect
+            undoNotice = notice
+            // 这句文案归撤销通道独占：从 message 上摘掉，普通提示通道就不会再弹一遍同样的字。
+            if (vm.message == notice) vm.message = null
+            val result = snack.showSnackbar(notice, actionLabel = "撤销", duration = SnackbarDuration.Long)
+            // 点下去时窗口已经关了（超时、或被下一次移除顶掉）：文件已经删掉，得给个交代。
+            if (result == SnackbarResult.ActionPerformed && !vm.undoRemoval()) vm.message = "已超过可撤销时间"
+            if (undoNotice == notice) undoNotice = null
+        }
         LaunchedEffect(vm.message) {
-            vm.message?.let { message ->
-                if (vm.activeBookId != null) withTimeoutOrNull(1000) { snack.showSnackbar(message) }
-                else snack.showSnackbar(message)
-                if (vm.message == message) vm.message = null
-            }
+            val message = vm.message ?: return@LaunchedEffect
+            // 撤销文案由 removalUndoToken 那条通道负责，这里放行：不显示，也不清空。
+            if (vm.undoesRemoval(message)) return@LaunchedEffect
+            if (vm.activeBookId != null) withTimeoutOrNull(1000) { snack.showSnackbar(message) }
+            else snack.showSnackbar(message)
+            if (vm.message == message) vm.message = null
         }
         val book = vm.activeReaderBook
         // 开书交接：点击后书架立即让位给阅读页，阅读页在内容真正画出来之前显示加载动画。
@@ -309,27 +329,56 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         // 它的高度变化发生在下一页 alpha=0 的那一帧，用户看不到；
                         // 不再给高度做动画（布局动画本身就容易读成"抖"）。
                         val tabMotion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
-                        if (tab != 2) ModeTabs(vm.mode, { vm.mode = it },
+                        // 底部 tab 切换仍不交叉淡化：交叉淡化要求旧页面在过渡期间继续活着，会破坏
+                        // "隐藏页不持有弹窗/副作用"的不变量。改成两段式：旧页按 panelSwapOut 淡出 →
+                        // 换页 → 新页按 panelSwapIn 淡入，并沿切换方向位移 8dp 落位（tab 索引变大
+                        // 从右侧进、变小从左侧进），任意时刻只有一页在组合。
+                        // shownTab 只比选中的 tab 慢一次退场，顶栏与页面 key 都跟着它走，这样
+                        // 设置页那一行的高度变化依旧发生在 alpha=0 的那一帧。
+                        var shownTab by remember { mutableStateOf(tab) }
+                        // 1 = 到位，0 = 过渡端点；退场与入场共用它，规格分别是 panelSwapOut / panelSwapIn。
+                        val tabProgress = remember { Animatable(1f) }
+                        // 当前半程的位移方向（-1 向左 / +1 向右），静止时为 0 不再位移。
+                        var tabShift by remember { mutableStateOf(0f) }
+                        LaunchedEffect(tab) {
+                            // 退场途中被点回原 tab（0→1→0、1→2→1）：此刻 tab == shownTab，下面是提前
+                            // return，但动画已经停在半路（alpha < 1、还带着位移），不自己收回来页面就
+                            // 永久停在半透明+偏移上。所以这里先把进度走回 1，位移随进度归零。
+                            if (tab == shownTab) {
+                                if (tabProgress.value != 1f) {
+                                    // 位移方向保持退场那一侧，进度回到 1 时（1 - progress）= 0，位移自然归零。
+                                    if (tabMotion) tabProgress.animateTo(1f, MotionTokens.panelSwapIn)
+                                    else tabProgress.snapTo(1f)
+                                }
+                                tabShift = 0f
+                                return@LaunchedEffect
+                            }
+                            if (!tabMotion) {
+                                shownTab = tab
+                                tabShift = 0f
+                                tabProgress.snapTo(1f)
+                                return@LaunchedEffect
+                            }
+                            val direction = if (tab > shownTab) 1f else -1f
+                            // 旧页朝来向的反侧退场，然后新页从来向那一侧落位。
+                            tabShift = -direction
+                            tabProgress.animateTo(0f, MotionTokens.panelSwapOut)
+                            shownTab = tab
+                            tabShift = direction
+                            tabProgress.snapTo(0f)
+                            tabProgress.animateTo(1f, MotionTokens.panelSwapIn)
+                            tabShift = 0f
+                        }
+                        if (shownTab != 2) ModeTabs(vm.mode, { vm.mode = it },
                             { showNotes = true }, { showImport = true },
                             importEnabled = !vm.loading, nightMode = dark, onToggleNight = toggleNight)
-                        // 底部 tab 切换：只有新页面单向淡入 + 轻微上移，不交叉淡化。
-                        // 交叉淡化要求旧页面在过渡期间仍被组合，会破坏"隐藏页不持有弹窗/副作用"的
-                        // 不变量；单向淡入同样给出方向感，又不需要两页同时存活。
-                        // 关键：淡入值必须随 tab 重建并直接从 0 起步。早先用 remember 保留一个
-                        // 恒为 1 的 Animatable、在 LaunchedEffect 里再 snapTo(0)，切换那一帧
-                        // 新页面已经满不透明地画出来了，下一帧才压暗——看起来就是闪一下。
-                        val tabEnter = remember(tab) { Animatable(if (tabMotion) 0f else 1f) }
-                        LaunchedEffect(tabEnter) {
-                            if (tabEnter.value < 1f) tabEnter.animateTo(1f,
-                                tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseOutExpo))
-                        }
-                        val tabRisePx = with(LocalDensity.current) { 8.dp.toPx() }
+                        val tabShiftPx = with(LocalDensity.current) { 8.dp.toPx() }
                         // Descendant graphics layers (covers, press feedback, overscroll) may
                         // draw outside lazy-list bounds; this viewport owns the chrome boundary.
                         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("main_page_viewport")
                             .graphicsLayer {
-                                alpha = tabEnter.value
-                                translationY = tabRisePx * (1f - tabEnter.value)
+                                alpha = tabProgress.value
+                                translationX = tabShift * tabShiftPx * (1f - tabProgress.value)
                             }) {
                         if (vm.loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Olive) }
@@ -339,10 +388,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                             // tab 0（阅读首页）与 tab 1（书架）的外层 key 都不含模式：模式切换的动画
                             // 由各自的 Crossfade 负责。若外层 key 含模式，SaveableStateProvider 会重建
                             // 整个子树，Crossfade 首帧 target==current 永不播放（详见书架分支内注释）。
-                            val tabKey = if (tab == 2) "settings" else if (tab == 1) "library" else "home"
+                            val tabKey = if (shownTab == 2) "settings" else if (shownTab == 1) "library" else "home"
                             tabStates.SaveableStateProvider(tabKey) {
                                 CompositionLocalProvider(LocalBookCoverCache provides coverCache) {
-                                    when (tab) {
+                                    when (shownTab) {
                                         0 -> Crossfade(targetState = vm.mode,
                                             animationSpec = reducedOr(MotionTokens.pill, LocalAppMotionEnabled.current && !LocalAppEinkMode.current),
                                             label = "home_mode_crossfade") { modeIt ->

@@ -2,6 +2,7 @@ package com.eyue.reader.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,23 +30,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.*
@@ -114,19 +117,25 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
         SettingsHeader(page, onBack = ::back)
         // Each destination owns its scroll anchor. Reusing the home offset can hide
         // the first actions on a shorter child page after adding appearance choices.
-        val pageTransition = if (motion) {
+        // 子页进场是「同一处内容换了一页」，不是整页被推走：时长与曲线取 panelSwapInOffset /
+        // panelSwapOutOffset（027 第 2j 节），不再按屏宽算百分比——大屏上 width/10 有几十 dp，
+        // 读起来像抽屉侧滑。位移量借用 OverlayEnterOffsetDp 那个 8dp：它原本描述居中弹层起点
+        // 下移 8dp，这里只取同一数值当水平微移量，与弹层进场无关。
+        // 减弱动效 / 墨水屏下这一段退化为 snap：不位移、不淡入，直接换页。
+        val pageSwap = if (motion) {
             val forward = direction >= 0
-            val slideSpec = tween<IntOffset>(MotionTokens.SheetMs, easing = MotionTokens.EaseOutExpo)
-            val enter = slideInHorizontally(slideSpec) { width ->
-                (width / 10) * if (forward) 1 else -1
-            } + fadeIn(tween(220, easing = MotionTokens.EaseOutExpo))
-            val exit = slideOutHorizontally(slideSpec) { width ->
-                (width / 14) * if (forward) -1 else 1
-            } + fadeOut(tween(150))
-            enter togetherWith exit
-        } else fadeIn(snap()) togetherWith fadeOut(snap())
-        // 页面内容自己占满可用高度；AnimatedContent 的尺寸变化不做动画，
-        // 只让位移与透明度承担过渡，避免每帧重排整个设置页。
+            val offset = with(LocalDensity.current) { MotionTokens.OverlayEnterOffsetDp.dp.roundToPx() }
+            val enter = slideInHorizontally(MotionTokens.panelSwapInOffset) { _ -> if (forward) offset else -offset } +
+                fadeIn(MotionTokens.panelSwapIn)
+            val exit = slideOutHorizontally(MotionTokens.panelSwapOutOffset) { _ -> if (forward) -offset else offset } +
+                fadeOut(MotionTokens.panelSwapOut)
+            ContentTransform(enter, exit, 0f, null)
+        } else ContentTransform(fadeIn(snap()), fadeOut(snap()), 0f, null)
+        // 页面内容自己占满可用高度；togetherWith 默认带 SizeTransform，会把两页的高度差也做成
+        // 动画、每帧重排整个设置页。这里只让位移与透明度承担过渡，所以两个分支都直接构造
+        // ContentTransform 并把 sizeTransform 传 null（1.12 起 sizeTransform 属性是 internal，
+        // 不能再 apply { sizeTransform = null }）。
+        val pageTransition = pageSwap
         AnimatedContent(targetState = page, modifier = Modifier.weight(1f).fillMaxWidth(),
             transitionSpec = { pageTransition }, label = "settings_page") { target ->
             pageStates.SaveableStateProvider(target?.name ?: "settings_home") {
@@ -143,7 +152,7 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
                                 fallbackEnabled = state.aiSpeechFallback, onFallbackEnabled = onAiSpeechFallback) }
                             SettingsCard {
                                 SettingsLink(KubaiIcon.USERS, "通用角色", "${state.commonVoiceRoles.size} 个角色",
-                                    "settings_common_voice_roles", onCommonVoiceRoles)
+                                    "settings_common_voice_roles", onClick = onCommonVoiceRoles)
                             }
                             SettingsCard {
                                 Text("各书角色音色", Modifier.padding(start = 16.dp, top = 14.dp, bottom = 2.dp),
@@ -152,7 +161,7 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
                                 books.forEachIndexed { index, book ->
                                     if (index > 0) SettingsSeparator()
                                     SettingsLink(KubaiIcon.USERS, book.title, "${book.voiceRoles.size} 个角色",
-                                        "settings_book_roles_${book.id}", { onBookVoiceRoles(book.id) })
+                                        "settings_book_roles_${book.id}", onClick = { onBookVoiceRoles(book.id) })
                                 }
                                 if (books.isEmpty()) Text("暂无角色信息", Modifier.padding(16.dp),
                                     fontSize = 12.sp, color = Muted)
@@ -174,7 +183,7 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
                                     cleanupUsage == null -> "统计中…"
                                     cleanupUsage!!.isFailure -> "统计失败"
                                     else -> android.text.format.Formatter.formatShortFileSize(context, cleanupUsage!!.getOrThrow().bytes(kind))
-                                }, cleanupTag(kind), { cleanup = kind })
+                                }, cleanupTag(kind), onClick = { cleanup = kind })
                             }
                         }
                         SettingsPage.ABOUT -> {
@@ -266,26 +275,32 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
         SettingsSeparator()
         SettingsLink(KubaiIcon.HEADPHONES, "朗读引擎",
             if (state.speechEngine == SpeechEngine.AI) "AI 语音" else "系统语音",
-            "settings_speech", { open(SettingsPage.SPEECH) })
+            "settings_speech", onClick = { open(SettingsPage.SPEECH) })
     }
     SettingsSectionLabel("数据")
     SettingsCard {
         SettingsLink(KubaiIcon.CLOUD, "WebDAV 备份与还原",
-            if (cloudConfigured) "已连接" else "未配置", "settings_cloud", { open(SettingsPage.CLOUD) })
+            if (cloudConfigured) "已连接" else "未配置", "settings_cloud", onClick = { open(SettingsPage.CLOUD) })
         SettingsSeparator()
-        SettingsLink(KubaiIcon.ERASER, "清理缓存", "", "settings_cache", { open(SettingsPage.CACHE) })
+        SettingsLink(KubaiIcon.ERASER, "清理缓存", "", "settings_cache", onClick = { open(SettingsPage.CACHE) })
     }
     SettingsSectionLabel("其他")
     SettingsCard {
-        SettingsLink(KubaiIcon.MESSAGE, "问题反馈", "", "settings_feedback", { open(SettingsPage.FEEDBACK) })
+        SettingsLink(KubaiIcon.MESSAGE, "问题反馈", "", "settings_feedback", onClick = { open(SettingsPage.FEEDBACK) })
         SettingsSeparator()
-        SettingsLink(KubaiIcon.INFO, "关于", "", "settings_about", { open(SettingsPage.ABOUT) })
+        SettingsLink(KubaiIcon.INFO, "关于", "", "settings_about", onClick = { open(SettingsPage.ABOUT) })
     }
 }
 
 @Composable private fun SettingsPageContent(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    val scrollState = rememberScrollState()
+    // 滚动条改成叠在内容右缘的拇指（032）：不占布局宽度，
+    // 内容自己那 16dp 的右内边距正好让出拇指的命中区。
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        AppScrollThumb(state = scrollState, modifier = Modifier.align(Alignment.CenterEnd))
+    }
 }
 
 @Composable private fun SettingsSectionLabel(text: String) {
@@ -336,19 +351,29 @@ private enum class SettingsPage(val title: String, val subtitle: String) {
     }
 }
 
-@Composable private fun SettingsLink(icon: KubaiIcon, title: String, value: String, tag: String, onClick: () -> Unit) {
+/** 禁用行的整体透明度：沿用 Material 的 38%，整行同一种降权，不按元素分别调色。 */
+private const val SettingsDisabledAlpha = .38f
+
+@Composable private fun SettingsLink(icon: KubaiIcon, title: String, value: String, tag: String,
+    enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     // 整行共用一个 interaction：点在行内任何位置，图标都会在抬手后做自己的动作。
     val interaction = remember { MutableInteractionSource() }
     Row(Modifier.fillMaxWidth()
-        .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
-        .testTag(tag).padding(horizontal = 16.dp, vertical = 12.dp),
+        .clickable(enabled = enabled, interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
+        .testTag(tag)
+        // 禁用是整行的状态：图标、标题、行尾值、chevron 一起退到 38%（图标没了自己的色相），
+        // 并显式报 disabled 语义——只把标题变淡会读成「还能点」。
+        .alpha(if (enabled) 1f else SettingsDisabledAlpha)
+        .semantics { if (!enabled) disabled() }
+        .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         SettingTag(icon, interaction)
         Text(title, Modifier.weight(1f).padding(start = 12.dp), fontSize = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (value.isNotBlank()) Text(value, Modifier.widthIn(max = 110.dp).padding(start = 8.dp), color = Muted, fontSize = 12.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        RowChevron(Muted.copy(alpha = .8f), Modifier.padding(start = 8.dp))
+        // 需要行尾挂别的动作时用 trailing 顶掉 chevron，别把第二个按钮塞进行里。
+        if (trailing != null) trailing() else RowChevron(Muted.copy(alpha = .8f), Modifier.padding(start = 8.dp))
     }
 }
 
@@ -419,32 +444,70 @@ private fun cleanupTag(kind: LibraryCleanupKind) = "settings_clear_" + when (kin
     onAutoBackupMetered: (Boolean) -> Unit = {},
     onTestDraftConnection: (suspend (account: String, password: String, server: String) -> String)? = null) {
     var accountDialog by remember { mutableStateOf(false) }
+    var disconnectConfirm by remember { mutableStateOf(false) }
+    val moreButton: (@Composable () -> Unit)? = if (configured) {
+        { CloudAccountMore(enabled = !busy, onDisconnect = { disconnectConfirm = true }) }
+    } else null
+    // 033「Nothing is removed」：原按钮上的账号留在行尾；value 有宽度上限，长账号会截断。
+    val status = when {
+        !configured -> "未配置"
+        account.isBlank() -> "已连接"
+        else -> "已连接 · $account"
+    }
     SettingsCard {
-        Column(Modifier.fillMaxWidth().padding(16.dp).testTag("cloud_settings"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            OutlinedButton(onClick = { accountDialog = true }, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().testTag("cloud_open_account")) {
-                Text(if (configured) "网盘配置 · $account" else "网盘配置", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (busy) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(17.dp), color = Olive, strokeWidth = 2.dp)
-                Text(taskLabel, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                fraction?.let { Text("${(it.coerceIn(0f, 1f) * 100).toInt()}%", fontSize = 12.sp) }
-            }
-            CloudPreferenceToggle("自动备份", "仅更新已手动上传的书籍及其记录", autoBackup, configured && !busy,
-                "cloud_auto_backup", onAutoBackup)
-            CloudPreferenceToggle("允许计费网络自动备份", "可能使用移动数据", autoBackupMetered, configured && !busy,
-                "cloud_auto_backup_metered", onAutoBackupMetered)
-            HorizontalDivider(color = Line)
-            Button(onClick = onRestore, enabled = configured && !busy, modifier = Modifier.fillMaxWidth().testTag("cloud_restore_info")) {
-                Text("手动还原书籍信息")
-            }
-            Text("先还原书架、分组及阅读记录，再点击书籍云图标下载正文。", style = MaterialTheme.typography.bodySmall, color = Muted)
-            if (configured) TextButton(onClick = onDisconnect, enabled = !busy, modifier = Modifier.align(Alignment.End).testTag("cloud_disconnect")) {
-                Text("解绑此账号")
+        Column(Modifier.fillMaxWidth().testTag("cloud_settings")) {
+            // 033：网盘配置降成一行导航，连接状态写在行尾——它不再是和还原并排的同级大按钮。
+            // 解绑是不可撤销的破坏性动作，收进这一行的更多菜单里，且仍然先确认。
+            SettingsLink(KubaiIcon.CLOUD, "网盘配置", status,
+                "cloud_open_account", enabled = !busy, trailing = moreButton) { accountDialog = true }
+            SettingsSeparator()
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (busy) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(17.dp), color = Olive, strokeWidth = 2.dp)
+                    Text(taskLabel, fontSize = 12.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                    fraction?.let { Text("${(it.coerceIn(0f, 1f) * 100).toInt()}%", fontSize = 12.sp) }
+                }
+                CloudPreferenceToggle("自动备份", "仅更新已手动上传的书籍及其记录", autoBackup, configured && !busy,
+                    "cloud_auto_backup", onAutoBackup)
+                CloudPreferenceToggle("允许计费网络自动备份", "可能使用移动数据", autoBackupMetered, configured && !busy,
+                    "cloud_auto_backup_metered", onAutoBackupMetered)
+                HorizontalDivider(color = Line)
+                // 说明先于按钮：读清楚会发生什么，再按下整张卡唯一的主操作。
+                Text("先还原书架、分组及阅读记录，再点击书籍云图标下载正文。", style = MaterialTheme.typography.bodySmall, color = Muted)
+                Button(onClick = onRestore, enabled = configured && !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("cloud_restore_info")) {
+                    Text("手动还原书籍信息")
+                }
             }
         }
     }
+    if (disconnectConfirm) AlertDialog(onDismissRequest = { disconnectConfirm = false },
+        modifier = Modifier.testTag("cloud_disconnect_dialog"),
+        title = { Text("解绑此账号？") },
+        text = { Text("本机将清除网盘账号与密码，并关闭自动备份；云端已有的备份保留。") },
+        confirmButton = {
+            TextButton(onClick = { disconnectConfirm = false; onDisconnect() },
+                modifier = Modifier.testTag("cloud_disconnect_confirm")) { Text("解绑", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { disconnectConfirm = false }) { Text("取消") } })
     if (accountDialog) CloudAccountDialog(account, serverUrl, configured, busy, onSave, onTestDraftConnection, onTest) { accountDialog = false }
+}
+
+/** 账号行尾的更多菜单：一行里只放一个低频破坏性动作，免得解绑和还原抢同一层；忙碌时禁用。 */
+@Composable private fun CloudAccountMore(enabled: Boolean, onDisconnect: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Box(Modifier.size(36.dp).clip(appShape(10.dp)).clickable(enabled = enabled, onClick = { expanded = true })
+            .testTag("cloud_account_more").semantics { contentDescription = "账号操作" },
+            contentAlignment = Alignment.Center) {
+            KubaiGlyphIcon(KubaiIcon.MORE, modifier = Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded, { expanded = false }) {
+            DropdownMenuItem(text = { Text("解绑此账号", color = MaterialTheme.colorScheme.error) },
+                onClick = { expanded = false; onDisconnect() },
+                modifier = Modifier.testTag("cloud_disconnect"))
+        }
+    }
 }
 
 @Composable private fun CloudPreferenceToggle(title: String, detail: String, checked: Boolean, enabled: Boolean, tag: String,

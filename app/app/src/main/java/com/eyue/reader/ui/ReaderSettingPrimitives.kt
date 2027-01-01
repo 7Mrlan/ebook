@@ -2,9 +2,7 @@ package com.eyue.reader.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.geometry.Offset
@@ -39,12 +37,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-/** The surface a settings group sits on. Shared so scrolled edges can fade into the same colour. */
+/**
+ * The surface a settings group sits on. Shared so scrolled edges can fade into the same colour.
+ *
+ * 分组不再画边框，边界全靠这块填充交代，三套配色各有盲区，所以分开取值（规范 033 §7 要求浅色与深色都读得清）：
+ * - 浅色：面板底是纯白，原来的 background(纸白).72 铺上去几乎看不出边界；改用实色浅蓝灰。
+ * - 深色：surfaceContainerHigh 半透铺在深色纸面上，正好是有层次的一层深蓝灰。
+ * - 墨水屏：background/surface 与纸面同为纯白（深色为纯黑），只能用实灰面才分得出组。
+ */
 @Composable
 internal fun readerSectionFill(): Color {
     val colors = MaterialTheme.colorScheme
-    return if (LocalAppDarkTheme.current) colors.surfaceContainerHigh.copy(alpha = .62f)
-    else colors.background.copy(alpha = .72f)
+    return when {
+        LocalAppEinkMode.current -> colors.surfaceVariant
+        LocalAppDarkTheme.current -> colors.surfaceContainerHigh.copy(alpha = .62f)
+        else -> colors.surfaceContainerHigh
+    }
 }
 
 /**
@@ -56,9 +64,9 @@ internal fun ReaderSettingSection(title: String, subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = appShape(16.dp)
+    // 分组只靠浅填充交代边界：面板/sheet 自己已有圆角底和描边，再套一圈边框就成了框套框。
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(shape)
         .background(readerSectionFill())
-        .border(1.dp, colors.outlineVariant.copy(alpha = .72f), shape)
         .padding(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,22 +96,51 @@ internal fun BoxScope.EngineReaderChrome(
                     }, modifier = Modifier.weight(1f).height(52.dp).testTag("reader_engine_progress"))
                     ReaderGlyphButton(KubaiIcon.SKIP_FORWARD, "下一章或页", onNextChapter)
                 }
-                if (activeSpeech) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        ReaderGlyphButton(if (playing) KubaiIcon.PAUSE else KubaiIcon.PLAY,
-                            if (playing) "暂停朗读" else "继续朗读", onPauseSpeech)
-                        FilterChip(settings.ttsFollowPage, { onSettings(settings.copy(ttsFollowPage = !settings.ttsFollowPage)) }, { Text("跟随朗读") })
-                        ReaderGlyphButton(KubaiIcon.SLIDERS, "朗读设置", onSpeechSettings)
-                        ReaderGlyphButton(KubaiIcon.CLOSE, "结束朗读", onStopSpeech)
-                    }
-                }
+                // 三个常用动作 + 一枚更多：界面与阅读都打开设置面板，不该各占一格；
+                // 朗读时多出来的暂停/跟随/设置/结束也收进同一个菜单，底栏不再叠两排。
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     ReaderToolbarAction("目录", KubaiIcon.LAYOUT_LIST) { onPanel("contents") }
                     ReaderToolbarAction("朗读", KubaiIcon.HEADPHONES,
                         tint = if (activeSpeech) colors.primary else null, onClick = onSpeech)
                     ReaderToolbarAction("书签", KubaiIcon.BOOKMARK) { onPanel("annotations") }
-                    ReaderToolbarAction("界面设置", KubaiIcon.SLIDERS, "界面") { onPanel("interface") }
-                    ReaderToolbarAction("阅读设置", KubaiIcon.SETTINGS, "设置") { onPanel("preferences") }
+                    Box {
+                        var more by remember { mutableStateOf(false) }
+                        ReaderToolbarAction("更多操作", KubaiIcon.MORE, "更多") { more = true }
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                            if (activeSpeech) {
+                                DropdownMenuItem(text = { Text(if (playing) "暂停朗读" else "继续朗读") },
+                                    leadingIcon = { KubaiGlyphIcon(if (playing) KubaiIcon.PAUSE else KubaiIcon.PLAY,
+                                        modifier = Modifier.size(18.dp)) },
+                                    onClick = { more = false; onPauseSpeech() })
+                                // 这是一枚开关：语义给 toggleableState（读屏读"已开启/已关闭"），
+                                // 用 selected 会被读成"已选中"，像是组内单选项。
+                                DropdownMenuItem(text = { Text("跟随朗读") },
+                                    trailingIcon = {
+                                        if (settings.ttsFollowPage) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(18.dp))
+                                    },
+                                    modifier = Modifier.semantics {
+                                        toggleableState = ToggleableState(settings.ttsFollowPage)
+                                    },
+                                    onClick = {
+                                        more = false
+                                        onSettings(settings.copy(ttsFollowPage = !settings.ttsFollowPage))
+                                    })
+                                DropdownMenuItem(text = { Text("朗读设置") },
+                                    leadingIcon = { KubaiGlyphIcon(KubaiIcon.SLIDERS, modifier = Modifier.size(18.dp)) },
+                                    onClick = { more = false; onSpeechSettings() })
+                                DropdownMenuItem(text = { Text("结束朗读") },
+                                    leadingIcon = { KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(18.dp)) },
+                                    onClick = { more = false; onStopSpeech() })
+                                HorizontalDivider()
+                            }
+                            DropdownMenuItem(text = { Text("界面设置") },
+                                leadingIcon = { KubaiGlyphIcon(KubaiIcon.SLIDERS, modifier = Modifier.size(18.dp)) },
+                                onClick = { more = false; onPanel("interface") })
+                            DropdownMenuItem(text = { Text("阅读设置") },
+                                leadingIcon = { KubaiGlyphIcon(KubaiIcon.SETTINGS, modifier = Modifier.size(18.dp)) },
+                                onClick = { more = false; onPanel("preferences") })
+                        }
+                    }
                 }
             }
         }

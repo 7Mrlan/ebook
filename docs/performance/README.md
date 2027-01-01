@@ -1,5 +1,9 @@
 # 性能与交互修复台账
 
+## UI 质感专项：033 / 032 / 027 / 014 全 App 审查与修复
+
+2027-01-01 按用户授权实施：用 kubai-design-tips 四期做全 App 只读审查（4 分片 swarm）→ 18 条合并问题 → 修复（新增共享 `AppScrollThumb`、`DeleteEffect`（Blocks）、MotionTokens 弹性入场 token、删除即时生效 + 15s undo 等）→ 4 路评审修 blocker/major → 编译与 lint 通过，新增 9 个 AppScrollThumb JVM 单测通过；设备观感与帧时间未测，见[本轮记录](2027-01-01-design-tips-ui-pass.md)。
+
 ## 玻璃回归材质、图标统一与设置页重排
 
 2026-12-04 修复导航条圆角外悬空细线；删除计划外的 `AppSkin` 玻璃主题与着色滑块，玻璃回归为纸面上的材质（真实投影 + 上缘光 + 发丝边，浅色不再整块浅蓝）；全应用图标统一为 Kubai 双色并删除两套旧图标；设置页分区重排、子页加过渡；书内设置面板提高到 74%、加标题栏、滑杆改为整行轨道、外部原件并入滚动内容。构建与 lint 通过，正式包由 CI 构建；设备观感与帧时间未测，见[本轮记录](2026-12-04-glass-material-and-icons.md)。

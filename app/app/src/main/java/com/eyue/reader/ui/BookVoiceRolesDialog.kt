@@ -1,8 +1,9 @@
 package com.eyue.reader.ui
 
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.*
@@ -75,6 +76,8 @@ internal fun BookVoiceRolesDialog(book: Book, onSave: (List<BookVoiceRole>) -> U
             original?.aliases.orEmpty(), original?.id ?: "new-role-draft", enabled = enabled, kind = kind)
     }
     val configuration = LocalConfiguration.current
+    // 减弱动效 / 墨水屏下退化 snap，规格只在门控为真时生效（同书架与外观配置列表）。
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     val dialogWidth = (configuration.screenWidthDp.dp - 32.dp).coerceIn(1.dp, 560.dp)
     val dialogHeight = (configuration.screenHeightDp.dp - 48.dp).coerceIn(1.dp, 620.dp)
     Dialog(onDismissRequest = { if (!saving) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -84,75 +87,110 @@ internal fun BookVoiceRolesDialog(book: Book, onSave: (List<BookVoiceRole>) -> U
             Text(if (assigning) "选择角色" else if (book.id == "__common_roles__") "通用角色" else "本书角色音色",
                 style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(16.dp))
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+            // 角色列表改用 LazyColumn：删除单个角色后该行淡出，下方行从旧位置滑上新位置。
+            // 其余内容各自成项，滚动行为与原来的 verticalScroll 一致。
+            LazyColumn(Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (saving) Text("正在保存角色音色…", modifier = Modifier.testTag("role_saving_status"))
+                if (saving) item { Text("正在保存角色音色…", modifier = Modifier.testTag("role_saving_status")) }
                 else {
-                Text(book.title, style = MaterialTheme.typography.titleSmall)
+                item { Text(book.title, style = MaterialTheme.typography.titleSmall) }
                 if (assigning) {
-                    OutlinedTextField(selection, { selection = it; error = null }, label = { Text("选中文字（可修改）") },
-                        maxLines = 5, modifier = Modifier.fillMaxWidth().height(112.dp).testTag("role_selected_text"))
-                    Box {
-                        OutlinedButton(onClick = { menu = true }, modifier = Modifier.testTag("role_target_picker")) {
-                            Text(book.voiceRoles.find { it.id == targetId }?.name ?: if (targetChosen) "新建角色" else "选择角色")
-                        }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text("新建角色") }, onClick = { targetId = null; targetChosen = true; menu = false },
-                                modifier = Modifier.testTag("role_target_new"))
-                            book.voiceRoles.forEach { role -> DropdownMenuItem(text = { Text(role.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                onClick = { targetId = role.id; targetChosen = true; menu = false },
-                                modifier = Modifier.testTag("role_target_${role.id}"), trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Switch(role.enabled, { value -> onSave(book.voiceRoles.map { if (it.id == role.id) it.copy(enabled = value) else it }) },
-                                        modifier = Modifier.testTag("role_target_enabled_${role.id}"))
-                                    IconButton(onClick = { menu = false; deleting = role },
-                                        modifier = Modifier.size(32.dp).testTag("role_target_delete_${role.id}")) {
-                                        KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(18.dp)
-                                            .semantics { contentDescription = "删除角色《${role.name}》" })
-                                    }
-                                    }
-                                }) }
+                    item {
+                        OutlinedTextField(selection, { selection = it; error = null }, label = { Text("选中文字（可修改）") },
+                            maxLines = 5, modifier = Modifier.fillMaxWidth().height(112.dp).testTag("role_selected_text"))
+                    }
+                    item {
+                        Box {
+                            OutlinedButton(onClick = { menu = true }, modifier = Modifier.testTag("role_target_picker")) {
+                                Text(book.voiceRoles.find { it.id == targetId }?.name ?: if (targetChosen) "新建角色" else "选择角色")
+                            }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("新建角色") }, onClick = { targetId = null; targetChosen = true; menu = false },
+                                    modifier = Modifier.testTag("role_target_new"))
+                                book.voiceRoles.forEach { role -> DropdownMenuItem(text = { Text(role.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    onClick = { targetId = role.id; targetChosen = true; menu = false },
+                                    modifier = Modifier.testTag("role_target_${role.id}"), trailingIcon = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Switch(role.enabled, { value -> onSave(book.voiceRoles.map { if (it.id == role.id) it.copy(enabled = value) else it }) },
+                                            modifier = Modifier.testTag("role_target_enabled_${role.id}"))
+                                        IconButton(onClick = { menu = false; deleting = role },
+                                            modifier = Modifier.size(32.dp).testTag("role_target_delete_${role.id}")) {
+                                            KubaiGlyphIcon(KubaiIcon.CLOSE, modifier = Modifier.size(18.dp)
+                                                .semantics { contentDescription = "删除角色《${role.name}》" })
+                                        }
+                                        }
+                                    }) }
+                            }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(RoleTextTarget.NAME to "角色名字", RoleTextTarget.DESCRIPTION to "角色描述", RoleTextTarget.SCENE to "角色场景").forEach { (value, label) ->
-                            FilterChip(target == value, onClick = { target = value; error = null }, label = { Text(label) },
-                                modifier = Modifier.weight(1f).testTag("role_assign_${value.name}"))
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(RoleTextTarget.NAME to "角色名字", RoleTextTarget.DESCRIPTION to "角色描述", RoleTextTarget.SCENE to "角色场景").forEach { (value, label) ->
+                                FilterChip(target == value, onClick = { target = value; error = null }, label = { Text(label) },
+                                    modifier = Modifier.weight(1f).testTag("role_assign_${value.name}"))
+                            }
                         }
                     }
-                    Text("名字自动加入名字正则；描述和场景可追加至已有角色，也可新建角色后在保存前命名。", style = MaterialTheme.typography.bodySmall)
+                    item {
+                        Text("名字自动加入名字正则；描述和场景可追加至已有角色，也可新建角色后在保存前命名。", style = MaterialTheme.typography.bodySmall)
+                    }
                 } else if (editing != null || creating) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("类别", Modifier.weight(1f))
-                        FilterChip(kind == VoiceRoleKind.CHARACTER, { kind = VoiceRoleKind.CHARACTER }, { Text("角色") },
-                            modifier = Modifier.testTag("role_kind_character"))
-                        FilterChip(kind == VoiceRoleKind.NARRATOR, { kind = VoiceRoleKind.NARRATOR }, { Text("旁白") },
-                            modifier = Modifier.testTag("role_kind_narrator"))
+                    item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("类别", Modifier.weight(1f))
+                            FilterChip(kind == VoiceRoleKind.CHARACTER, { kind = VoiceRoleKind.CHARACTER }, { Text("角色") },
+                                modifier = Modifier.testTag("role_kind_character"))
+                            FilterChip(kind == VoiceRoleKind.NARRATOR, { kind = VoiceRoleKind.NARRATOR }, { Text("旁白") },
+                                modifier = Modifier.testTag("role_kind_narrator"))
+                        }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("启用", Modifier.weight(1f))
-                        Switch(enabled, { enabled = it }, modifier = Modifier.testTag("role_edit_enabled"))
-                    }
-                    OutlinedTextField(name, { name = it }, label = { Text("名字（保存时必填）") }, modifier = Modifier.fillMaxWidth().testTag("role_name"))
-                    OutlinedTextField(pattern, { pattern = it }, label = { Text("名字正则（留空按名字匹配）") },
-                        maxLines = 3, modifier = Modifier.fillMaxWidth().testTag("role_regex"))
-                    OutlinedTextField(voice, { voice = it }, label = { Text("音色") },
-                        maxLines = 4, modifier = Modifier.fillMaxWidth().testTag("role_voice"))
-                    OutlinedTextField(description, { description = it }, label = { Text("角色描述") },
-                        maxLines = 5, modifier = Modifier.fillMaxWidth().testTag("role_description"))
-                    OutlinedTextField(scenes, { scenes = it }, label = { Text("角色场景") },
-                        maxLines = 5, modifier = Modifier.fillMaxWidth().testTag("role_scenes"))
-                    val countedPattern = runCatching { rolePatternWithName(name.trim(), pattern) }.getOrDefault(pattern)
-                    val count = listOf(name, countedPattern, voice, description, scenes).sumOf { it.codePointCount(0, it.length) }
-                    Text("$count / 3000 字", color = if (count > 3000) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("role_character_count"), style = MaterialTheme.typography.bodySmall)
-                    draft.exceptionOrNull()?.message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                } else {
-                    Text((if (book.id == "__common_roles__") "适用于全部小说；" else "仅保存至本书；") +
-                        "需在 AI 配置中开启角色提示词。每个角色五项信息合计最多 3000 字。",
-                        style = MaterialTheme.typography.bodySmall)
-                    book.voiceRoles.forEach { role ->
+                    item {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("启用", Modifier.weight(1f))
+                            Switch(enabled, { enabled = it }, modifier = Modifier.testTag("role_edit_enabled"))
+                        }
+                    }
+                    item {
+                        OutlinedTextField(name, { name = it }, label = { Text("名字（保存时必填）") }, modifier = Modifier.fillMaxWidth().testTag("role_name"))
+                    }
+                    item {
+                        OutlinedTextField(pattern, { pattern = it }, label = { Text("名字正则（留空按名字匹配）") },
+                            maxLines = 3, modifier = Modifier.fillMaxWidth().testTag("role_regex"))
+                    }
+                    item {
+                        OutlinedTextField(voice, { voice = it }, label = { Text("音色") },
+                            maxLines = 4, modifier = Modifier.fillMaxWidth().testTag("role_voice"))
+                    }
+                    item {
+                        OutlinedTextField(description, { description = it }, label = { Text("角色描述") },
+                            maxLines = 5, modifier = Modifier.fillMaxWidth().testTag("role_description"))
+                    }
+                    item {
+                        OutlinedTextField(scenes, { scenes = it }, label = { Text("角色场景") },
+                            maxLines = 5, modifier = Modifier.fillMaxWidth().testTag("role_scenes"))
+                    }
+                    item {
+                        val countedPattern = runCatching { rolePatternWithName(name.trim(), pattern) }.getOrDefault(pattern)
+                        val count = listOf(name, countedPattern, voice, description, scenes).sumOf { it.codePointCount(0, it.length) }
+                        Text("$count / 3000 字", color = if (count > 3000) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("role_character_count"), style = MaterialTheme.typography.bodySmall)
+                    }
+                    draft.exceptionOrNull()?.message?.let { message ->
+                        item { Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    }
+                } else {
+                    item {
+                        Text((if (book.id == "__common_roles__") "适用于全部小说；" else "仅保存至本书；") +
+                            "需在 AI 配置中开启角色提示词。每个角色五项信息合计最多 3000 字。",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    items(book.voiceRoles, key = { it.id }) { role ->
+                        // 确认删除后该行淡出，下方角色从旧位置滑上新位置。
+                        Row(Modifier.fillMaxWidth().animateItem(
+                            fadeInSpec = if (motion) MotionTokens.itemFade else snap(),
+                            fadeOutSpec = if (motion) MotionTokens.itemFade else snap(),
+                            placementSpec = if (motion) MotionTokens.reflow else snap()),
+                            verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(onClick = { editing = role }, modifier = Modifier.weight(1f).testTag("role_edit_${role.id}")) {
                                 Text(role.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(if (role.kind == VoiceRoleKind.NARRATOR) " · 旁白" else " · 角色",
@@ -168,7 +206,7 @@ internal fun BookVoiceRolesDialog(book: Book, onSave: (List<BookVoiceRole>) -> U
                         }
                     }
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("role_error")) }
+                error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("role_error")) } }
                 }
             }
             Spacer(Modifier.height(16.dp))
