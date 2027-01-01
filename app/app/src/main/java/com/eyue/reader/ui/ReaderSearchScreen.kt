@@ -231,13 +231,14 @@ internal fun ReaderSearchScreen(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(
         usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
     )) {
-        // Dialog 没有内置进场：搜索是全屏面板（spec c），做一次短淡入 + 轻微上移，
-        // 与目录全屏面板同一节奏；减弱动效下由 reducedOr 退化为 snap。
+        // Dialog 没有内置进场：搜索是全屏面板（spec c），做一次淡入 + 轻微上移。时长走全屏档
+        // MotionTokens.expandFull（与 ReaderFullscreenContents 同一个节奏，不是半屏 expandSheet），
+        // 减弱动效 / 墨水屏下由 reducedOr 退化为 snap；位移幅度取浮层统一 token，不再写死 10.dp。
         val enter = remember { Animatable(if (motion) 0f else 1f) }
         LaunchedEffect(Unit) {
-            if (motion) enter.animateTo(1f, MotionTokens.expandSheet)
+            enter.animateTo(1f, reducedOr(MotionTokens.expandFull, motion))
         }
-        val risePx = with(LocalDensity.current) { 10.dp.toPx() }
+        val risePx = with(LocalDensity.current) { MotionTokens.OverlayEnterOffsetDp.dp.toPx() }
         MaterialTheme(colorScheme = colorScheme) {
             Surface(modifier = Modifier.fillMaxSize()
                 .graphicsLayer { alpha = enter.value; translationY = risePx * (1f - enter.value) },

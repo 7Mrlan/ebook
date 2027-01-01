@@ -56,7 +56,11 @@ internal fun EngineImagePreview(session: ReaderSession, image: ReaderInteraction
     val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
     val enter = remember(image) { Animatable(if (motion) 0f else 1f) }
     val fade = remember(image) { Animatable(if (motion) 0f else 1f) }
-    LaunchedEffect(image) { if (motion) enter.animateTo(1f, MotionTokens.overlayIn) }
+    // 位图是 IO 协程 decode 出来的，Dialog 的首帧还没有它：缩放必须等位图就绪才开始，否则
+    // 0.78 → 1 的放大在图片出现之前就播完了，读者看到的只是一张 scale=1 的硬切。
+    val pictureReady = bitmap != null
+    LaunchedEffect(image, pictureReady) { if (motion && pictureReady) enter.animateTo(1f, MotionTokens.overlayIn) }
+    // 暗底不跟着等：它属于窗口本身，跟着首帧用 overlayFade 淡入，位图到了再放大落位。
     LaunchedEffect(image) { if (motion) fade.animateTo(1f, MotionTokens.overlayFade) }
     // Every close path (drag-to-dismiss, back, the close button) fades out on overlayOut first, so
     // the wind-up is not a hard cut; the caller's onClose then removes the Dialog.
