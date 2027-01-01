@@ -23,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
@@ -701,6 +702,21 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             directories.filterNot { directory -> revisionDirectoryIsReferenced(directory, retained) }
                 .forEach { it.deleteRecursively() }
         }
+        // 页面销毁时没人还能点「撤销」：撤销窗口视为关闭，未提交的文件删除在后台做完，
+        // 否则那些目录会永远留在 books/ 下没人认领。viewModelScope 已经取消，所以另起一个
+        // 与界面无关的 IO 作用域；进程被系统直接杀掉时这一步不会执行，那部分目录会残留
+        // 到用户清理应用数据为止（书目本身早已落盘移除，不会复活）。
+        pendingRemoval?.let { pending ->
+            pendingRemoval = null
+            pending.commit.cancel()
+            CoroutineScope(Dispatchers.IO).launch {
+                // 同上：先把移除落盘，再删文件；这里的 scope 与已取消的 viewModelScope 无关。
+                runCatching { persistNow() }
+                pending.books.forEach { removed ->
+                    runCatching { deleteLocalBookFiles(removed.book) }
+                }
+            }
+        }
         super.onCleared()
     }
 
@@ -950,43 +966,179 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             message = "所选书籍仍在处理中，请完成或取消后再批量删除"; return
         }
         if (removeCloud && selected.any { it.cloudEnabled || it.cloudOnly } && !cloudConfigured) { message = "请先配置 WebDAV 网盘"; return }
-        selected.forEach { removeBook(it, removeCloud && (it.cloudEnabled || it.cloudOnly)) }
+        // 需要连带云端删除的书逐本走云路径（无撤销，见 [removeBookWithCloud]）；其余本地书合成
+        // 一次移除，整批共用同一个撤销窗口。
+        val cloudTargets = if (removeCloud) selected.filter { it.cloudEnabled || it.cloudOnly } else emptyList()
+        val cloudIds = cloudTargets.map { it.id }.toSet()
+        val localTargets = selected.filterNot { it.id in cloudIds }
+        if (localTargets.isNotEmpty()) removeLocally(localTargets)
+        cloudTargets.forEach(::removeBookWithCloud)
     }
 
     fun removeBook(book: Book, removeCloud: Boolean) {
         if (hasBookDraft(book.id)) { message = "请先保存或放弃这本书的修改"; return }
         if (book.id in editingBookIds || book.id in cloudTransfers) { message = "请等待或取消这本书的当前操作后再移除"; return }
-        if (state.books.none { it.id == book.id }) return
+        // 以 state 里的当前副本为准：调用方持有的 Book 可能是旧快照，落盘和文件删除都按它走。
+        val current = state.books.find { it.id == book.id } ?: return
         cloudMetadataEpoch++
-        if (removeCloud) {
-            val allowMetered = meteredNetwork
-            cloudOperation(book.id, "移除《${book.title}》及云端备份", beforeLock = {
-                stopAiSpeechConversion(book.id)
-                stopCloudUploadSubmission(book.id)
-            }) { service ->
-                require(!meteredNetwork || allowMetered) { "网络已切换为计费网络，请重新确认" }
-                service.deleteBook(service.identity()?.let { cloudHistory.cloudBookId(it, book.id) } ?: book.id)
-                service.identity()?.let { account -> withContext(Dispatchers.IO) { cloudHistory.forget(account, book.id) } }
-                removeLocalBook(book)
-            }
-        } else {
-            cloudBookOperations = cloudBookOperations + (book.id to CloudTransferProgress("正在移除书籍"))
-            val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
-                try {
+        if (removeCloud) removeBookWithCloud(current) else removeLocally(listOf(current))
+    }
+
+    /**
+     * 连同云端备份一起移除。远端删除不可回滚，所以这条路径不给撤销，本地文件也照旧立即删除
+     * （[removeLocalBook] 不进撤销窗口）。
+     */
+    private fun removeBookWithCloud(book: Book) {
+        val allowMetered = meteredNetwork
+        cloudOperation(book.id, "移除《${book.title}》及云端备份", beforeLock = {
+            stopAiSpeechConversion(book.id)
+            stopCloudUploadSubmission(book.id)
+        }) { service ->
+            require(!meteredNetwork || allowMetered) { "网络已切换为计费网络，请重新确认" }
+            service.deleteBook(service.identity()?.let { cloudHistory.cloudBookId(it, book.id) } ?: book.id)
+            service.identity()?.let { account -> withContext(Dispatchers.IO) { cloudHistory.forget(account, book.id) } }
+            removeLocalBook(book)
+        }
+    }
+
+    /**
+     * 本地移除的撤销快照。书与标注已经从 state 摘掉并落盘，真正的文件删除推迟到提交点：
+     * 撤销窗口超时、下一次本地移除（单级撤销，先把上一份提交掉），以及 ViewModel 销毁
+     * （[onCleared]）。云删除不进这个窗口。
+     */
+    private class PendingRemoval(val token: Int, val books: List<RemovedBook>,
+        val annotations: List<Annotation>, val notice: String, val commit: Job)
+
+    /** 记录被摘掉的每本书原来在 state.books 里的下标，撤销时按原位置放回，书架顺序不跳动。 */
+    private class RemovedBook(val index: Int, val book: Book)
+
+    private var pendingRemoval: PendingRemoval? = null
+
+    /** 撤销窗口标识：每开一个新窗口自增，界面据此重启 snackbar 的「撤销」动作。 */
+    var removalUndoToken by mutableStateOf(0)
+        private set
+
+    /**
+     * 这条提示是否就是当前撤销窗口的那一条。界面只在为真时挂「撤销」动作——
+     * 窗口期间别处照常 set message，那些提示不该白送一个能撤销删书的按钮。
+     */
+    fun undoesRemoval(notice: String): Boolean = pendingRemoval?.notice == notice
+
+    /**
+     * 本地移除立即生效：书与标注在调用线程上同步摘掉，书架格因此马上消失，animateItem 的
+     * 离场效果能立刻播放——不再先挂一条「正在移除书籍」的进度遮罩再等 cloud 锁。
+     * 取消在途任务、落盘与文件删除都在协程里补完；文件删除还要等撤销窗口关闭。
+     */
+    private fun removeLocally(books: List<Book>) {
+        if (books.isEmpty()) return
+        // 单级撤销：新窗口把上一份快照顶掉，旧快照立即提交（真正删文件）。
+        // 提交放在新状态生效之后，提交里的 persistNow 写的才是最新书架。
+        val previous = pendingRemoval
+        pendingRemoval = null
+        val ids = books.map { it.id }.toSet()
+        val snapshot = books.map { book ->
+            RemovedBook(state.books.indexOfFirst { it.id == book.id }.coerceAtLeast(0), book)
+        }
+        val annotations = state.annotations.filter { it.bookId in ids }
+        openJob?.cancel()
+        openJob = null
+        if (activeBookId in ids) close()
+        changed(state.copy(books = state.books.filterNot { it.id in ids },
+            annotations = state.annotations.filterNot { it.bookId in ids }))
+        val notice = if (books.size == 1) "已移除《${books.first().title}》" else "已移除 ${books.size} 本书"
+        message = notice
+        val token = removalUndoToken + 1
+        // 先登记快照再放行定时器：定时器只在窗口真的存在时才能提交它。
+        val commit = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            delay(RemovalUndoWindowMs)
+            commitExpiredRemoval(token)
+        }
+        pendingRemoval = PendingRemoval(token, snapshot, annotations, notice, commit)
+        removalUndoToken = token
+        commit.start()
+        previous?.let { old ->
+            old.commit.cancel()
+            commitRemovalNow(old)
+        }
+        viewModelScope.launch {
+            try {
+                // 断掉这本书在途的云上传/转化任务；文件删除等到提交点，并继续持有同一本书的锁。
+                books.forEach { CloudBackupAutomation.cancelUpload(getApplication(), it.id) }
+                books.forEach { book ->
                     stopAiSpeechConversion(book.id)
                     stopCloudUploadSubmission(book.id)
-                    cloudOperationMutex.withBook(book.id) { removeLocalBook(book) }
                 }
-                catch (error: CancellationException) { throw error }
-                catch (error: Exception) { message = error.message ?: "移除书籍失败" }
-                finally {
-                    cloudBookJobs.remove(book.id)
-                    cloudBookOperations = cloudBookOperations - book.id
+                cloudOperationMutex.withBooks(ids.toList()) {
+                    saveJob?.cancel()
+                    persistNow()
                 }
             }
-            cloudBookJobs[book.id] = job
-            job.start()
+            catch (error: CancellationException) { throw error }
+            catch (error: Exception) { message = error.message ?: "移除书籍失败" }
         }
+    }
+
+    /**
+     * 撤销最近一次本地移除：把书与标注放回 state，并取消待提交的文件删除。
+     * 窗口已关闭（超时、被下一次移除提交、页面已销毁）时返回 false，此时什么也不做。
+     */
+    fun undoRemoval(): Boolean {
+        val pending = pendingRemoval ?: return false
+        pendingRemoval = null
+        pending.commit.cancel()
+        val books = state.books.toMutableList()
+        pending.books.sortedBy { it.index }.forEach { removed ->
+            if (books.none { it.id == removed.book.id }) {
+                books.add(removed.index.coerceIn(0, books.size), removed.book)
+            }
+        }
+        // 同一本书在窗口里被重新导入过（id 相同）时不覆盖现有标注。
+        val knownAnnotations = state.annotations.map { it.id }.toSet()
+        changed(state.copy(books = books,
+            annotations = state.annotations + pending.annotations.filterNot { it.id in knownAnnotations }))
+        message = if (pending.books.size == 1) "已恢复《${pending.books.first().book.title}》"
+            else "已恢复 ${pending.books.size} 本书"
+        saveJob?.cancel()
+        viewModelScope.launch {
+            try { persistNow() }
+            catch (error: CancellationException) { throw error }
+            catch (error: Exception) { message = error.message ?: "撤销移除失败" }
+        }
+        return true
+    }
+
+    /** 撤销窗口超时：只有窗口仍是自己那一个时才提交，免得被替换掉的旧定时器删掉新窗口的书。 */
+    private fun commitExpiredRemoval(token: Int) {
+        val pending = pendingRemoval ?: return
+        if (pending.token != token) return
+        pendingRemoval = null
+        commitRemovalNow(pending)
+    }
+
+    /** 提交一份快照：把保留到现在的文件删除做掉（调用方负责先把 pendingRemoval 摘掉）。 */
+    private fun commitRemovalNow(pending: PendingRemoval) {
+        viewModelScope.launch {
+            try {
+                // 删文件的前提是「已移出书架」已经落盘：正常流程里前一次 persistNow 早就写完，
+                // 这里兜住它被云锁或 WorkManager 取消拖住的极端情况，避免留下书目在而文件没了的空壳。
+                persistNow()
+                pending.books.forEach { removed ->
+                    cloudOperationMutex.withBook(removed.book.id) {
+                        withContext(Dispatchers.IO) { deleteLocalBookFiles(removed.book) }
+                    }
+                }
+            }
+            catch (error: CancellationException) { throw error }
+            catch (error: Exception) { message = error.message ?: "移除书籍失败" }
+        }
+    }
+
+    /** 真正的文件与缓存删除：只在撤销窗口关闭后执行，调用方负责持有该书的云端锁。 */
+    private fun deleteLocalBookFiles(book: Book) {
+        CloudBackupService(getApplication()).discardPendingUpload(book.id)
+        repository.removeBookFiles(book)
+        removeReaderPageCaches(getApplication(), book.id)
+        AiSpeechCache(getApplication()).clear(book.id)
     }
 
     private suspend fun removeLocalBook(book: Book) {
@@ -998,12 +1150,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             annotations = state.annotations.filterNot { it.bookId == book.id })
         saveJob?.cancel()
         persistNow()
-        withContext(Dispatchers.IO) {
-            CloudBackupService(getApplication()).discardPendingUpload(book.id)
-            repository.removeBookFiles(book)
-            removeReaderPageCaches(getApplication(), book.id)
-            AiSpeechCache(getApplication()).clear(book.id)
-        }
+        withContext(Dispatchers.IO) { deleteLocalBookFiles(book) }
     }
 
     fun clearHistory() = changed(state.copy(books = state.books.map { it.copy(lastReadAt = 0) }))
@@ -2983,6 +3130,12 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
 }
 
 private const val MAX_PUBLICATION_BATCH_BYTES = 64L * 1024 * 1024
+
+/**
+ * 本地移除的撤销窗口。比 snackbar 的 SnackbarDuration.Long（约 10 秒，开启无障碍超时会更长）
+ * 留出余量，保证「撤销」按钮在可见期间的每一次点击都还在窗口内；窗口关闭后提交真正的文件删除。
+ */
+private const val RemovalUndoWindowMs = 15_000L
 
 /** Count strict UTF-8 payload bytes without allocating a copy of large edit drafts. */
 private fun utf8ByteCount(value: String): Long {

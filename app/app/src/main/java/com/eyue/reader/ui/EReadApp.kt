@@ -12,7 +12,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -172,12 +171,17 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
         }
         fun importBackground() { selectedBackgroundMode = vm.mode; backgroundImage.launch(arrayOf("image/*")) }
         val snack = remember { SnackbarHostState() }
-        LaunchedEffect(vm.message) {
-            vm.message?.let { message ->
-                if (vm.activeBookId != null) withTimeoutOrNull(1000) { snack.showSnackbar(message) }
-                else snack.showSnackbar(message)
-                if (vm.message == message) vm.message = null
-            }
+        // 本地移除的提示带「撤销」动作：撤销窗口由 vm 自己计时（RemovalUndoWindowMs），
+        // 这里只负责在还能撤销时把动作挂上去，点下去调 vm.undoRemoval()。
+        // 以 removalUndoToken 作 key：连续两次文案相同的移除提示也要重启 snackbar 与动作。
+        LaunchedEffect(vm.message, vm.removalUndoToken) {
+            val message = vm.message ?: return@LaunchedEffect
+            if (vm.undoesRemoval(message)) {
+                val result = snack.showSnackbar(message, actionLabel = "撤销", duration = SnackbarDuration.Long)
+                if (result == SnackbarResult.ActionPerformed) vm.undoRemoval()
+            } else if (vm.activeBookId != null) withTimeoutOrNull(1000) { snack.showSnackbar(message) }
+            else snack.showSnackbar(message)
+            if (vm.message == message) vm.message = null
         }
         val book = vm.activeReaderBook
         // 开书交接：点击后书架立即让位给阅读页，阅读页在内容真正画出来之前显示加载动画。
@@ -309,27 +313,45 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                         // 它的高度变化发生在下一页 alpha=0 的那一帧，用户看不到；
                         // 不再给高度做动画（布局动画本身就容易读成"抖"）。
                         val tabMotion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
-                        if (tab != 2) ModeTabs(vm.mode, { vm.mode = it },
+                        // 底部 tab 切换仍不交叉淡化：交叉淡化要求旧页面在过渡期间继续活着，会破坏
+                        // "隐藏页不持有弹窗/副作用"的不变量。改成两段式：旧页按 panelSwapOut 淡出 →
+                        // 换页 → 新页按 panelSwapIn 淡入，并沿切换方向位移 8dp 落位（tab 索引变大
+                        // 从右侧进、变小从左侧进），任意时刻只有一页在组合。
+                        // shownTab 只比选中的 tab 慢一次退场，顶栏与页面 key 都跟着它走，这样
+                        // 设置页那一行的高度变化依旧发生在 alpha=0 的那一帧。
+                        var shownTab by remember { mutableStateOf(tab) }
+                        // 1 = 到位，0 = 过渡端点；退场与入场共用它，规格分别是 panelSwapOut / panelSwapIn。
+                        val tabProgress = remember { Animatable(1f) }
+                        // 当前半程的位移方向（-1 向左 / +1 向右），静止时为 0 不再位移。
+                        var tabShift by remember { mutableStateOf(0f) }
+                        LaunchedEffect(tab) {
+                            if (tab == shownTab) return@LaunchedEffect
+                            if (!tabMotion) {
+                                shownTab = tab
+                                tabShift = 0f
+                                tabProgress.snapTo(1f)
+                                return@LaunchedEffect
+                            }
+                            val direction = if (tab > shownTab) 1f else -1f
+                            // 旧页朝来向的反侧退场，然后新页从来向那一侧落位。
+                            tabShift = -direction
+                            tabProgress.animateTo(0f, MotionTokens.panelSwapOut)
+                            shownTab = tab
+                            tabShift = direction
+                            tabProgress.snapTo(0f)
+                            tabProgress.animateTo(1f, MotionTokens.panelSwapIn)
+                            tabShift = 0f
+                        }
+                        if (shownTab != 2) ModeTabs(vm.mode, { vm.mode = it },
                             { showNotes = true }, { showImport = true },
                             importEnabled = !vm.loading, nightMode = dark, onToggleNight = toggleNight)
-                        // 底部 tab 切换：只有新页面单向淡入 + 轻微上移，不交叉淡化。
-                        // 交叉淡化要求旧页面在过渡期间仍被组合，会破坏"隐藏页不持有弹窗/副作用"的
-                        // 不变量；单向淡入同样给出方向感，又不需要两页同时存活。
-                        // 关键：淡入值必须随 tab 重建并直接从 0 起步。早先用 remember 保留一个
-                        // 恒为 1 的 Animatable、在 LaunchedEffect 里再 snapTo(0)，切换那一帧
-                        // 新页面已经满不透明地画出来了，下一帧才压暗——看起来就是闪一下。
-                        val tabEnter = remember(tab) { Animatable(if (tabMotion) 0f else 1f) }
-                        LaunchedEffect(tabEnter) {
-                            if (tabEnter.value < 1f) tabEnter.animateTo(1f,
-                                tween(MotionTokens.FilterFadeMs, easing = MotionTokens.EaseOutExpo))
-                        }
-                        val tabRisePx = with(LocalDensity.current) { 8.dp.toPx() }
+                        val tabShiftPx = with(LocalDensity.current) { 8.dp.toPx() }
                         // Descendant graphics layers (covers, press feedback, overscroll) may
                         // draw outside lazy-list bounds; this viewport owns the chrome boundary.
                         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("main_page_viewport")
                             .graphicsLayer {
-                                alpha = tabEnter.value
-                                translationY = tabRisePx * (1f - tabEnter.value)
+                                alpha = tabProgress.value
+                                translationX = tabShift * tabShiftPx * (1f - tabProgress.value)
                             }) {
                         if (vm.loading) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Olive) }
@@ -339,10 +361,10 @@ fun EReadApp(vm: ReaderViewModel, volumeEvents: Flow<Int>) {
                             // tab 0（阅读首页）与 tab 1（书架）的外层 key 都不含模式：模式切换的动画
                             // 由各自的 Crossfade 负责。若外层 key 含模式，SaveableStateProvider 会重建
                             // 整个子树，Crossfade 首帧 target==current 永不播放（详见书架分支内注释）。
-                            val tabKey = if (tab == 2) "settings" else if (tab == 1) "library" else "home"
+                            val tabKey = if (shownTab == 2) "settings" else if (shownTab == 1) "library" else "home"
                             tabStates.SaveableStateProvider(tabKey) {
                                 CompositionLocalProvider(LocalBookCoverCache provides coverCache) {
-                                    when (tab) {
+                                    when (shownTab) {
                                         0 -> Crossfade(targetState = vm.mode,
                                             animationSpec = reducedOr(MotionTokens.pill, LocalAppMotionEnabled.current && !LocalAppEinkMode.current),
                                             label = "home_mode_crossfade") { modeIt ->
