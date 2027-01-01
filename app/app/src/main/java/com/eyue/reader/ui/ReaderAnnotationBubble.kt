@@ -17,7 +17,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.platform.LocalDensity
@@ -181,9 +183,37 @@ internal fun ReaderAnnotationPopup(anchor: Rect, onDismiss: () -> Unit, focusabl
     val aboveSpace = anchor.top.coerceIn(visibleTop.toFloat(), visibleBottom.toFloat()) - visibleTop
     val belowSpace = visibleBottom - anchor.bottom.coerceIn(visibleTop.toFloat(), visibleBottom.toFloat())
     val availableHeight = with(density) { (maxOf(aboveSpace, belowSpace).toInt() - tail).coerceAtLeast(1).toDp() }
-    Popup(popupPositionProvider = provider, onDismissRequest = onDismiss,
+    // A Popup is its own window and Compose gives it no entrance, so the bubble grows out of the
+    // anchor itself: [MotionTokens.popupIn] carries the scale and the 4dp slide, [MotionTokens.popupFade]
+    // lights the surface before it settles. 减弱动效 / 墨水屏下两者都退化为 snap，气泡直接到位。
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    val enter = remember(anchor) { Animatable(if (motion) 0f else 1f) }
+    val fade = remember(anchor) { Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(anchor) { if (motion) enter.animateTo(1f, MotionTokens.popupIn) }
+    LaunchedEffect(anchor) { if (motion) fade.animateTo(1f, MotionTokens.popupFade) }
+    // The dismiss the popup owns (tap outside, back) fades out first so the bubble does not blink
+    // away; callers that clear their own state from a content button still snap, since that path
+    // never reaches this handler.
+    var closing by remember(anchor) { mutableStateOf(false) }
+    val dismiss: () -> Unit = { if (motion) closing = true else onDismiss() }
+    LaunchedEffect(closing) {
+        if (closing) { fade.animateTo(0f, MotionTokens.popupOut); onDismiss() }
+    }
+    Popup(popupPositionProvider = provider, onDismissRequest = dismiss,
         properties = PopupProperties(focusable = focusable, dismissOnClickOutside = true)) {
-        Box(Modifier.widthIn(max = minOf(360.dp, availableWidth)).testTag("reader_annotation_bubble")) {
+        Box(Modifier.widthIn(max = minOf(360.dp, availableWidth)).graphicsLayer {
+                // 原点落在尾巴指向的那一侧：缩放与位移都从锚点长出来，而不是整块浮起。
+                val pivotX = if (size.width > 0f) (placement.tailX / size.width).coerceIn(0f, 1f) else .5f
+                transformOrigin = TransformOrigin(pivotX, if (placement.above) 1f else 0f)
+                val progress = enter.value
+                val scale = MotionTokens.PopupEnterScale + (1f - MotionTokens.PopupEnterScale) * progress
+                scaleX = scale
+                scaleY = scale
+                // 气泡在锚点上方时先向下贴 4dp 再落位，在下方时先向上抬，方向始终朝着锚点。
+                val shift = MotionTokens.PopupEnterOffsetDp.dp.toPx() * (1f - progress)
+                translationY = if (placement.above) shift else -shift
+                alpha = fade.value
+            }.testTag("reader_annotation_bubble")) {
             // The tail follows the measured body; it must not expand a short menu to the maximum width.
             Canvas(Modifier.matchParentSize()) {
             val middle = placement.tailX.coerceIn(0f, size.width)

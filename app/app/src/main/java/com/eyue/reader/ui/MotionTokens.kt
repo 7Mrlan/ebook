@@ -83,6 +83,13 @@ internal object MotionTokens {
     const val PopupEnterOffsetDp = 4
 
     /**
+     * 点图放大的媒体预览进场起始缩放。027 第 2d 节：scale(0.78)，以预览区中心为原点放大到 1；
+     * 只作用于图片本身，底层正文不缩放、不模糊。时长取 [overlayIn]，淡入 [overlayFade]，
+     * 退场 [overlayOut]。
+     */
+    const val MediaEnterScale = .78f
+
+    /**
      * 浮层退场的统一时长（居中对话框、气泡、选区工具条）。027 第 1c 节：离场更短、
      * 约 140–160ms、ease-in、不回弹，这里取 140ms。
      */

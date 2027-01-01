@@ -36,7 +36,13 @@ import kotlin.math.sin
  */
 @Composable
 internal fun ReaderNavVeil(visible: Boolean, background: Color, foreground: Color, modifier: Modifier = Modifier) {
-    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(90)), exit = fadeOut(tween(220))) {
+    // The veil is a full-screen overlay bridging a document swap, so it takes the overlay fade pair
+    // (nothing but alpha: the paper behind it must never appear to shrink or travel). 减弱动效 /
+    // 墨水屏下由 reducedOr 退化为 snap，时长一律不再手写。
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    AnimatedVisibility(visible, modifier,
+        enter = fadeIn(reducedOr(MotionTokens.overlayFade, motion)),
+        exit = fadeOut(reducedOr(MotionTokens.overlayOut, motion))) {
         Box(Modifier.fillMaxSize().background(background), contentAlignment = Alignment.Center) {
             val ink = foreground
             val transition = rememberInfiniteTransition(label = "navVeil")
