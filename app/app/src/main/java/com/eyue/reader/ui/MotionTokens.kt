@@ -161,11 +161,17 @@ internal object MotionTokens {
     /** 面板 / 页面内容切换时旧内容的退场规格：120ms ease-in 淡出（027 第 2j 节）。 */
     val panelSwapOut: FiniteAnimationSpec<Float> = tween(PanelSwapOutMs, easing = EaseIn)
 
+    /** 同上两条的 IntOffset 版本：给 slideInHorizontally / slideOutHorizontally 这类位移用。 */
+    val panelSwapInOffset: FiniteAnimationSpec<IntOffset> = tween(PanelSwapInMs, easing = EaseOutQuint)
+
+    /** 同上：旧内容位移退场，120ms ease-in。 */
+    val panelSwapOutOffset: FiniteAnimationSpec<IntOffset> = tween(PanelSwapOutMs, easing = EaseIn)
+
     /**
-     * 选区胶囊（选区工具条）整体进场规格：收编 ReaderSelectionSheet 手写的
-     * spring(0.62f, 900f)，从选区线处长出而非硬切到位。
+     * 选区胶囊（选区工具条）整体进场规格：140ms cubic-bezier(.22,1,.36,1)，无回弹
+     * （027 第 2e 节“文本工具条无过冲”；原先的 spring(.62,900) 会过冲，和该节相悖）。
      */
-    val selectionIn: FiniteAnimationSpec<Float> = spring(dampingRatio = .62f, stiffness = 900f)
+    val selectionIn: FiniteAnimationSpec<Float> = tween(PopupEnterMs, easing = EaseOutQuint)
 
     /**
      * 选区胶囊内动作按钮的逐个进场规格：收编 ReaderSelectionSheet 手写的
