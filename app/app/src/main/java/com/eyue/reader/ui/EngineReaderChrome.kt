@@ -18,8 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,11 +112,15 @@ internal fun BoxScope.EngineReaderChrome(
                                     leadingIcon = { KubaiGlyphIcon(if (playing) KubaiIcon.PAUSE else KubaiIcon.PLAY,
                                         modifier = Modifier.size(18.dp)) },
                                     onClick = { more = false; onPauseSpeech() })
+                                // 这是一枚开关：语义给 toggleableState（读屏读"已开启/已关闭"），
+                                // 用 selected 会被读成"已选中"，像是组内单选项。
                                 DropdownMenuItem(text = { Text("跟随朗读") },
                                     trailingIcon = {
                                         if (settings.ttsFollowPage) KubaiGlyphIcon(KubaiIcon.CHECK, modifier = Modifier.size(18.dp))
                                     },
-                                    modifier = Modifier.semantics { selected = settings.ttsFollowPage },
+                                    modifier = Modifier.semantics {
+                                        toggleableState = ToggleableState(settings.ttsFollowPage)
+                                    },
                                     onClick = {
                                         more = false
                                         onSettings(settings.copy(ttsFollowPage = !settings.ttsFollowPage))
