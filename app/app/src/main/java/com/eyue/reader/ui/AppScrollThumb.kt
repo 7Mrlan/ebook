@@ -218,7 +218,7 @@ private class AppScrollThumbMetrics(val fraction: Float, val share: Float)
 private data class AppScrollThumbTarget(val fraction: Float, val viewportPx: Float, val sequence: Long)
 
 /** 拇指在轨道里的几何：轨道起点、轨道长度、拇指长度、可移动距离。 */
-private class AppScrollThumbGeometry(val trackTop: Float, val track: Float, val length: Float, val travel: Float)
+internal class AppScrollThumbGeometry(val trackTop: Float, val track: Float, val length: Float, val travel: Float)
 
 /**
  * 平均项高的冻结估计。
@@ -230,7 +230,7 @@ private class AppScrollThumbGeometry(val trackTop: Float, val track: Float, val 
  *
  * 只在绘制与手势回调里读写，不是快照状态：更新它不需要重组，读它的地方本来就在重绘。
  */
-private class AppScrollThumbEstimate {
+internal class AppScrollThumbEstimate {
     private var frozenCount = -1
     private var frozenAverage = 0f
 
@@ -253,7 +253,7 @@ private class AppScrollThumbEstimate {
  * 一阶惯性收敛 `len += (target - len) * (1 - e^(-14·dt))`，收敛到半像素就吸附到位。
  * 首帧与关闭动效时直接跳到目标值。
  */
-private class AppScrollThumbEase {
+internal class AppScrollThumbEase {
     var length = 0f
         private set
 
@@ -279,9 +279,9 @@ private class AppScrollThumbEase {
 }
 
 /** 抽稀后要画的刻度，以及其中哪一个是当前项（-1 = 没有）。 */
-private class AppScrollThumbMarks(val values: List<Float>, val activeIndex: Int)
+internal class AppScrollThumbMarks(val values: List<Float>, val activeIndex: Int)
 
-private fun appScrollThumbGeometry(viewportPx: Float, share: Float, insetPx: Float, minLengthPx: Float,
+internal fun appScrollThumbGeometry(viewportPx: Float, share: Float, insetPx: Float, minLengthPx: Float,
                                    ease: AppScrollThumbEase, nanos: Long): AppScrollThumbGeometry {
     val track = (viewportPx - insetPx * 2f).coerceAtLeast(0f)
     // 轨道很短时下限跟着轨道收缩，上限不低于下限，coerceIn 才不会收到空区间。
@@ -468,7 +468,7 @@ private fun DrawScope.drawAppScrollThumbMarks(marks: AppScrollThumbMarks, geomet
  * 当前项只认「离 [activeMark] 最近、且在 [AppScrollThumbMarkEpsilon] 容差内」的那一个刻度——
  * 老写法 `abs(mark - active) <= eps` 在长书里会让相邻的若干刻度同时高亮。
  */
-private fun appScrollThumbMarks(marks: List<Float>, activeMark: Float?): AppScrollThumbMarks? {
+internal fun appScrollThumbMarks(marks: List<Float>, activeMark: Float?): AppScrollThumbMarks? {
     if (marks.isEmpty()) return null
     val valid = if (marks.all { it.isFinite() }) marks else marks.filter { it.isFinite() }
     if (valid.isEmpty()) return null
