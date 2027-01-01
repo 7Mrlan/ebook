@@ -5,7 +5,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -56,6 +56,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eyue.reader.data.UnderlineStyle
@@ -123,6 +125,19 @@ internal fun ReaderSelectionSheet(
     val exitSpec = reducedOr(MotionTokens.selectionOut, motion)
     val swapSpec = reducedOr(MotionTokens.panelSwapIn, motion)
 
+    // 引文行的上滑是同一次浮层进场的一部分，不是布局重排：用 token 里的 popup 时长与曲线。
+    // MotionTokens 目前只有 popupIn 的 Float 版本，IntOffset 版本由同一组 token 拼出，等
+    // MotionTokens 补上 popupInOffset 后直接换过去。
+    val quoteSlideSpec = reducedOr(
+        tween<IntOffset>(MotionTokens.PopupEnterMs, easing = MotionTokens.EaseOutQuint), motion)
+
+    // 胶囊尺寸：Crossfade 内部是一个把「可见状态」都放进去的 Box，过渡期间按最宽的那个状态
+    // 测量，过渡结束后只剩目标状态，宽度会从最宽直接掉到目标宽度 —— 3 动作行与色板行差约
+    // 60dp，不补这一段就是硬跳。所以这里保留唯一一处尺寸动画，但规格取 panelSwapIn 同源的
+    // 240ms / EaseOutQuint，跟 Crossfade 的淡入淡出同起同止，读起来是一次动作。
+    val swapSizeSpec = reducedOr(
+        tween<IntSize>(MotionTokens.PanelSwapInMs, easing = MotionTokens.EaseOutQuint), motion)
+
     // Entrance: the capsule grows out of the selection line instead of snapping into place.
     val entrance = remember(request.text, request.rect) { Animatable(if (motion) 0f else 1f) }
     LaunchedEffect(request.text, request.rect) {
@@ -181,25 +196,28 @@ internal fun ReaderSelectionSheet(
             // 位移与透明度都只走 graphicsLayer：进场时朝选区方向偏移几 dp 落位，退场时淡出。
             val enter = entrance.value
             alpha = enter.coerceIn(0f, 1f) * exit.value
-            val grown = ReaderSheetEnterScaleFrom + (1f - ReaderSheetEnterScaleFrom) * enter
+            // 起始缩放取 027 第 2e/2f 的浮层入场值（PopupEnterScale），不再留本地常量。
+            val from = MotionTokens.PopupEnterScale
+            val grown = from + (1f - from) * enter
             scaleX = grown
             scaleY = grown
             translationY = enterOffset * (1f - enter).coerceIn(0f, 1f)
         }) {
-            Column(Modifier.animateContentSize(spring(dampingRatio = 0.8f, stiffness = 700f))) {
+            Column(Modifier.animateContentSize(swapSizeSpec)) {
                 // The quoted line fades out first so the capsule settles into its final size
                 // without the text reflowing the whole surface.
                 AnimatedVisibility(request.quote.orEmpty().isNotBlank(),
                     enter = fadeIn(reducedOr(MotionTokens.popupFade, motion)) +
-                        slideInVertically(reducedOr(MotionTokens.reflow, motion)) { -it / 3 },
+                        slideInVertically(quoteSlideSpec) { -it / 3 },
                     exit = fadeOut(exitSpec)) {
                     Text(request.quote.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelSmall,
                         color = ReaderSheetMuted, modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp))
                 }
                 // Crossfade (not AnimatedContent) so the surface measures to the widest of the two
-                // states instead of collapsing to zero width mid-transition; animateContentSize then
-                // lets the capsule breathe between steps.
+                // states instead of collapsing to zero width mid-transition; the outer
+                // animateContentSize(swapSizeSpec) then eases the width from that widest state down
+                // to the target one instead of dropping it in one frame.
                 Crossfade(step, animationSpec = swapSpec, label = "selection-step") { current ->
                     Row(Modifier.padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -260,9 +278,6 @@ internal fun ReaderSelectionSheet(
  */
 private val ReaderSheetAboveClearance = 132.dp
 
-/** 进场起始缩放：胶囊从略小的尺寸弹到实际大小，配合朝选区的位移一起落位。 */
-private const val ReaderSheetEnterScaleFrom = .86f
-
 // The sheet is always dark: it floats over arbitrary page content (white paper, sepia, night mode),
 // so a fixed ink-on-dark surface stays legible and reads as a system overlay rather than as part of
 // the book. Text is near-white with a warm tint; accents are per-action.
@@ -276,7 +291,10 @@ private fun ReaderSheetActionButton(action: ReaderSheetAction, appear: Float,
     tag: String = "reader_action_${action.id}") {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, label = "action-press")
+    // 压按反馈取 motionSpring（唯一事实来源），减弱动效 / 墨水屏下由 reducedOr 退化成 snap。
+    val motion = LocalAppMotionEnabled.current && !LocalAppEinkMode.current
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f,
+        animationSpec = reducedOr(motionSpring, motion), label = "action-press")
     Column(Modifier.width(56.dp).height(56.dp)
         .scale(scale * (0.7f + 0.3f * appear)).alpha(appear)
         .clip(RoundedCornerShape(14.dp))
